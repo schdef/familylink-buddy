@@ -125,7 +125,7 @@ Most third-party parental control apps upload private screenshots, camera photos
 * **Instant Verification:** The parent app scans the QR code with its camera, verifies connectivity via `GET /status`, and pairs immediately.
 
 ### 🔄 14. Dynamic mDNS & Subnet Auto-Discovery
-* **DHCP Resilience:** If your home router assigns a new IP address to the tablet, the parent app automatically discovers the new IP via mDNS (`_familylinkbuddy._tcp`) or local subnet probing without requiring re-pairing.
+* **DHCP & Wi-Fi Switching Resilience:** If your home router assigns a new IP address or you switch to a different Wi-Fi network, the child tablet automatically re-advertises `_familylinkbuddy._tcp` via Android `NsdManager` + `ConnectivityManager.NetworkCallback`. The parent app automatically rediscovers the new IP via native NSD/mDNS, active subnet probing, or the `/api/buddy/discover` host proxy (in web mode) without requiring re-pairing.
 
 ### 🛡️ 15. Guided Setup Wizard (Android 13/14/15)
 * **Bypass "Restricted Settings":** Step-by-step visual guidance helping non-technical parents navigate Android's *"Allow Restricted Settings"* prompt.
@@ -232,6 +232,22 @@ adb shell pm grant com.familylink.buddy.child android.permission.WRITE_SECURE_SE
 
 ---
 
+## 📶 Switching Wi-Fi Networks & Dynamic IPs
+
+When you move between home routers, mesh nodes, or travel Wi-Fi networks, your child tablet's local IP address will change. FamilyLink Buddy handles this automatically without requiring you to scan the pairing QR code again:
+
+### How Automatic Rediscovery Works
+1. **Child Tablet (`NsdManager` + `ConnectivityManager.NetworkCallback`):** Whenever the tablet joins a new Wi-Fi network or receives a new DHCP lease, it automatically restarts its mDNS registration (`_familylinkbuddy._tcp` on port `8085`).
+2. **Parent Android App:** If the previously cached IP becomes unreachable, the parent app automatically performs native NSD/mDNS lookup and probes active local `/24` Wi-Fi subnets for the paired `deviceId` (verifying with the existing `X-Buddy-Token`), then updates the stored IP transparently.
+3. **Parent Web PWA (via FamilyOps / Host Proxy):** Because browsers cannot directly scan local subnets or resolve mDNS in standard web sandboxes, the web app queries the host server's `GET /api/buddy/discover` endpoint, which inspects local host interfaces and probes `/24` subnets on your behalf to locate the tablet and update the connection.
+
+### Network Requirements & Troubleshooting
+* **Same Wi-Fi Subnet Required:** Both the parent device (or the machine hosting the FamilyOps/web proxy) and the child tablet must be connected to the **same local Wi-Fi network / LAN** so traffic can reach port `8085`.
+* **Disable AP / Client Isolation:** Guest Wi-Fi networks, hotel hotspots, and some router "Client Isolation" / "AP Isolation" settings block device-to-device communication on the same SSID. If discovery fails on a public or guest network, switch to a private Wi-Fi network or disable Client Isolation in your router settings.
+* **Separate or Isolated Networks (VPN Option):** Because FamilyLink Buddy is 100% local-first with zero cloud relay, direct LAN discovery cannot cross separate networks (e.g., cellular LTE to home Wi-Fi). If you need remote access across separate or isolated networks, connect both devices to a private mesh VPN such as **Tailscale** or **WireGuard**.
+
+---
+
 ## 🛠️ Building From Source
 
 ### Prerequisites
@@ -273,7 +289,7 @@ To run both Android and Flutter unit and integration tests:
 * **Can other devices on my Wi-Fi access the camera or screenshots?**
   Requests without a valid `X-Buddy-Token` are immediately rejected with `HTTP 401 Unauthorized`.
 * **What happens when the child tablet IP changes?**
-  The parent app automatically rediscovers the tablet via mDNS (`_familylinkbuddy._tcp`) and local subnet scanning without needing to re-pair.
+  The parent app automatically rediscovers the tablet without re-pairing: the child tablet re-advertises `_familylinkbuddy._tcp` on network changes via `NsdManager` + `ConnectivityManager.NetworkCallback`, while the parent app uses native NSD/mDNS, active-subnet probing, or the host's `/api/buddy/discover` proxy (in web mode) to find the new IP and keep your existing pairing token.
 * **Can the child tamper with settings or disable accessibility?**
   Access to the Setup Wizard and configuration is protected by a 4-digit Parent PIN. The anti-tamper watchdog detects attempts to disable accessibility in Android Settings and closes the window automatically.
 

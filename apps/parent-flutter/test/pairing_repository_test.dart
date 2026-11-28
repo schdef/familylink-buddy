@@ -104,5 +104,46 @@ void main() {
       expect(all.first.name, 'Legacy Tablet');
       expect(all.first.token, 'legacy-token-999');
     });
+
+    test('updateDeviceIp updates matching device by deviceId without overwriting active single-device', () async {
+      final dev1 = PairedDevice(
+        id: 'tablet-felix',
+        name: 'Felix Tablet',
+        token: 'token-felix',
+        localIpAddress: '192.168.1.10',
+        port: 8085,
+        lastSeen: DateTime(2026, 1, 1),
+      );
+      final dev2 = PairedDevice(
+        id: 'tablet-sarah',
+        name: 'Sarah Tablet',
+        token: 'token-sarah',
+        localIpAddress: '192.168.1.20',
+        port: 8085,
+        lastSeen: DateTime(2026, 1, 1),
+      );
+
+      await repository.savePairedDevice(dev1);
+      await repository.savePairedDevice(dev2); // dev2 is now active in single-device prefs
+
+      // Update dev1's IP by deviceId
+      await repository.updateDeviceIp('192.168.178.44', deviceId: 'tablet-felix', port: 8085);
+
+      final all = await repository.loadAllPairedDevices();
+      expect(all.firstWhere((d) => d.id == 'tablet-felix').localIpAddress, '192.168.178.44');
+      expect(all.firstWhere((d) => d.id == 'tablet-sarah').localIpAddress, '192.168.1.20');
+
+      // Active single-device must still be dev2
+      final active = await repository.loadPairedDevice();
+      expect(active?.id, 'tablet-sarah');
+      expect(active?.localIpAddress, '192.168.1.20');
+
+      // Now update active dev2 by token
+      await repository.updateDeviceIp('192.168.178.55', deviceId: 'token-sarah', port: 9090);
+      final activeAfter = await repository.loadPairedDevice();
+      expect(activeAfter?.id, 'tablet-sarah');
+      expect(activeAfter?.localIpAddress, '192.168.178.55');
+      expect(activeAfter?.port, 9090);
+    });
   });
 }

@@ -3,21 +3,35 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
+import '../pairing/device_rediscovery_coordinator.dart';
+import '../pairing/pairing_repository.dart';
 import 'screenshot_model.dart';
 
 class ScreenshotRepository extends ChangeNotifier {
   final http.Client? _httpClient;
+  DeviceRediscoveryCoordinator? _rediscoveryCoordinator;
+  DeviceRediscoveryCoordinator? _attachedCoordinator;
+  DeviceIpUpdatedCallback? _ipUpdatedListener;
+  PairingRepository? _pairingRepository;
 
   List<ScreenshotItem> _history = [];
   bool _isCapturing = false;
   String? _lastError;
   String? _activeChildToken;
   String? _localIpAddress;
+  String? _discoveredIpAddress;
+  String? _deviceId;
+  bool _isRediscovering = false;
+  bool _isDisposed = false;
 
   ScreenshotRepository({
     http.Client? httpClient,
     dynamic firestore,
-  }) : _httpClient = httpClient;
+    DeviceRediscoveryCoordinator? rediscoveryCoordinator,
+    PairingRepository? pairingRepository,
+  })  : _httpClient = httpClient,
+        _rediscoveryCoordinator = rediscoveryCoordinator,
+        _pairingRepository = pairingRepository;
 
   List<ScreenshotItem> get history => List.unmodifiable(_history);
   List<ScreenshotItem> get screenshots => List.unmodifiable(_history);
@@ -25,11 +39,51 @@ class ScreenshotRepository extends ChangeNotifier {
   ScreenshotItem? get latestScreenshot => _history.isNotEmpty ? _history.first : null;
   String? get lastError => _lastError;
   bool get hasPermissionError => isPermissionDenied(_lastError);
-  String? get localIpAddress => _localIpAddress;
+  String? get localIpAddress => _discoveredIpAddress ?? _localIpAddress;
 
   set localIpAddress(String? ip) {
     _localIpAddress = ip;
+    _discoveredIpAddress = ip;
     notifyListeners();
+  }
+
+  void setDiscoveryDependencies({
+    DeviceRediscoveryCoordinator? rediscoveryCoordinator,
+    PairingRepository? pairingRepository,
+    String? deviceId,
+  }) {
+    if (rediscoveryCoordinator != null) {
+      _rediscoveryCoordinator = rediscoveryCoordinator;
+    }
+    if (pairingRepository != null) {
+      _pairingRepository = pairingRepository;
+    }
+    if (deviceId != null) {
+      _deviceId = deviceId;
+    }
+    _attachCoordinatorListener();
+  }
+
+  void _attachCoordinatorListener() {
+    final target = _rediscoveryCoordinator ?? DeviceRediscoveryCoordinator.instance;
+    if (_attachedCoordinator == target && _ipUpdatedListener != null) {
+      return;
+    }
+    if (_attachedCoordinator != null && _ipUpdatedListener != null) {
+      _attachedCoordinator!.removeOnIpUpdatedListener(_ipUpdatedListener!);
+    }
+    _ipUpdatedListener = (String devId, String newIp, int port) {
+      if (_isDisposed) return;
+      final matches = (_deviceId != null && _deviceId == devId) ||
+          (_activeChildToken != null && _activeChildToken == devId);
+      if (matches && newIp.isNotEmpty && _discoveredIpAddress != newIp) {
+        _discoveredIpAddress = newIp;
+        _localIpAddress = newIp;
+        notifyListeners();
+      }
+    };
+    target.addOnIpUpdatedListener(_ipUpdatedListener!);
+    _attachedCoordinator = target;
   }
 
   /// Helper to check if an error represents a permission-denied error.
@@ -68,14 +122,38 @@ class ScreenshotRepository extends ChangeNotifier {
   }
 
   /// Listens to updates of screenshots (in Local-First mode, managed in memory/device)
-  void subscribeToHistory(String childFcmToken, {String? localIpAddress}) {
+  void subscribeToHistory(
+    String childFcmToken, {
+    String? localIpAddress,
+    String? deviceId,
+    DeviceRediscoveryCoordinator? rediscoveryCoordinator,
+    PairingRepository? pairingRepository,
+  }) {
+    if (_activeChildToken != childFcmToken) {
+      _discoveredIpAddress = null;
+    }
     _activeChildToken = childFcmToken;
     if (localIpAddress != null && localIpAddress.isNotEmpty) {
       _localIpAddress = localIpAddress;
     }
+    if (deviceId != null) {
+      _deviceId = deviceId;
+    }
+    if (rediscoveryCoordinator != null) {
+      _rediscoveryCoordinator = rediscoveryCoordinator;
+    }
+    if (pairingRepository != null) {
+      _pairingRepository = pairingRepository;
+    }
+    _attachCoordinatorListener();
   }
 
   String _resolveHost(String? localIpAddress, String childToken) {
+    if (_discoveredIpAddress != null &&
+        _discoveredIpAddress!.isNotEmpty &&
+        (_activeChildToken == null || _activeChildToken == childToken)) {
+      return _discoveredIpAddress!;
+    }
     if (localIpAddress != null && localIpAddress.isNotEmpty) {
       return localIpAddress;
     }
@@ -91,6 +169,47 @@ class ScreenshotRepository extends ChangeNotifier {
     return childToken;
   }
 
+  Future<void> _handleConnectionFailure(String childToken, String failedHost) async {
+    if (_isDisposed || _isRediscovering) return;
+    _isRediscovering = true;
+    try {
+      final coordinator = _rediscoveryCoordinator ?? DeviceRediscoveryCoordinator.instance;
+      final newIp = await coordinator.rediscoverOnUnreachable(
+        deviceId: _deviceId,
+        token: childToken,
+        failedIp: failedHost,
+        hasExplicitConfig: _rediscoveryCoordinator != null || _pairingRepository != null,
+        client: _httpClient,
+        pairingRepository: _pairingRepository,
+      );
+      if (newIp != null && newIp.isNotEmpty && !_isDisposed) {
+        _discoveredIpAddress = newIp;
+        _localIpAddress = newIp;
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint('ScreenshotRepository: rediscovery error: $e');
+    } finally {
+      _isRediscovering = false;
+    }
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_isDisposed) {
+      super.notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _isDisposed = true;
+    if (_attachedCoordinator != null && _ipUpdatedListener != null) {
+      _attachedCoordinator!.removeOnIpUpdatedListener(_ipUpdatedListener!);
+    }
+    super.dispose();
+  }
+
   /// Captures a screenshot from the child device purely via LAN HTTP http://$localIpAddress:8085/take_screenshot
   Future<ScreenshotItem?> captureScreenshot(
     String childFcmToken, {
@@ -102,8 +221,8 @@ class ScreenshotRepository extends ChangeNotifier {
     _lastError = null;
     notifyListeners();
 
+    final host = _resolveHost(localIpAddress, childFcmToken);
     try {
-      final host = _resolveHost(localIpAddress, childFcmToken);
       final url = Uri.parse('http://$host:8085/take_screenshot');
       debugPrint('ScreenshotRepository: Attempting direct LAN screenshot request to: $url');
 
@@ -173,6 +292,7 @@ class ScreenshotRepository extends ChangeNotifier {
     } catch (e) {
       debugPrint('Direct LAN screenshot error: $e');
       _lastError = formatError(e);
+      unawaited(_handleConnectionFailure(childFcmToken, host));
     } finally {
       _isCapturing = false;
       notifyListeners();
@@ -193,11 +313,11 @@ class ScreenshotRepository extends ChangeNotifier {
     _lastError = null;
     notifyListeners();
 
+    final token = (childFcmToken != null && childFcmToken.isNotEmpty)
+        ? childFcmToken
+        : (_activeChildToken ?? '');
+    final host = _resolveHost(localIpAddress, token);
     try {
-      final token = (childFcmToken != null && childFcmToken.isNotEmpty)
-          ? childFcmToken
-          : (_activeChildToken ?? '');
-      final host = _resolveHost(localIpAddress, token);
       final url = Uri.parse('http://$host:8085/take_camera_photo?facing=$facing&flash=$flash');
       debugPrint('ScreenshotRepository: Attempting direct LAN camera photo request to: $url');
 
@@ -270,6 +390,7 @@ class ScreenshotRepository extends ChangeNotifier {
     } catch (e) {
       debugPrint('Direct LAN camera photo error: $e');
       _lastError = formatError(e);
+      unawaited(_handleConnectionFailure(token, host));
     } finally {
       _isCapturing = false;
       notifyListeners();
@@ -282,8 +403,8 @@ class ScreenshotRepository extends ChangeNotifier {
     String childFcmToken, {
     String? localIpAddress,
   }) async {
+    final host = _resolveHost(localIpAddress, childFcmToken);
     try {
-      final host = _resolveHost(localIpAddress, childFcmToken);
       final url = Uri.parse('http://$host:8085/close_app');
       debugPrint('ScreenshotRepository: Attempting direct LAN close_app to: $url');
 
@@ -301,6 +422,7 @@ class ScreenshotRepository extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('Direct LAN close_app error: $e');
+      unawaited(_handleConnectionFailure(childFcmToken, host));
       return false;
     }
   }
@@ -310,8 +432,8 @@ class ScreenshotRepository extends ChangeNotifier {
     String childFcmToken, {
     String? localIpAddress,
   }) async {
+    final host = _resolveHost(localIpAddress, childFcmToken);
     try {
-      final host = _resolveHost(localIpAddress, childFcmToken);
       final url = Uri.parse('http://$host:8085/lock_screen');
       debugPrint('ScreenshotRepository: Attempting direct LAN lock_screen to: $url');
 
@@ -331,6 +453,7 @@ class ScreenshotRepository extends ChangeNotifier {
       debugPrint('Direct LAN lock_screen error: $e');
       _lastError = formatError(e);
       notifyListeners();
+      unawaited(_handleConnectionFailure(childFcmToken, host));
       return false;
     }
   }

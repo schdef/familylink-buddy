@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'device_rediscovery_coordinator.dart';
+import 'lan_discovery_service.dart';
 import 'pairing_screen.dart';
 import 'pairing_repository.dart';
 import '../volume/volume_control_screen.dart';
@@ -9,8 +11,17 @@ import '../l10n/app_strings.dart';
 
 class DeviceListScreen extends StatefulWidget {
   final PairingRepository? repository;
+  final DeviceRediscoveryCoordinator? rediscoveryCoordinator;
+  final LanDiscoveryService? discoveryService;
+  final bool? autoRediscover;
 
-  const DeviceListScreen({super.key, this.repository});
+  const DeviceListScreen({
+    super.key,
+    this.repository,
+    this.rediscoveryCoordinator,
+    this.discoveryService,
+    this.autoRediscover,
+  });
 
   @override
   State<DeviceListScreen> createState() => _DeviceListScreenState();
@@ -18,19 +29,34 @@ class DeviceListScreen extends StatefulWidget {
 
 class _DeviceListScreenState extends State<DeviceListScreen> {
   late final PairingRepository _repository;
+  late final DeviceRediscoveryCoordinator _coordinator;
   List<PairedDevice> _devices = [];
   bool _isLoading = true;
   final Map<String, bool?> _deviceOnlineState = {};
+  final Map<String, bool> _deviceSearchingState = {};
 
   @override
   void initState() {
     super.initState();
     _repository = widget.repository ?? PairingRepository();
+    _coordinator = widget.rediscoveryCoordinator ??
+        (widget.discoveryService != null
+            ? DeviceRediscoveryCoordinator(
+                discoveryService: widget.discoveryService,
+                pairingRepository: _repository,
+              )
+            : DeviceRediscoveryCoordinator.instance);
     _loadDevices();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       UpdaterService.checkForUpdates(context);
     });
   }
+
+  bool get _shouldAutoRediscover =>
+      widget.autoRediscover ??
+      (widget.repository == null ||
+          widget.rediscoveryCoordinator != null ||
+          widget.discoveryService != null);
 
   Future<void> _loadDevices() async {
     setState(() => _isLoading = true);
@@ -47,19 +73,88 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
             : (device.fcmToken == 'emulator' ? '10.0.2.2' : null);
         if (ip != null && ip.isNotEmpty) {
           _deviceOnlineState[device.id] = null; // checking
+          _deviceSearchingState[device.id] = false;
           _repository
               .verifyDeviceConnectivity(ip, device.port, device.token,
                   timeout: const Duration(seconds: 2))
               .then((isOnline) {
-            if (mounted) {
+            if (!mounted) return;
+            if (isOnline) {
               setState(() {
-                _deviceOnlineState[device.id] = isOnline;
+                _deviceOnlineState[device.id] = true;
+                _deviceSearchingState[device.id] = false;
+              });
+            } else if (_shouldAutoRediscover) {
+              _triggerRediscovery(device);
+            } else {
+              setState(() {
+                _deviceOnlineState[device.id] = false;
+                _deviceSearchingState[device.id] = false;
               });
             }
           });
+        } else if (_shouldAutoRediscover) {
+          _deviceOnlineState[device.id] = null;
+          _triggerRediscovery(device);
         } else {
           _deviceOnlineState[device.id] = false;
         }
+      }
+    }
+  }
+
+  Future<void> _triggerRediscovery(
+    PairedDevice device, {
+    bool force = false,
+  }) async {
+    if (!mounted) return;
+    setState(() {
+      _deviceSearchingState[device.id] = true;
+      _deviceOnlineState[device.id] = null;
+    });
+
+    final newIp = await _coordinator.rediscoverDevice(
+      deviceId: device.id,
+      port: device.port,
+      token: device.token,
+      preferredIp: device.localIpAddress,
+      force: force,
+      pairingRepository: _repository,
+      discoveryService: widget.discoveryService,
+    );
+
+    if (!mounted) return;
+    final strings = context.strings;
+    if (newIp != null && newIp.isNotEmpty) {
+      setState(() {
+        _devices = _devices
+            .map((d) => d.id == device.id
+                ? d.copyWith(localIpAddress: newIp, lastSeen: DateTime.now())
+                : d)
+            .toList();
+        _deviceSearchingState[device.id] = false;
+        _deviceOnlineState[device.id] = true;
+      });
+      if (force) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(strings.reconnectedAtIp(newIp)),
+            backgroundColor: const Color(0xFF10B981),
+          ),
+        );
+      }
+    } else {
+      setState(() {
+        _deviceSearchingState[device.id] = false;
+        _deviceOnlineState[device.id] = false;
+      });
+      if (force) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(strings.deviceNotFoundWifi),
+            backgroundColor: const Color(0xFFEF4444),
+          ),
+        );
       }
     }
   }
@@ -407,6 +502,39 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                                             );
                                           },
                                         ),
+                                        if (_deviceOnlineState[device.id] == false &&
+                                            _deviceSearchingState[device.id] != true)
+                                          OutlinedButton.icon(
+                                            key: ValueKey('btn_reconnect_${device.id}'),
+                                            style: OutlinedButton.styleFrom(
+                                              foregroundColor: Theme.of(context).colorScheme.primary,
+                                              side: BorderSide(
+                                                color: Theme.of(context)
+                                                    .colorScheme
+                                                    .primary
+                                                    .withValues(alpha: 0.7),
+                                              ),
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 10,
+                                                vertical: 6,
+                                              ),
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius: BorderRadius.circular(8),
+                                              ),
+                                            ),
+                                            icon: const Icon(Icons.wifi_find, size: 14),
+                                            label: Text(
+                                              strings.reconnectDevice,
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                            onPressed: () => _triggerRediscovery(
+                                              device,
+                                              force: true,
+                                            ),
+                                          ),
                                       ],
                                     ),
                                   ],
@@ -456,6 +584,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
         ? device.localIpAddress
         : (device.fcmToken == 'emulator' ? '10.0.2.2' : null);
     final isOnline = _deviceOnlineState[device.id];
+    final isSearching = _deviceSearchingState[device.id] == true;
 
     final String ipLabel;
     if (ip != null && ip.isNotEmpty) {
@@ -470,7 +599,18 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
     final String statusText;
     final Widget dotWidget;
 
-    if (isOnline == true) {
+    if (isSearching) {
+      statusColor = const Color(0xFFF59E0B);
+      statusText = strings.searchingWifi;
+      dotWidget = const SizedBox(
+        width: 8,
+        height: 8,
+        child: CircularProgressIndicator(
+          strokeWidth: 1.5,
+          color: Color(0xFFF59E0B),
+        ),
+      );
+    } else if (isOnline == true) {
       statusColor = const Color(0xFF10B981);
       statusText = '${strings.online} • $ipLabel';
       dotWidget = Container(
@@ -510,11 +650,14 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
       children: [
         dotWidget,
         const SizedBox(width: 6),
-        Text(
-          statusText,
-          style: TextStyle(
-            color: statusColor,
-            fontSize: 13,
+        Expanded(
+          child: Text(
+            statusText,
+            style: TextStyle(
+              color: statusColor,
+              fontSize: 13,
+            ),
+            overflow: TextOverflow.ellipsis,
           ),
         ),
       ],

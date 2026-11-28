@@ -1,12 +1,16 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import '../volume/volume_repository.dart';
 import 'pairing_repository.dart';
 
 class LanDiscoveryService {
+  static const MethodChannel _nsdChannel = MethodChannel('com.familylink.buddy.parent/nsd');
+
   final http.Client? _client;
   final List<String>? defaultCandidateIps;
 
@@ -39,6 +43,25 @@ class LanDiscoveryService {
     return prefixes.toList();
   }
 
+  String _normalizePrefix(String prefix) {
+    final trimmed = prefix.trim();
+    return trimmed.endsWith('.') ? trimmed : '$trimmed.';
+  }
+
+  (String?, String?) _splitIpv4(String? ip) {
+    if (ip == null) return (null, null);
+    final trimmed = ip.trim();
+    final parts = trimmed.split('.');
+    if (parts.length != 4) return (null, null);
+    for (final p in parts) {
+      final numVal = int.tryParse(p);
+      if (numVal == null || numVal < 0 || numVal > 255) {
+        return (null, null);
+      }
+    }
+    return ('${parts[0]}.${parts[1]}.${parts[2]}.', parts[3]);
+  }
+
   /// Probes a single IP on port [port] to check if it matches [expectedDeviceId].
   /// Returns the parsed JSON response body if matched, or null otherwise.
   Future<Map<String, dynamic>?> probeDevice({
@@ -47,7 +70,7 @@ class LanDiscoveryService {
     required String expectedDeviceId,
     String? token,
     http.Client? client,
-    Duration timeout = const Duration(milliseconds: 600),
+    Duration timeout = const Duration(milliseconds: 450),
   }) async {
     final httpClient = client ?? _client ?? http.Client();
     try {
@@ -107,99 +130,313 @@ class LanDiscoveryService {
     return null;
   }
 
-  /// Searches mDNS and the local Wi-Fi subnet for a device matching [deviceId].
+  /// Queries the same-origin web backend proxy `/api/buddy/discover` when running on Web.
+  @visibleForTesting
+  Future<String?> discoverViaWebEndpoint({
+    required String deviceId,
+    int port = 8085,
+    http.Client? client,
+  }) async {
+    final httpClient = client ?? _client ?? http.Client();
+    try {
+      final uri = Uri(
+        path: '/api/buddy/discover',
+        queryParameters: {
+          'deviceId': deviceId,
+          'port': port.toString(),
+        },
+      );
+      final response = await httpClient.get(uri).timeout(const Duration(seconds: 4));
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic> &&
+            decoded['found'] == true &&
+            decoded['ip'] is String) {
+          final ip = (decoded['ip'] as String).trim();
+          if (ip.isNotEmpty) {
+            debugPrint('LanDiscoveryService: Located device via web proxy at $ip');
+            return ip;
+          }
+        }
+      }
+    } catch (_) {
+      // Endpoint unavailable (e.g. standalone web build outside FamilyAssistant)
+    } finally {
+      if (client == null && _client == null) {
+        httpClient.close();
+      }
+    }
+    return null;
+  }
+
+  Future<String?> _discoverViaNsd({
+    required String deviceId,
+    required int port,
+    String? token,
+    required http.Client httpClient,
+    required Duration probeTimeout,
+  }) async {
+    try {
+      final nsdIp = await _nsdChannel.invokeMethod<String>('discoverDevice', {
+        'deviceId': deviceId,
+        'timeoutMs': 1500,
+      });
+      if (nsdIp != null && nsdIp.trim().isNotEmpty) {
+        final cleanIp = nsdIp.trim();
+        final res = await probeDevice(
+          ip: cleanIp,
+          port: port,
+          expectedDeviceId: deviceId,
+          token: token,
+          client: httpClient,
+          timeout: probeTimeout,
+        );
+        if (res != null) {
+          debugPrint('LanDiscoveryService: Located device via Android NSD at $cleanIp');
+          return cleanIp;
+        }
+      }
+    } on MissingPluginException {
+      // NSD channel not registered on this platform
+    } catch (_) {
+      // Ignore platform or binding errors
+    }
+    return null;
+  }
+
+  Future<String?> _discoverViaMdns({
+    required String deviceId,
+    required int port,
+    String? token,
+    required http.Client httpClient,
+    required Duration probeTimeout,
+  }) async {
+    if (deviceId.trim().isEmpty) return null;
+    try {
+      final mDnsAddresses = await InternetAddress.lookup('FamilyLinkBuddy-$deviceId.local')
+          .timeout(const Duration(milliseconds: 400));
+      for (final addr in mDnsAddresses) {
+        final res = await probeDevice(
+          ip: addr.address,
+          port: port,
+          expectedDeviceId: deviceId,
+          token: token,
+          client: httpClient,
+          timeout: probeTimeout,
+        );
+        if (res != null) {
+          debugPrint('LanDiscoveryService: Located device via mDNS at ${addr.address}');
+          return addr.address;
+        }
+      }
+    } catch (_) {
+      // mDNS not available or unresolvable
+    }
+    return null;
+  }
+
+  Future<String?> _discoverViaNsdAndMdns({
+    required String deviceId,
+    required int port,
+    String? token,
+    required http.Client httpClient,
+    required Duration probeTimeout,
+  }) async {
+    final completer = Completer<String?>();
+    int remaining = 2;
+
+    void handleResult(String? ip) {
+      remaining--;
+      if (ip != null && !completer.isCompleted) {
+        completer.complete(ip);
+      } else if (remaining <= 0 && !completer.isCompleted) {
+        completer.complete(null);
+      }
+    }
+
+    _discoverViaNsd(
+      deviceId: deviceId,
+      port: port,
+      token: token,
+      httpClient: httpClient,
+      probeTimeout: probeTimeout,
+    ).then(handleResult);
+
+    _discoverViaMdns(
+      deviceId: deviceId,
+      port: port,
+      token: token,
+      httpClient: httpClient,
+      probeTimeout: probeTimeout,
+    ).then(handleResult);
+
+    return completer.future;
+  }
+
+  Future<String?> _probeCandidatesInBatches({
+    required List<String> candidates,
+    required String deviceId,
+    required int port,
+    String? token,
+    required http.Client httpClient,
+    required Duration probeTimeout,
+    required int concurrency,
+  }) async {
+    for (int i = 0; i < candidates.length; i += concurrency) {
+      final end = (i + concurrency).clamp(0, candidates.length);
+      final batch = candidates.sublist(i, end);
+
+      final futures = batch.map((ip) async {
+        final res = await probeDevice(
+          ip: ip,
+          port: port,
+          expectedDeviceId: deviceId,
+          token: token,
+          client: httpClient,
+          timeout: probeTimeout,
+        );
+        return res != null ? ip : null;
+      });
+
+      final results = await Future.wait(futures);
+      for (final foundIp in results) {
+        if (foundIp != null) {
+          debugPrint('LanDiscoveryService: Located device via subnet probe at $foundIp');
+          return foundIp;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Searches Web proxy (on web), NSD/mDNS (on native), and active local Wi-Fi subnets
+  /// for a device matching [deviceId].
+  /// [preferredIp]: optional last-known IP used to prioritize its last octet on active subnets
+  /// and serve as a fallback subnet if active subnets do not match.
   /// [candidateIps]: optional direct list of IPs to probe (ideal for tests or fixed IP pools).
   /// [subnetPrefix]: optional subnet prefix (e.g. '192.168.1.'). If omitted, discovers automatically.
   Future<String?> discoverDevice({
     required String deviceId,
     int port = 8085,
     String? token,
+    String? preferredIp,
     List<String>? candidateIps,
     String? subnetPrefix,
     http.Client? client,
-    Duration probeTimeout = const Duration(milliseconds: 600),
-    int concurrency = 25,
+    Duration probeTimeout = const Duration(milliseconds: 450),
+    int concurrency = 40,
   }) async {
     final httpClient = client ?? _client ?? http.Client();
-
     final List<String>? explicitCandidates = candidateIps ?? defaultCandidateIps;
-    final List<String> ipsToProbe = [];
 
     try {
       if (explicitCandidates != null && explicitCandidates.isNotEmpty) {
-        ipsToProbe.addAll(explicitCandidates);
+        final uniqueCandidates = LinkedHashSet<String>.from(explicitCandidates).toList();
+        return await _probeCandidatesInBatches(
+          candidates: uniqueCandidates,
+          deviceId: deviceId,
+          port: port,
+          token: token,
+          httpClient: httpClient,
+          probeTimeout: probeTimeout,
+          concurrency: concurrency,
+        );
+      }
+
+      // 1. On Web, query same-origin FamilyAssistant discovery proxy first
+      if (kIsWeb) {
+        final proxyIp = await discoverViaWebEndpoint(
+          deviceId: deviceId,
+          port: port,
+          client: httpClient,
+        );
+        if (proxyIp != null) {
+          return proxyIp;
+        }
+      }
+
+      // 2. On native platforms, try Android NSD and mDNS .local lookup concurrently
+      if (!kIsWeb) {
+        final nsdOrMdnsIp = await _discoverViaNsdAndMdns(
+          deviceId: deviceId,
+          port: port,
+          token: token,
+          httpClient: httpClient,
+          probeTimeout: probeTimeout,
+        );
+        if (nsdOrMdnsIp != null) {
+          return nsdOrMdnsIp;
+        }
+      }
+
+      // 3. Scan active local subnets, prioritizing the old last-octet first
+      final activePrefixes = <String>{};
+      if (subnetPrefix != null && subnetPrefix.isNotEmpty) {
+        activePrefixes.add(_normalizePrefix(subnetPrefix));
       } else {
-        // 1. Try mDNS hostname resolution: FamilyLinkBuddy-<deviceId>.local (native only)
-        if (!kIsWeb) {
-          try {
-            final mDnsAddresses = await InternetAddress.lookup('FamilyLinkBuddy-$deviceId.local')
-                .timeout(const Duration(milliseconds: 400));
-            for (final addr in mDnsAddresses) {
-              final res = await probeDevice(
-                ip: addr.address,
-                port: port,
-                expectedDeviceId: deviceId,
-                token: token,
-                client: httpClient,
-                timeout: probeTimeout,
-              );
-              if (res != null) {
-                debugPrint('LanDiscoveryService: Located device via mDNS at ${addr.address}');
-                return addr.address;
-              }
-            }
-          } catch (_) {
-            // mDNS not available or unresolvable
-          }
+        final discovered = await getLocalSubnetPrefixes();
+        for (final p in discovered) {
+          activePrefixes.add(_normalizePrefix(p));
         }
+      }
 
-        // 2. Prepare IP candidates to probe
-        final prefixes = <String>{};
-        if (subnetPrefix != null && subnetPrefix.isNotEmpty) {
-          prefixes.add(subnetPrefix.endsWith('.') ? subnetPrefix : '$subnetPrefix.');
-        } else {
-          final discovered = await getLocalSubnetPrefixes();
-          prefixes.addAll(discovered);
+      final (preferredPrefix, preferredLastOctet) = _splitIpv4(preferredIp);
+      final primaryCandidates = <String>{};
+
+      if (preferredLastOctet != null) {
+        for (final prefix in activePrefixes) {
+          primaryCandidates.add('$prefix$preferredLastOctet');
         }
+      }
 
-        for (final prefix in prefixes) {
+      for (final prefix in activePrefixes) {
+        for (int i = 1; i <= 254; i++) {
+          primaryCandidates.add('$prefix$i');
+        }
+      }
+
+      if (activePrefixes.isEmpty) {
+        primaryCandidates.addAll(['10.0.2.2', '127.0.0.1', 'localhost']);
+      }
+
+      final primaryHit = await _probeCandidatesInBatches(
+        candidates: primaryCandidates.toList(),
+        deviceId: deviceId,
+        port: port,
+        token: token,
+        httpClient: httpClient,
+        probeTimeout: probeTimeout,
+        concurrency: concurrency,
+      );
+      if (primaryHit != null) {
+        return primaryHit;
+      }
+
+      // Fallback: if preferredIp belonged to a different subnet, probe it and its subnet
+      if (preferredIp != null && preferredIp.trim().isNotEmpty) {
+        final cleanPreferred = preferredIp.trim();
+        final fallbackCandidates = <String>{};
+        if (!primaryCandidates.contains(cleanPreferred)) {
+          fallbackCandidates.add(cleanPreferred);
+        }
+        if (preferredPrefix != null && !activePrefixes.contains(preferredPrefix)) {
           for (int i = 1; i <= 254; i++) {
-            ipsToProbe.add('$prefix$i');
+            final ip = '$preferredPrefix$i';
+            if (!primaryCandidates.contains(ip)) {
+              fallbackCandidates.add(ip);
+            }
           }
         }
-
-        if (prefixes.isEmpty) {
-          ipsToProbe.addAll(['10.0.2.2', '127.0.0.1', 'localhost']);
-        }
-      }
-
-      if (ipsToProbe.isEmpty) {
-        return null;
-      }
-
-      // 3. Concurrently probe candidate IPs in batches
-      for (int i = 0; i < ipsToProbe.length; i += concurrency) {
-        final end = (i + concurrency).clamp(0, ipsToProbe.length);
-        final batch = ipsToProbe.sublist(i, end);
-
-        final futures = batch.map((ip) async {
-          final res = await probeDevice(
-            ip: ip,
+        if (fallbackCandidates.isNotEmpty) {
+          return await _probeCandidatesInBatches(
+            candidates: fallbackCandidates.toList(),
+            deviceId: deviceId,
             port: port,
-            expectedDeviceId: deviceId,
             token: token,
-            client: httpClient,
-            timeout: probeTimeout,
+            httpClient: httpClient,
+            probeTimeout: probeTimeout,
+            concurrency: concurrency,
           );
-          return res != null ? ip : null;
-        });
-
-        final results = await Future.wait(futures);
-        for (final foundIp in results) {
-          if (foundIp != null) {
-            debugPrint('LanDiscoveryService: Located device via subnet probe at $foundIp');
-            return foundIp;
-          }
         }
       }
 
@@ -211,42 +448,51 @@ class LanDiscoveryService {
     }
   }
 
-  /// Automatically re-discovers a paired device when unreachable.
-  /// When found, updates [PairingRepository] and notifies [VolumeRepository].
+  /// Automatically re-discovers a paired device when unreachable across current Wi-Fi subnets.
+  /// When found, updates [PairingRepository] by [deviceId] and notifies [VolumeRepository].
   Future<String?> rediscoverDevice({
     required String deviceId,
     int port = 8085,
     String? token,
+    String? preferredIp,
     required PairingRepository pairingRepository,
     VolumeRepository? volumeRepository,
     List<String>? candidateIps,
     String? subnetPrefix,
     http.Client? client,
+    Duration probeTimeout = const Duration(milliseconds: 450),
+    int concurrency = 40,
   }) async {
-    // Determine subnet prefix from existing cached IP if available
-    String? prefix = subnetPrefix;
-    if (prefix == null && candidateIps == null) {
-      final current = await pairingRepository.loadPairedDevice();
-      final cachedIp = current?.localIpAddress;
-      if (cachedIp != null && cachedIp.contains('.')) {
-        final lastDot = cachedIp.lastIndexOf('.');
-        if (lastDot != -1) {
-          prefix = '${cachedIp.substring(0, lastDot)}.';
+    String? cachedIp = preferredIp;
+    if (cachedIp == null || cachedIp.isEmpty) {
+      final allDevices = await pairingRepository.loadAllPairedDevices();
+      PairedDevice? matched;
+      for (final d in allDevices) {
+        if (d.id == deviceId || d.token == deviceId || (token != null && d.token == token)) {
+          matched = d;
+          break;
         }
       }
+      matched ??= await pairingRepository.loadPairedDevice();
+      cachedIp = matched?.localIpAddress;
     }
 
+    // Do NOT lock subnetPrefix to cachedIp's old subnet when subnetPrefix is null;
+    // allow discoverDevice() to inspect active Wi-Fi interfaces via getLocalSubnetPrefixes().
     final newIp = await discoverDevice(
       deviceId: deviceId,
       port: port,
       token: token,
+      preferredIp: cachedIp,
       candidateIps: candidateIps,
-      subnetPrefix: prefix,
+      subnetPrefix: subnetPrefix,
       client: client,
+      probeTimeout: probeTimeout,
+      concurrency: concurrency,
     );
 
     if (newIp != null) {
-      await pairingRepository.updateDeviceIp(newIp, port: port);
+      await pairingRepository.updateDeviceIp(newIp, deviceId: deviceId, port: port);
       if (volumeRepository != null) {
         volumeRepository.localIpAddress = newIp;
       }

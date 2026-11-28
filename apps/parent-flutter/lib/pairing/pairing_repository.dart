@@ -249,8 +249,10 @@ class PairingRepository {
 
   Future<List<PairedDevice>> loadPairedDevices() => loadAllPairedDevices();
 
-  Future<void> savePairedDevice(PairedDevice device) async {
-    final prefs = await SharedPreferences.getInstance();
+  Future<void> _writeSingleDevicePrefs(
+    SharedPreferences prefs,
+    PairedDevice device,
+  ) async {
     await prefs.setString(_keyDeviceId, device.id);
     await prefs.setString(_keyDeviceName, device.name);
     await prefs.setString(_keyDeviceToken, device.token);
@@ -261,6 +263,11 @@ class PairingRepository {
       await prefs.remove(_keyDeviceIp);
     }
     await prefs.setInt(_keyDevicePort, device.port);
+  }
+
+  Future<void> savePairedDevice(PairedDevice device) async {
+    final prefs = await SharedPreferences.getInstance();
+    await _writeSingleDevicePrefs(prefs, device);
 
     final devices = await loadAllPairedDevices();
     final index = devices.indexWhere((d) => d.id == device.id || d.token == device.token);
@@ -288,24 +295,59 @@ class PairingRepository {
       final currentToken = prefs.getString(_keyDeviceToken);
       final currentId = prefs.getString(_keyDeviceId);
       if (currentId == deviceId || currentToken == deviceId) {
-        final first = devices.first;
-        await prefs.setString(_keyDeviceId, first.id);
-        await prefs.setString(_keyDeviceName, first.name);
-        await prefs.setString(_keyDeviceToken, first.token);
-        await prefs.setInt(_keyLastSeen, first.lastSeen.millisecondsSinceEpoch);
-        if (first.localIpAddress != null && first.localIpAddress!.isNotEmpty) {
-          await prefs.setString(_keyDeviceIp, first.localIpAddress!);
-        } else {
-          await prefs.remove(_keyDeviceIp);
-        }
-        await prefs.setInt(_keyDevicePort, first.port);
+        await _writeSingleDevicePrefs(prefs, devices.first);
       }
     } else {
       await clearPairedDevice();
     }
   }
 
-  Future<void> updateDeviceIp(String newIp, {int? port}) async {
+  Future<void> updateDeviceIp(String newIp, {String? deviceId, int? port}) async {
+    final prefs = await SharedPreferences.getInstance();
+    final trimmedId = deviceId?.trim();
+
+    if (trimmedId != null && trimmedId.isNotEmpty) {
+      final devices = await loadAllPairedDevices();
+      final index = devices.indexWhere(
+        (d) => d.id == trimmedId || d.token == trimmedId,
+      );
+      if (index >= 0) {
+        final updated = devices[index].copyWith(
+          localIpAddress: newIp,
+          port: port ?? devices[index].port,
+          lastSeen: DateTime.now(),
+        );
+        devices[index] = updated;
+        await prefs.setString(
+          _keyDevicesList,
+          jsonEncode(devices.map((d) => d.toJson()).toList()),
+        );
+
+        final activeId = prefs.getString(_keyDeviceId);
+        final activeToken = prefs.getString(_keyDeviceToken);
+        final matchesActive = activeId == updated.id ||
+            activeToken == updated.token ||
+            activeId == trimmedId ||
+            activeToken == trimmedId;
+        final noActiveSingle = (activeToken == null || activeToken.isEmpty) && index == 0;
+        if (matchesActive || noActiveSingle) {
+          await _writeSingleDevicePrefs(prefs, updated);
+        }
+        return;
+      }
+
+      final single = _loadSinglePairedDevice(prefs);
+      if (single != null && (single.id == trimmedId || single.token == trimmedId)) {
+        final updated = single.copyWith(
+          localIpAddress: newIp,
+          port: port ?? single.port,
+          lastSeen: DateTime.now(),
+        );
+        await savePairedDevice(updated);
+      }
+      return;
+    }
+
     final current = await loadPairedDevice();
     if (current != null) {
       final updated = current.copyWith(

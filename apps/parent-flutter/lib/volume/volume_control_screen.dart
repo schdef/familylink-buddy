@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../pairing/pairing_repository.dart';
 import '../pairing/pairing_screen.dart';
+import '../pairing/device_rediscovery_coordinator.dart';
 import '../pairing/lan_discovery_service.dart';
 import '../pairing/device_list_screen.dart';
 import '../bedtime/bedtime_schedule_screen.dart';
@@ -64,6 +65,7 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
 
     _volumeRepository = Provider.of<VolumeRepository>(context, listen: false);
     _volumeRepository.addListener(_onRepositoryUpdate);
+    DeviceRediscoveryCoordinator.instance.addOnIpUpdatedListener(_onCoordinatorIpUpdated);
     _volumeRepository.initialize().then((_) {
       _volumeRepository.subscribeToDevice(
         _currentDevice.fcmToken,
@@ -71,10 +73,30 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
         deviceId: _currentDevice.id,
         pairingRepo: PairingRepository(),
         discoveryService: LanDiscoveryService(),
+        rediscoveryCoordinator: DeviceRediscoveryCoordinator.instance,
       );
       _volumeRepository.requestVolumeReport(_currentDevice.fcmToken);
     });
     _loadAllDevices();
+  }
+
+  void _onCoordinatorIpUpdated(String deviceId, String newIp, int port) {
+    if (!mounted || newIp.isEmpty) return;
+    if (deviceId == _currentDevice.id || deviceId == _currentDevice.token) {
+      if (_currentDevice.localIpAddress != newIp || _currentDevice.port != port) {
+        setState(() {
+          _currentDevice = _currentDevice.copyWith(localIpAddress: newIp, port: port);
+          _allDevices = _allDevices
+              .map((d) => (d.id == deviceId || d.token == deviceId)
+                  ? d.copyWith(localIpAddress: newIp, port: port)
+                  : d)
+              .toList();
+        });
+      }
+      if (_volumeRepository.localIpAddress != newIp) {
+        _volumeRepository.localIpAddress = newIp;
+      }
+    }
   }
 
   Future<void> _loadAllDevices() async {
@@ -103,6 +125,7 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
       deviceId: newDevice.id,
       pairingRepo: PairingRepository(),
       discoveryService: LanDiscoveryService(),
+      rediscoveryCoordinator: DeviceRediscoveryCoordinator.instance,
     );
     _volumeRepository.requestVolumeReport(newDevice.fcmToken);
     PairingRepository().savePairedDevice(newDevice);
@@ -122,6 +145,18 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     if (mounted) {
       final strings = context.strings;
       setState(() {
+        final repoIp = _volumeRepository.localIpAddress;
+        if (repoIp != null &&
+            repoIp.isNotEmpty &&
+            repoIp != _currentDevice.localIpAddress) {
+          _currentDevice = _currentDevice.copyWith(localIpAddress: repoIp);
+          _allDevices = _allDevices
+              .map((d) => d.id == _currentDevice.id
+                  ? d.copyWith(localIpAddress: repoIp)
+                  : d)
+              .toList();
+        }
+
         // Check if we were refreshing and just received a fresh volume report timestamp
         if (_isRefreshing &&
             _volumeRepository.volumeState.timestamp != null &&
@@ -151,6 +186,7 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
   @override
   void dispose() {
     _refreshTimeoutTimer?.cancel();
+    DeviceRediscoveryCoordinator.instance.removeOnIpUpdatedListener(_onCoordinatorIpUpdated);
     _volumeRepository.removeListener(_onRepositoryUpdate);
     _volumeRepository.stopPolling();
     _animController.dispose();

@@ -1,9 +1,14 @@
 package com.familylink.buddy.parent
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.annotation.NonNull
@@ -14,14 +19,27 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity: FlutterActivity() {
     private val CHANNEL = "com.familylink.buddy.parent/updater"
+    private val NSD_CHANNEL = "com.familylink.buddy.parent/nsd"
     private val REQUEST_CODE_PICK_APK = 1001
     private var pendingPickerResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NSD_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "discoverDevice" -> {
+                    val deviceId = call.argument<String>("deviceId")?.trim() ?: ""
+                    val timeoutMs = (call.argument<Number>("timeoutMs")?.toLong() ?: 1500L).coerceIn(300L, 10000L)
+                    discoverDeviceViaNsd(deviceId, timeoutMs, result)
+                }
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "getAppVersionCode" -> {
@@ -201,6 +219,132 @@ class MainActivity: FlutterActivity() {
                     }
                 }
             }.start()
+        }
+    }
+
+    private fun discoverDeviceViaNsd(
+        deviceId: String,
+        timeoutMs: Long,
+        result: MethodChannel.Result
+    ) {
+        val nsdManager = context.getSystemService(Context.NSD_SERVICE) as? NsdManager
+        if (nsdManager == null) {
+            result.success(null)
+            return
+        }
+
+        val completed = AtomicBoolean(false)
+        val discoveryStarted = AtomicBoolean(false)
+        val isResolving = AtomicBoolean(false)
+        val pendingServices = ConcurrentLinkedQueue<NsdServiceInfo>()
+        val mainHandler = Handler(Looper.getMainLooper())
+        var discoveryListener: NsdManager.DiscoveryListener? = null
+        lateinit var timeoutRunnable: Runnable
+
+        fun finish(ip: String?) {
+            if (completed.compareAndSet(false, true)) {
+                mainHandler.removeCallbacks(timeoutRunnable)
+                pendingServices.clear()
+                if (discoveryStarted.get()) {
+                    try {
+                        discoveryListener?.let { nsdManager.stopServiceDiscovery(it) }
+                    } catch (_: Exception) {}
+                }
+                mainHandler.post {
+                    result.success(ip)
+                }
+            }
+        }
+
+        timeoutRunnable = Runnable { finish(null) }
+
+        fun resolveNext() {
+            if (completed.get()) return
+            if (!isResolving.compareAndSet(false, true)) return
+            val next = pendingServices.poll()
+            if (next == null) {
+                isResolving.set(false)
+                return
+            }
+
+            try {
+                @Suppress("DEPRECATION")
+                nsdManager.resolveService(next, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                        isResolving.set(false)
+                        if (!completed.get()) {
+                            resolveNext()
+                        }
+                    }
+
+                    override fun onServiceResolved(resolvedInfo: NsdServiceInfo) {
+                        isResolving.set(false)
+                        if (completed.get()) return
+
+                        val resolvedName = resolvedInfo.serviceName ?: ""
+                        val attrDeviceIdBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                            resolvedInfo.attributes?.get("deviceId")
+                        } else {
+                            null
+                        }
+                        val attrDeviceId = attrDeviceIdBytes?.toString(Charsets.UTF_8)?.trim() ?: ""
+
+                        val matches = deviceId.isBlank() ||
+                            resolvedName.contains(deviceId, ignoreCase = true) ||
+                            attrDeviceId.equals(deviceId, ignoreCase = true) ||
+                            attrDeviceId.contains(deviceId, ignoreCase = true)
+
+                        @Suppress("DEPRECATION")
+                        val hostAddress = resolvedInfo.host?.hostAddress
+                        if (matches && !hostAddress.isNullOrBlank()) {
+                            finish(hostAddress)
+                        } else {
+                            resolveNext()
+                        }
+                    }
+                })
+            } catch (_: Exception) {
+                isResolving.set(false)
+                if (!completed.get()) {
+                    resolveNext()
+                }
+            }
+        }
+
+        discoveryListener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(regType: String) {
+                discoveryStarted.set(true)
+            }
+
+            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                if (completed.get()) return
+                pendingServices.add(serviceInfo)
+                resolveNext()
+            }
+
+            override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
+
+            override fun onDiscoveryStopped(serviceType: String) {
+                discoveryStarted.set(false)
+            }
+
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                discoveryStarted.set(false)
+                finish(null)
+            }
+
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
+        }
+
+        mainHandler.postDelayed(timeoutRunnable, timeoutMs)
+        try {
+            nsdManager.discoverServices(
+                "_familylinkbuddy._tcp",
+                NsdManager.PROTOCOL_DNS_SD,
+                discoveryListener
+            )
+        } catch (_: Exception) {
+            finish(null)
         }
     }
 }

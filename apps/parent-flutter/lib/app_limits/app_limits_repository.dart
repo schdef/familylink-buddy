@@ -3,11 +3,17 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../pairing/device_rediscovery_coordinator.dart';
+import '../pairing/pairing_repository.dart';
 import 'app_limits_model.dart';
 
 class AppLimitsRepository extends ChangeNotifier {
   final http.Client? _httpClient;
   final SharedPreferences? _prefs;
+  DeviceRediscoveryCoordinator? _rediscoveryCoordinator;
+  DeviceRediscoveryCoordinator? _attachedCoordinator;
+  DeviceIpUpdatedCallback? _ipUpdatedListener;
+  PairingRepository? _pairingRepository;
 
   AppLimitsState _state = const AppLimitsState(
     installedApps: defaultInstalledApps,
@@ -17,16 +23,71 @@ class AppLimitsRepository extends ChangeNotifier {
   List<AppOpeningRecord> _appHistory = [];
   Timer? _pollingTimer;
   bool _isDisposed = false;
+  bool _isRediscovering = false;
+  String? _localIpAddress;
+  String? _discoveredIpAddress;
+  String? _activeChildToken;
+  String? _deviceId;
 
   AppLimitsRepository({
     http.Client? httpClient,
     SharedPreferences? prefs,
     dynamic firestore,
+    DeviceRediscoveryCoordinator? rediscoveryCoordinator,
+    PairingRepository? pairingRepository,
   })  : _httpClient = httpClient,
-        _prefs = prefs;
+        _prefs = prefs,
+        _rediscoveryCoordinator = rediscoveryCoordinator,
+        _pairingRepository = pairingRepository;
 
   AppLimitsState get state => _state;
   List<AppOpeningRecord> get appHistory => _appHistory;
+  String? get localIpAddress => _discoveredIpAddress ?? _localIpAddress;
+
+  set localIpAddress(String? ip) {
+    _localIpAddress = ip;
+    _discoveredIpAddress = ip;
+    notifyListeners();
+  }
+
+  void setDiscoveryDependencies({
+    DeviceRediscoveryCoordinator? rediscoveryCoordinator,
+    PairingRepository? pairingRepository,
+    String? deviceId,
+  }) {
+    if (rediscoveryCoordinator != null) {
+      _rediscoveryCoordinator = rediscoveryCoordinator;
+    }
+    if (pairingRepository != null) {
+      _pairingRepository = pairingRepository;
+    }
+    if (deviceId != null) {
+      _deviceId = deviceId;
+    }
+    _attachCoordinatorListener();
+  }
+
+  void _attachCoordinatorListener() {
+    final target = _rediscoveryCoordinator ?? DeviceRediscoveryCoordinator.instance;
+    if (_attachedCoordinator == target && _ipUpdatedListener != null) {
+      return;
+    }
+    if (_attachedCoordinator != null && _ipUpdatedListener != null) {
+      _attachedCoordinator!.removeOnIpUpdatedListener(_ipUpdatedListener!);
+    }
+    _ipUpdatedListener = (String devId, String newIp, int port) {
+      if (_isDisposed) return;
+      final matches = (_deviceId != null && _deviceId == devId) ||
+          (_activeChildToken != null && _activeChildToken == devId);
+      if (matches && newIp.isNotEmpty && _discoveredIpAddress != newIp) {
+        _discoveredIpAddress = newIp;
+        _localIpAddress = newIp;
+        notifyListeners();
+      }
+    };
+    target.addOnIpUpdatedListener(_ipUpdatedListener!);
+    _attachedCoordinator = target;
+  }
 
   @visibleForTesting
   set state(AppLimitsState value) {
@@ -246,8 +307,16 @@ class AppLimitsRepository extends ChangeNotifier {
   Future<void> saveHistoryCache(String childToken) => _saveHistoryCache(childToken);
 
   String _resolveHost(String? localIpAddress, String childToken) {
+    if (_discoveredIpAddress != null &&
+        _discoveredIpAddress!.isNotEmpty &&
+        (_activeChildToken == null || _activeChildToken == childToken)) {
+      return _discoveredIpAddress!;
+    }
     if (localIpAddress != null && localIpAddress.isNotEmpty) {
       return localIpAddress;
+    }
+    if (_localIpAddress != null && _localIpAddress!.isNotEmpty) {
+      return _localIpAddress!;
     }
     if (childToken == 'emulator') {
       return '10.0.2.2';
@@ -258,11 +327,60 @@ class AppLimitsRepository extends ChangeNotifier {
     return '10.0.2.2';
   }
 
+  Future<void> _handleConnectionFailure(String childToken, String failedHost) async {
+    if (_isDisposed || _isRediscovering) return;
+    _isRediscovering = true;
+    try {
+      final coordinator = _rediscoveryCoordinator ?? DeviceRediscoveryCoordinator.instance;
+      final newIp = await coordinator.rediscoverOnUnreachable(
+        deviceId: _deviceId,
+        token: childToken,
+        failedIp: failedHost,
+        hasExplicitConfig: _rediscoveryCoordinator != null || _pairingRepository != null,
+        client: _httpClient,
+        pairingRepository: _pairingRepository,
+      );
+      if (newIp != null && newIp.isNotEmpty && !_isDisposed) {
+        _discoveredIpAddress = newIp;
+        _localIpAddress = newIp;
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint('AppLimitsRepository: rediscovery error: $e');
+    } finally {
+      _isRediscovering = false;
+    }
+  }
+
   @visibleForTesting
   Timer? get pollingTimer => _pollingTimer;
 
   /// Starts listening to device rules over LAN
-  Future<void> subscribeToDevice(String childFcmToken, {String? localIpAddress}) async {
+  Future<void> subscribeToDevice(
+    String childFcmToken, {
+    String? localIpAddress,
+    String? deviceId,
+    DeviceRediscoveryCoordinator? rediscoveryCoordinator,
+    PairingRepository? pairingRepository,
+  }) async {
+    if (_activeChildToken != childFcmToken) {
+      _discoveredIpAddress = null;
+    }
+    _activeChildToken = childFcmToken;
+    if (localIpAddress != null && localIpAddress.isNotEmpty) {
+      _localIpAddress = localIpAddress;
+    }
+    if (deviceId != null) {
+      _deviceId = deviceId;
+    }
+    if (rediscoveryCoordinator != null) {
+      _rediscoveryCoordinator = rediscoveryCoordinator;
+    }
+    if (pairingRepository != null) {
+      _pairingRepository = pairingRepository;
+    }
+    _attachCoordinatorListener();
+
     await _loadCache(childFcmToken);
     fetchRules(childFcmToken, localIpAddress: localIpAddress);
     fetchInstalledApps(childFcmToken, localIpAddress: localIpAddress);
@@ -271,7 +389,10 @@ class AppLimitsRepository extends ChangeNotifier {
     _pollingTimer?.cancel();
     _pollingTimer = Timer.periodic(
       const Duration(seconds: 4),
-      (_) => fetchRules(childFcmToken, localIpAddress: localIpAddress),
+      (_) => fetchRules(
+        childFcmToken,
+        localIpAddress: _discoveredIpAddress ?? localIpAddress,
+      ),
     );
   }
 
@@ -285,6 +406,9 @@ class AppLimitsRepository extends ChangeNotifier {
   void dispose() {
     _isDisposed = true;
     stopPolling();
+    if (_attachedCoordinator != null && _ipUpdatedListener != null) {
+      _attachedCoordinator!.removeOnIpUpdatedListener(_ipUpdatedListener!);
+    }
     super.dispose();
   }
 
@@ -300,8 +424,8 @@ class AppLimitsRepository extends ChangeNotifier {
     String childFcmToken, {
     String? localIpAddress,
   }) async {
+    final host = _resolveHost(localIpAddress, childFcmToken);
     try {
-      final host = _resolveHost(localIpAddress, childFcmToken);
       final url = Uri.parse('http://$host:8085/get_app_rules');
       final client = _httpClient;
       final response = client != null
@@ -343,6 +467,7 @@ class AppLimitsRepository extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('AppLimitsRepository: fetchRules error: $e');
+      unawaited(_handleConnectionFailure(childFcmToken, host));
     }
     return false;
   }
@@ -352,8 +477,8 @@ class AppLimitsRepository extends ChangeNotifier {
     String childFcmToken, {
     String? localIpAddress,
   }) async {
+    final host = _resolveHost(localIpAddress, childFcmToken);
     try {
-      final host = _resolveHost(localIpAddress, childFcmToken);
       final url = Uri.parse('http://$host:8085/installed_apps');
       final client = _httpClient;
       final response = client != null
@@ -378,6 +503,7 @@ class AppLimitsRepository extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('AppLimitsRepository: fetchInstalledApps error: $e');
+      unawaited(_handleConnectionFailure(childFcmToken, host));
     }
     return false;
   }
@@ -388,8 +514,8 @@ class AppLimitsRepository extends ChangeNotifier {
     String? localIpAddress,
     int days = 5,
   }) async {
+    final host = _resolveHost(localIpAddress, childFcmToken);
     try {
-      final host = _resolveHost(localIpAddress, childFcmToken);
       final url = Uri.parse('http://$host:8085/app_history?days=$days');
       final client = _httpClient;
       final response = client != null
@@ -413,6 +539,7 @@ class AppLimitsRepository extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('AppLimitsRepository: fetchAppHistory error: $e');
+      unawaited(_handleConnectionFailure(childFcmToken, host));
     }
     return _appHistory;
   }
@@ -559,6 +686,7 @@ class AppLimitsRepository extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('Direct HTTP set_app_rules error: $e');
+      unawaited(_handleConnectionFailure(childFcmToken, host));
       return false;
     }
   }
@@ -636,6 +764,7 @@ class AppLimitsRepository extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('toggle_block_app error: $e');
+      unawaited(_handleConnectionFailure(childFcmToken, host));
     }
 
     // Fall back to saveRules for backward compatibility
@@ -692,6 +821,7 @@ class AppLimitsRepository extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('add_bonus_minutes error: $e');
+      unawaited(_handleConnectionFailure(childFcmToken, host));
     }
 
     return saveRules(childFcmToken, localIpAddress: localIpAddress);

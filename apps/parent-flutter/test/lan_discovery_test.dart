@@ -1,10 +1,23 @@
 import 'dart:convert';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:parent_app/pairing/lan_discovery_service.dart';
 import 'package:parent_app/pairing/pairing_repository.dart';
 import 'package:parent_app/volume/volume_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _TestLanDiscoveryService extends LanDiscoveryService {
+  final List<String> activePrefixes;
+
+  _TestLanDiscoveryService({
+    super.client,
+    required this.activePrefixes,
+  });
+
+  @override
+  Future<List<String>> getLocalSubnetPrefixes() async => activePrefixes;
+}
 
 class MockHttpClient extends http.BaseClient {
   final Future<http.Response> Function(http.Request request) handler;
@@ -186,6 +199,149 @@ void main() {
 
       // Verify VolumeRepository localIpAddress was updated
       expect(volumeRepo.localIpAddress, '192.168.1.75');
+    });
+
+    test('rediscoverDevice scans active Wi-Fi subnet instead of locking to old cached subnet and prioritizes old last-octet', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+      final pairingRepo = PairingRepository();
+
+      // Device was paired on old Wi-Fi 192.168.1.44
+      await pairingRepo.savePairedDevice(
+        PairedDevice(
+          id: 'child-tab-cross',
+          name: 'Child Tablet',
+          token: 'tok-cross',
+          localIpAddress: '192.168.1.44',
+          lastSeen: DateTime.now(),
+        ),
+      );
+      final volumeRepo = VolumeRepository()..localIpAddress = '192.168.1.44';
+
+      final probedHosts = <String>[];
+      final mockClient = MockHttpClient((req) async {
+        probedHosts.add(req.url.host);
+        if (req.url.host == '192.168.178.44') {
+          return http.Response(
+            jsonEncode({
+              'status': 'online',
+              'deviceId': 'child-tab-cross',
+              'deviceName': 'Child Tablet',
+            }),
+            200,
+          );
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final service = _TestLanDiscoveryService(
+        client: mockClient,
+        activePrefixes: ['192.168.178.'],
+      );
+
+      final newIp = await service.rediscoverDevice(
+        deviceId: 'child-tab-cross',
+        token: 'tok-cross',
+        pairingRepository: pairingRepo,
+        volumeRepository: volumeRepo,
+      );
+
+      expect(newIp, '192.168.178.44');
+      // First IP probed in active subnet should be 192.168.178.44 (prioritized last-octet)
+      expect(probedHosts.first, '192.168.178.44');
+      expect(volumeRepo.localIpAddress, '192.168.178.44');
+
+      final updated = await pairingRepo.loadPairedDevice();
+      expect(updated?.localIpAddress, '192.168.178.44');
+    });
+
+    test('discoverDevice falls back to preferredIp subnet if active subnet has no match', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final probedHosts = <String>[];
+      final mockClient = MockHttpClient((req) async {
+        probedHosts.add(req.url.host);
+        if (req.url.host == '192.168.2.55') {
+          return http.Response(
+            jsonEncode({'status': 'online', 'deviceId': 'dev-fallback'}),
+            200,
+          );
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final service = _TestLanDiscoveryService(
+        client: mockClient,
+        activePrefixes: ['10.0.5.'],
+      );
+
+      final foundIp = await service.discoverDevice(
+        deviceId: 'dev-fallback',
+        preferredIp: '192.168.2.55',
+      );
+
+      expect(foundIp, '192.168.2.55');
+      expect(probedHosts.any((h) => h.startsWith('10.0.5.')), isTrue);
+      expect(probedHosts, contains('192.168.2.55'));
+    });
+
+    test('discoverViaWebEndpoint queries same-origin /api/buddy/discover and handles 404', () async {
+      final okClient = MockHttpClient((req) async {
+        expect(req.url.path, '/api/buddy/discover');
+        expect(req.url.queryParameters['deviceId'], 'child-1');
+        expect(req.url.queryParameters['port'], '8085');
+        return http.Response(
+          jsonEncode({'found': true, 'ip': '192.168.178.88'}),
+          200,
+        );
+      });
+
+      final serviceOk = LanDiscoveryService(client: okClient);
+      final ip = await serviceOk.discoverViaWebEndpoint(deviceId: 'child-1', port: 8085);
+      expect(ip, '192.168.178.88');
+
+      final failClient = MockHttpClient((req) async => http.Response('Not Found', 404));
+      final serviceFail = LanDiscoveryService(client: failClient);
+      expect(await serviceFail.discoverViaWebEndpoint(deviceId: 'child-1'), isNull);
+    });
+
+    test('discoverDevice uses Android NSD MethodChannel and verifies via probeDevice', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const channel = MethodChannel('com.familylink.buddy.parent/nsd');
+      String? invokedMethod;
+      Map<dynamic, dynamic>? invokedArgs;
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        invokedMethod = call.method;
+        invokedArgs = call.arguments as Map<dynamic, dynamic>?;
+        return '192.168.178.91';
+      });
+
+      try {
+        final mockClient = MockHttpClient((req) async {
+          if (req.url.host == '192.168.178.91' && req.url.path == '/status') {
+            return http.Response(
+              jsonEncode({'status': 'online', 'deviceId': 'nsd-device-1'}),
+              200,
+            );
+          }
+          return http.Response('Not found', 404);
+        });
+
+        final service = _TestLanDiscoveryService(
+          client: mockClient,
+          activePrefixes: const [],
+        );
+
+        final foundIp = await service.discoverDevice(deviceId: 'nsd-device-1');
+        expect(foundIp, '192.168.178.91');
+        expect(invokedMethod, 'discoverDevice');
+        expect(invokedArgs?['deviceId'], 'nsd-device-1');
+        expect(invokedArgs?['timeoutMs'], 1500);
+      } finally {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      }
     });
   });
 }

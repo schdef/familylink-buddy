@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import '../pairing/device_rediscovery_coordinator.dart';
 import '../pairing/lan_discovery_service.dart';
 import '../pairing/pairing_repository.dart';
 
@@ -138,30 +139,65 @@ class VolumeRepository extends ChangeNotifier {
   String? _activeChildToken;
   LanDiscoveryService? _lanDiscoveryService;
   PairingRepository? _pairingRepository;
+  DeviceRediscoveryCoordinator? _rediscoveryCoordinator;
+  DeviceRediscoveryCoordinator? _attachedCoordinator;
+  DeviceIpUpdatedCallback? _ipUpdatedListener;
   String? _deviceId;
   bool _isRediscovering = false;
+  bool _isDisposed = false;
 
-  VolumeRepository({http.Client? httpClient}) : _httpClient = httpClient;
+  VolumeRepository({
+    http.Client? httpClient,
+    DeviceRediscoveryCoordinator? rediscoveryCoordinator,
+  })  : _httpClient = httpClient,
+        _rediscoveryCoordinator = rediscoveryCoordinator;
 
   VolumeState get volumeState => _volumeState;
   bool get isConnected => _isConnected;
   DateTime? get lastSeen => _lastSeen;
   String? get localIpAddress => _localIpAddress;
   Duration get currentPollingInterval => _currentPollingInterval;
+  bool get isRediscovering => _isRediscovering;
 
   set localIpAddress(String? ip) {
     _localIpAddress = ip;
     notifyListeners();
   }
 
+  void _attachCoordinatorListener() {
+    final target = _rediscoveryCoordinator ?? DeviceRediscoveryCoordinator.instance;
+    if (_attachedCoordinator == target && _ipUpdatedListener != null) {
+      return;
+    }
+    if (_attachedCoordinator != null && _ipUpdatedListener != null) {
+      _attachedCoordinator!.removeOnIpUpdatedListener(_ipUpdatedListener!);
+    }
+    _ipUpdatedListener = (String devId, String newIp, int port) {
+      if (_isDisposed) return;
+      final matchesDevice = (_deviceId != null && _deviceId == devId) ||
+          (_activeChildToken != null && _activeChildToken == devId);
+      if (matchesDevice && newIp.isNotEmpty && _localIpAddress != newIp) {
+        _localIpAddress = newIp;
+        notifyListeners();
+      }
+    };
+    target.addOnIpUpdatedListener(_ipUpdatedListener!);
+    _attachedCoordinator = target;
+  }
+
   void setDiscoveryDependencies({
     LanDiscoveryService? lanDiscoveryService,
     PairingRepository? pairingRepository,
     String? deviceId,
+    DeviceRediscoveryCoordinator? rediscoveryCoordinator,
   }) {
     _lanDiscoveryService = lanDiscoveryService;
     _pairingRepository = pairingRepository;
     _deviceId = deviceId;
+    if (rediscoveryCoordinator != null) {
+      _rediscoveryCoordinator = rediscoveryCoordinator;
+    }
+    _attachCoordinatorListener();
   }
 
   /// Initialize the repository (no cloud/Firebase required)
@@ -176,16 +212,21 @@ class VolumeRepository extends ChangeNotifier {
     String? deviceId,
     PairingRepository? pairingRepo,
     LanDiscoveryService? discoveryService,
+    DeviceRediscoveryCoordinator? rediscoveryCoordinator,
   }) {
     _activeChildToken = childFcmToken;
     if (deviceId != null) _deviceId = deviceId;
     if (pairingRepo != null) _pairingRepository = pairingRepo;
     if (discoveryService != null) _lanDiscoveryService = discoveryService;
+    if (rediscoveryCoordinator != null) {
+      _rediscoveryCoordinator = rediscoveryCoordinator;
+    }
     if (ipAddress != null && ipAddress.isNotEmpty) {
       _localIpAddress = ipAddress;
     } else if ((_localIpAddress == null || _localIpAddress!.isEmpty) && childFcmToken.contains('.')) {
       _localIpAddress = childFcmToken;
     }
+    _attachCoordinatorListener();
 
     _pollingTimer?.cancel();
     _currentPollingInterval = _volumeState.isMusicActive ? activePollingInterval : defaultPollingInterval;
@@ -393,22 +434,34 @@ class VolumeRepository extends ChangeNotifier {
     _isConnected = false;
     notifyListeners();
 
-    if (_isRediscovering) return;
+    if (_isRediscovering || _isDisposed) return;
     final devId = _deviceId;
     final repo = _pairingRepository;
-    if (devId == null || devId.isEmpty || repo == null) return;
+    final coordinator = _rediscoveryCoordinator;
+    if (devId == null || devId.isEmpty || (repo == null && coordinator == null)) {
+      return;
+    }
 
     _isRediscovering = true;
+    final previousIp = _localIpAddress;
     try {
-      final service = _lanDiscoveryService ?? LanDiscoveryService();
-      final newIp = await service.rediscoverDevice(
+      final activeCoordinator = coordinator ?? DeviceRediscoveryCoordinator.instance;
+      final newIp = await activeCoordinator.rediscoverOnUnreachable(
         deviceId: devId,
         token: childToken,
+        failedIp: _localIpAddress,
+        hasExplicitConfig: coordinator != null && !identical(coordinator, DeviceRediscoveryCoordinator.instance),
+        client: _httpClient,
         pairingRepository: repo,
-        volumeRepository: this,
+        discoveryService: _lanDiscoveryService,
       );
-      if (newIp != null) {
+      if (newIp != null && newIp.isNotEmpty && !_isDisposed) {
+        _localIpAddress = newIp;
+        notifyListeners();
         debugPrint('VolumeRepository: Re-discovered device at $newIp');
+        if (newIp != previousIp) {
+          unawaited(requestVolumeReport(childToken));
+        }
       }
     } catch (e) {
       debugPrint('VolumeRepository: Error during re-discovery: $e');
@@ -458,8 +511,19 @@ class VolumeRepository extends ChangeNotifier {
   }
 
   @override
+  void notifyListeners() {
+    if (!_isDisposed) {
+      super.notifyListeners();
+    }
+  }
+
+  @override
   void dispose() {
+    _isDisposed = true;
     _pollingTimer?.cancel();
+    if (_attachedCoordinator != null && _ipUpdatedListener != null) {
+      _attachedCoordinator!.removeOnIpUpdatedListener(_ipUpdatedListener!);
+    }
     super.dispose();
   }
 }

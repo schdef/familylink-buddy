@@ -4,7 +4,16 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
+import '../pairing/device_rediscovery_coordinator.dart';
+import '../pairing/pairing_repository.dart';
 import 'comms_models.dart';
+
+class _CommsHttpStatusException implements Exception {
+  final String message;
+  const _CommsHttpStatusException(this.message);
+  @override
+  String toString() => 'Exception: $message';
+}
 
 class CommsSession {
   final String sessionId;
@@ -23,8 +32,119 @@ class CommsSession {
 class CommsRepository extends ChangeNotifier {
   final _uuid = const Uuid();
   final http.Client? _httpClient;
+  DeviceRediscoveryCoordinator? _rediscoveryCoordinator;
+  DeviceRediscoveryCoordinator? _attachedCoordinator;
+  DeviceIpUpdatedCallback? _ipUpdatedListener;
+  PairingRepository? _pairingRepository;
+  String? _localIpAddress;
+  String? _discoveredIpAddress;
+  String? _activeDeviceId;
+  String? _activeChildToken;
+  bool _isRediscovering = false;
+  bool _isDisposed = false;
 
-  CommsRepository({http.Client? httpClient}) : _httpClient = httpClient;
+  CommsRepository({
+    http.Client? httpClient,
+    DeviceRediscoveryCoordinator? rediscoveryCoordinator,
+    PairingRepository? pairingRepository,
+  })  : _httpClient = httpClient,
+        _rediscoveryCoordinator = rediscoveryCoordinator,
+        _pairingRepository = pairingRepository;
+
+  String? get localIpAddress => _discoveredIpAddress ?? _localIpAddress;
+
+  set localIpAddress(String? ip) {
+    _localIpAddress = ip;
+    _discoveredIpAddress = ip;
+    notifyListeners();
+  }
+
+  void setDiscoveryDependencies({
+    DeviceRediscoveryCoordinator? rediscoveryCoordinator,
+    PairingRepository? pairingRepository,
+    String? deviceId,
+  }) {
+    if (rediscoveryCoordinator != null) {
+      _rediscoveryCoordinator = rediscoveryCoordinator;
+    }
+    if (pairingRepository != null) {
+      _pairingRepository = pairingRepository;
+    }
+    if (deviceId != null) {
+      _activeDeviceId = deviceId;
+    }
+    _attachCoordinatorListener();
+  }
+
+  void _attachCoordinatorListener() {
+    final target = _rediscoveryCoordinator ?? DeviceRediscoveryCoordinator.instance;
+    if (_attachedCoordinator == target && _ipUpdatedListener != null) {
+      return;
+    }
+    if (_attachedCoordinator != null && _ipUpdatedListener != null) {
+      _attachedCoordinator!.removeOnIpUpdatedListener(_ipUpdatedListener!);
+    }
+    _ipUpdatedListener = (String devId, String newIp, int port) {
+      if (_isDisposed) return;
+      final matches = (_activeDeviceId != null && _activeDeviceId == devId) ||
+          (_activeChildToken != null && _activeChildToken == devId);
+      if (matches && newIp.isNotEmpty && _discoveredIpAddress != newIp) {
+        _discoveredIpAddress = newIp;
+        _localIpAddress = newIp;
+        notifyListeners();
+      }
+    };
+    target.addOnIpUpdatedListener(_ipUpdatedListener!);
+    _attachedCoordinator = target;
+  }
+
+  Future<String?> _handleConnectionFailure(
+    String childToken,
+    String failedHost, {
+    String? deviceId,
+    http.Client? client,
+  }) async {
+    if (_isDisposed || _isRediscovering) return null;
+    _isRediscovering = true;
+    try {
+      final coordinator = _rediscoveryCoordinator ?? DeviceRediscoveryCoordinator.instance;
+      final newIp = await coordinator.rediscoverOnUnreachable(
+        deviceId: deviceId ?? _activeDeviceId,
+        token: childToken,
+        failedIp: failedHost,
+        hasExplicitConfig: _rediscoveryCoordinator != null || _pairingRepository != null,
+        client: client ?? _httpClient,
+        pairingRepository: _pairingRepository,
+      );
+      if (newIp != null && newIp.isNotEmpty && !_isDisposed) {
+        _discoveredIpAddress = newIp;
+        _localIpAddress = newIp;
+        notifyListeners();
+        return newIp;
+      }
+    } catch (e) {
+      debugPrint('CommsRepository: rediscovery error: $e');
+    } finally {
+      _isRediscovering = false;
+    }
+    return null;
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_isDisposed) {
+      super.notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _isDisposed = true;
+    if (_attachedCoordinator != null && _ipUpdatedListener != null) {
+      _attachedCoordinator!.removeOnIpUpdatedListener(_ipUpdatedListener!);
+    }
+    super.dispose();
+  }
 
   // ===========================================================================
   // Walkie-Talkie State & Functions
@@ -60,11 +180,16 @@ class CommsRepository extends ChangeNotifier {
     final sessionId = 'comms_${_uuid.v4()}';
     _activeSessionId = sessionId;
 
-    final host = (localIpAddress != null && localIpAddress.isNotEmpty)
-        ? localIpAddress
-        : (isEmulator || childToken == 'emulator'
-            ? '10.0.2.2'
-            : (childToken.contains('.') ? childToken : '10.0.2.2'));
+    final host = (_discoveredIpAddress != null && _discoveredIpAddress!.isNotEmpty)
+        ? _discoveredIpAddress!
+        : ((localIpAddress != null && localIpAddress.isNotEmpty)
+            ? localIpAddress
+            : (isEmulator || childToken == 'emulator'
+                ? '10.0.2.2'
+                : (childToken.contains('.') ? childToken : '10.0.2.2')));
+
+    _activeChildToken = childToken;
+    _attachCoordinatorListener();
 
     try {
       final client = _httpClient ?? http.Client();
@@ -83,6 +208,7 @@ class CommsRepository extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('Comms local simulator launch failed: $e');
+      unawaited(_handleConnectionFailure(childToken, host));
     }
 
     // Direct local connection fallback
@@ -213,6 +339,22 @@ class CommsRepository extends ChangeNotifier {
     int? since,
     http.Client? client,
   }) async {
+    if (_activeDeviceId != deviceId) {
+      _discoveredIpAddress = null;
+    }
+    _activeDeviceId = deviceId;
+    _activeChildToken = token;
+    if (_localIpAddress == null || _localIpAddress!.isEmpty) {
+      _localIpAddress = ip;
+    }
+    _attachCoordinatorListener();
+
+    final effectiveIp = (_discoveredIpAddress != null &&
+            _discoveredIpAddress!.isNotEmpty &&
+            _activeDeviceId == deviceId)
+        ? _discoveredIpAddress!
+        : ip;
+
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
@@ -222,8 +364,8 @@ class CommsRepository extends ChangeNotifier {
 
     try {
       final sinceParam = since ?? 0;
-      final callUri = Uri.parse('http://$ip:8085/call_logs?since=$sinceParam');
-      final chatUri = Uri.parse('http://$ip:8085/chat_logs?since=$sinceParam');
+      final callUri = Uri.parse('http://$effectiveIp:8085/call_logs?since=$sinceParam');
+      final chatUri = Uri.parse('http://$effectiveIp:8085/chat_logs?since=$sinceParam');
       final headers = {'X-Buddy-Token': token};
 
       final results = await Future.wait([
@@ -235,10 +377,10 @@ class CommsRepository extends ChangeNotifier {
       final chatResp = results[1];
 
       if (callResp.statusCode < 200 || callResp.statusCode >= 300) {
-        throw Exception('Call logs request failed with HTTP ${callResp.statusCode}');
+        throw _CommsHttpStatusException('Call logs request failed with HTTP ${callResp.statusCode}');
       }
       if (chatResp.statusCode < 200 || chatResp.statusCode >= 300) {
-        throw Exception('Chat logs request failed with HTTP ${chatResp.statusCode}');
+        throw _CommsHttpStatusException('Chat logs request failed with HTTP ${chatResp.statusCode}');
       }
 
       // 1. Process Call Records
@@ -322,11 +464,23 @@ class CommsRepository extends ChangeNotifier {
       _errorMessage = null;
       notifyListeners();
       return true;
+    } on _CommsHttpStatusException catch (e) {
+      debugPrint('CommsRepository: syncLogs error: $e');
+      _errorMessage = e.toString();
+      _isLoading = false;
+      notifyListeners();
+      return false;
     } catch (e) {
       debugPrint('CommsRepository: syncLogs error: $e');
       _errorMessage = e.toString();
       _isLoading = false;
       notifyListeners();
+      unawaited(_handleConnectionFailure(
+        token,
+        effectiveIp,
+        deviceId: deviceId,
+        client: client,
+      ));
       return false;
     } finally {
       if (shouldCloseClient) {

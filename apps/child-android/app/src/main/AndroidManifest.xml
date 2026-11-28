@@ -24,8 +24,10 @@
     <!-- Secure settings permission (for persistent Accessibility Service across updates via ADB) -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
 
-    <!-- Network state (for FCM reconnect) -->
+    <!-- Network state (for FCM reconnect & NSD multicast) -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Comms permissions -->

@@ -124,6 +124,7 @@ class WidgetUpdateService : Service() {
         val deviceId = repository.getDeviceIdSync()
         nsdHelper = NsdHelper(applicationContext, deviceId).apply {
             registerService()
+            startNetworkMonitoring()
         }
 
         registerVolumeObserver()
@@ -159,6 +160,7 @@ class WidgetUpdateService : Service() {
         stopForegroundMonitor()
         unregisterVolumeObserver()
         serviceScope.cancel()
+        nsdHelper?.stopNetworkMonitoring()
         nsdHelper?.unregisterService()
         nsdHelper = null
         localHttpServer = null

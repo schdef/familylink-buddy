@@ -146,6 +146,10 @@ abstract class AppStrings {
   String get commsButton;
   String get unpairTooltip;
   String get addChild;
+  String get searchingWifi;
+  String get reconnectDevice;
+  String reconnectedAtIp(String ip);
+  String get deviceNotFoundWifi;
 
   // ===========================================================================
   // 3. PAIRING SCREEN
@@ -635,6 +639,14 @@ class AppStringsEn extends AppStrings {
   String get unpairTooltip => 'Unpair';
   @override
   String get addChild => 'Add child';
+  @override
+  String get searchingWifi => 'Searching Wi-Fi...';
+  @override
+  String get reconnectDevice => 'Reconnect';
+  @override
+  String reconnectedAtIp(String ip) => 'Reconnected at $ip';
+  @override
+  String get deviceNotFoundWifi => 'Device not found on current Wi-Fi';
 
   // 3. Pairing Screen
   @override
@@ -1423,6 +1435,14 @@ class AppStringsDe extends AppStrings {
   String get unpairTooltip => 'Abkoppeln';
   @override
   String get addChild => 'Kind hinzufügen';
+  @override
+  String get searchingWifi => 'Suche im WLAN...';
+  @override
+  String get reconnectDevice => 'Neu verbinden';
+  @override
+  String reconnectedAtIp(String ip) => 'Wieder verbunden unter $ip';
+  @override
+  String get deviceNotFoundWifi => 'Gerät im aktuellen WLAN nicht gefunden';
 
   // 3. Pairing Screen
   @override
