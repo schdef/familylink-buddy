@@ -18,7 +18,9 @@ import com.familylink.buddy.child.BuildConfig
 import com.familylink.buddy.child.data.AppLimitsManager
 import com.familylink.buddy.child.data.AppRules
 import com.familylink.buddy.child.data.AudioPlaybackManager
+import com.familylink.buddy.child.data.BedtimeEnforcementStore
 import com.familylink.buddy.child.data.BedtimeSchedule
+import com.familylink.buddy.child.data.BedtimeWifiPolicy
 import com.familylink.buddy.child.data.CallLogManager
 import com.familylink.buddy.child.data.CommunicationDatabaseHelper
 import com.familylink.buddy.child.data.AccessibilityAutoRecovery
@@ -29,6 +31,7 @@ import com.familylink.buddy.child.data.SilentCameraManager
 import com.familylink.buddy.child.data.TimeBankHelper
 import com.familylink.buddy.child.data.UpdateManager
 import com.familylink.buddy.child.data.VolumeState
+import com.familylink.buddy.child.data.WifiAction
 import com.familylink.buddy.child.data.toJsonArray
 import com.familylink.buddy.child.widget.FamilyBuddyWidget
 import kotlinx.coroutines.CoroutineScope
@@ -127,6 +130,96 @@ class LocalHttpServer(
                 }
             }
             return defaultValue
+        }
+
+        fun parseSetScheduleRequest(
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String>
+        ): BedtimeSchedule {
+            val isEnabled = if (bodyJson?.has("enabled") == true) {
+                bodyJson.getBoolean("enabled")
+            } else if (bodyJson?.has("isEnabled") == true) {
+                bodyJson.getBoolean("isEnabled")
+            } else if (queryParams.containsKey("enabled")) {
+                queryParams["enabled"]?.equals("true", ignoreCase = true) == true || queryParams["enabled"] == "1"
+            } else if (queryParams.containsKey("isEnabled")) {
+                queryParams["isEnabled"]?.equals("true", ignoreCase = true) == true || queryParams["isEnabled"] == "1"
+            } else {
+                true
+            }
+
+            val bedtimeHour = if (bodyJson?.has("bedtimeHour") == true) {
+                bodyJson.getInt("bedtimeHour")
+            } else {
+                queryParams["bedtimeHour"]?.toIntOrNull() ?: 20
+            }
+
+            val bedtimeMinute = if (bodyJson?.has("bedtimeMinute") == true) {
+                bodyJson.getInt("bedtimeMinute")
+            } else {
+                queryParams["bedtimeMinute"]?.toIntOrNull() ?: 30
+            }
+
+            val wakeupHour = if (bodyJson?.has("wakeupHour") == true) {
+                bodyJson.getInt("wakeupHour")
+            } else {
+                queryParams["wakeupHour"]?.toIntOrNull() ?: 6
+            }
+
+            val wakeupMinute = if (bodyJson?.has("wakeupMinute") == true) {
+                bodyJson.getInt("wakeupMinute")
+            } else {
+                queryParams["wakeupMinute"]?.toIntOrNull() ?: 45
+            }
+
+            val activeDays = if (bodyJson?.has("activeDays") == true) {
+                val arr = bodyJson.optJSONArray("activeDays")
+                if (arr != null) {
+                    (0 until arr.length()).map { arr.getInt(it) }
+                } else {
+                    val str = bodyJson.optString("activeDays", "")
+                    if (str.isBlank()) emptyList()
+                    else str.split(",").mapNotNull { it.trim().toIntOrNull() }
+                }
+            } else if (queryParams.containsKey("activeDays")) {
+                val str = queryParams["activeDays"].orEmpty()
+                if (str.isBlank()) emptyList()
+                else str.split(",").mapNotNull { it.trim().toIntOrNull() }
+            } else {
+                listOf(1, 2, 3, 4, 5, 6, 7)
+            }
+
+            return BedtimeSchedule(
+                isEnabled = isEnabled,
+                bedtimeHour = bedtimeHour,
+                bedtimeMinute = bedtimeMinute,
+                wakeupHour = wakeupHour,
+                wakeupMinute = wakeupMinute,
+                activeDays = activeDays
+            )
+        }
+
+        fun parseToggleWifiRequest(
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String>
+        ): Pair<Boolean, Boolean> {
+            val block = if (bodyJson?.has("block") == true) {
+                bodyJson.getBoolean("block")
+            } else if (queryParams.containsKey("block")) {
+                queryParams["block"]?.equals("true", ignoreCase = true) == true || queryParams["block"] == "1"
+            } else {
+                false
+            }
+
+            val turnOn = if (bodyJson?.has("turnOn") == true) {
+                bodyJson.getBoolean("turnOn")
+            } else if (queryParams.containsKey("turnOn")) {
+                queryParams["turnOn"]?.equals("true", ignoreCase = true) == true || queryParams["turnOn"] == "1"
+            } else {
+                !block
+            }
+
+            return Pair(block, turnOn)
         }
     }
 
@@ -778,76 +871,57 @@ class LocalHttpServer(
         queryParams: Map<String, String>,
         bodyJson: JSONObject?
     ) {
-        val isEnabled = if (bodyJson?.has("enabled") == true) {
-            bodyJson.getBoolean("enabled")
-        } else if (bodyJson?.has("isEnabled") == true) {
-            bodyJson.getBoolean("isEnabled")
-        } else if (queryParams.containsKey("enabled")) {
-            queryParams["enabled"]?.equals("true", ignoreCase = true) == true || queryParams["enabled"] == "1"
-        } else if (queryParams.containsKey("isEnabled")) {
-            queryParams["isEnabled"]?.equals("true", ignoreCase = true) == true || queryParams["isEnabled"] == "1"
-        } else {
-            true
+        val incoming = parseSetScheduleRequest(bodyJson, queryParams)
+        val now = System.currentTimeMillis()
+
+        val decision = runBlocking {
+            val previous = repository.bedtimeSchedule.first()
+            val enforcementState = BedtimeEnforcementStore.load(context)
+            val isWifiOn = WifiAccessibilityHelperService.isWifiEnabled(context)
+            val canShowPanel = !WifiAccessibilityHelperService.isKeyguardLocked(context)
+            val computed = BedtimeWifiPolicy.evaluateOnScheduleUpdate(
+                previous = previous,
+                incoming = incoming,
+                currentState = enforcementState,
+                isWifiCurrentlyOn = isWifiOn,
+                canShowWifiPanel = canShowPanel,
+                nowMillis = now
+            )
+            BedtimeEnforcementStore.save(context, computed.updatedEnforcementState)
+            repository.updateBedtimeSchedule(computed.updatedSchedule)
+            computed
         }
 
-        val bedtimeHour = if (bodyJson?.has("bedtimeHour") == true) {
-            bodyJson.getInt("bedtimeHour")
-        } else {
-            queryParams["bedtimeHour"]?.toIntOrNull() ?: 20
+        if (decision.shouldCancelAlarms) {
+            BedtimeScheduleReceiver.cancelAlarms(context)
+        } else if (decision.shouldScheduleAlarms) {
+            BedtimeScheduleReceiver.scheduleNextAlarms(context, decision.updatedSchedule, now = now)
         }
 
-        val bedtimeMinute = if (bodyJson?.has("bedtimeMinute") == true) {
-            bodyJson.getInt("bedtimeMinute")
-        } else {
-            queryParams["bedtimeMinute"]?.toIntOrNull() ?: 30
+        when (decision.wifiAction) {
+            WifiAction.TURN_OFF -> WifiAccessibilityHelperService.requestToggle(context, turnOn = false)
+            WifiAction.TURN_ON -> WifiAccessibilityHelperService.requestToggle(context, turnOn = true)
+            WifiAction.NONE -> {}
         }
 
-        val wakeupHour = if (bodyJson?.has("wakeupHour") == true) {
-            bodyJson.getInt("wakeupHour")
-        } else {
-            queryParams["wakeupHour"]?.toIntOrNull() ?: 6
+        Log.d(TAG, "Updated bedtime schedule via LocalHttpServer: ${decision.updatedSchedule}, action=${decision.wifiAction}")
+
+        val scheduleJson = JSONObject().apply {
+            put("isEnabled", decision.updatedSchedule.isEnabled)
+            put("bedtimeHour", decision.updatedSchedule.bedtimeHour)
+            put("bedtimeMinute", decision.updatedSchedule.bedtimeMinute)
+            put("wakeupHour", decision.updatedSchedule.wakeupHour)
+            put("wakeupMinute", decision.updatedSchedule.wakeupMinute)
+            val daysArray = JSONArray()
+            decision.updatedSchedule.activeDays.forEach { daysArray.put(it) }
+            put("activeDays", daysArray)
+            put("isCurrentlyBlocked", decision.updatedSchedule.isCurrentlyBlocked)
         }
-
-        val wakeupMinute = if (bodyJson?.has("wakeupMinute") == true) {
-            bodyJson.getInt("wakeupMinute")
-        } else {
-            queryParams["wakeupMinute"]?.toIntOrNull() ?: 45
+        val responseJson = JSONObject().apply {
+            put("status", "success")
+            put("schedule", scheduleJson)
         }
-
-        val activeDays = if (bodyJson?.has("activeDays") == true) {
-            val arr = bodyJson.optJSONArray("activeDays")
-            if (arr != null) {
-                (0 until arr.length()).map { arr.getInt(it) }
-            } else {
-                val str = bodyJson.optString("activeDays", "")
-                if (str.isNotBlank()) {
-                    str.split(",").mapNotNull { it.trim().toIntOrNull() }
-                } else {
-                    listOf(1, 2, 3, 4, 5, 6, 7)
-                }
-            }
-        } else if (queryParams.containsKey("activeDays")) {
-            queryParams["activeDays"]?.split(",")?.mapNotNull { it.trim().toIntOrNull() } ?: listOf(1, 2, 3, 4, 5, 6, 7)
-        } else {
-            listOf(1, 2, 3, 4, 5, 6, 7)
-        }
-
-        val schedule = BedtimeSchedule(
-            isEnabled = isEnabled,
-            bedtimeHour = bedtimeHour,
-            bedtimeMinute = bedtimeMinute,
-            wakeupHour = wakeupHour,
-            wakeupMinute = wakeupMinute,
-            activeDays = if (activeDays.isNotEmpty()) activeDays else listOf(1, 2, 3, 4, 5, 6, 7)
-        )
-
-        scope.launch {
-            repository.updateBedtimeSchedule(schedule)
-            BedtimeScheduleReceiver.scheduleNextAlarms(context, schedule)
-            Log.d(TAG, "Updated bedtime schedule via LocalHttpServer: $schedule")
-        }
-
-        sendHttpResponse(writer, 200, "OK", "{\"status\": \"success\"}")
+        sendHttpResponse(writer, 200, "OK", responseJson.toString())
     }
 
     private fun handleGetSchedule(writer: PrintWriter) {
@@ -875,25 +949,26 @@ class LocalHttpServer(
         queryParams: Map<String, String>,
         bodyJson: JSONObject?
     ) {
-        val block = if (bodyJson?.has("block") == true) {
-            bodyJson.getBoolean("block")
-        } else if (queryParams.containsKey("block")) {
-            queryParams["block"]?.equals("true", ignoreCase = true) == true || queryParams["block"] == "1"
-        } else {
-            false
+        val (_, turnOn) = parseToggleWifiRequest(bodyJson, queryParams)
+        val now = System.currentTimeMillis()
+
+        val decision = runBlocking {
+            val current = repository.bedtimeSchedule.first()
+            val computed = BedtimeWifiPolicy.evaluateOnManualToggle(current, turnOn, now)
+            BedtimeEnforcementStore.save(context, computed.updatedEnforcementState)
+            repository.updateBedtimeSchedule(computed.updatedSchedule)
+            computed
         }
 
-        val turnOn = if (bodyJson?.has("turnOn") == true) {
-            bodyJson.getBoolean("turnOn")
-        } else if (queryParams.containsKey("turnOn")) {
-            queryParams["turnOn"]?.equals("true", ignoreCase = true) == true || queryParams["turnOn"] == "1"
-        } else {
-            !block
-        }
-
-        Log.i(TAG, "LocalHttpServer requestToggle: turnOn=$turnOn")
+        Log.i(TAG, "LocalHttpServer requestToggle: turnOn=$turnOn, blocked=${decision.updatedSchedule.isCurrentlyBlocked}")
         WifiAccessibilityHelperService.requestToggle(context, turnOn)
-        sendHttpResponse(writer, 200, "OK", "{\"status\": \"success\"}")
+
+        val responseJson = JSONObject().apply {
+            put("status", "success")
+            put("isCurrentlyBlocked", decision.updatedSchedule.isCurrentlyBlocked)
+            put("turnOn", turnOn)
+        }
+        sendHttpResponse(writer, 200, "OK", responseJson.toString())
     }
 
     private fun readLineFromStream(input: InputStream): String? {

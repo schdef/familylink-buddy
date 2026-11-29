@@ -1,10 +1,14 @@
 package com.familylink.buddy.child.service
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -18,13 +22,19 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
 import com.familylink.buddy.child.R
 import com.familylink.buddy.child.data.AccessibilityAutoRecovery
+import com.familylink.buddy.child.data.AccessibilityNodeSnapshot
 import com.familylink.buddy.child.data.AppInterceptionResult
 import com.familylink.buddy.child.data.AppLimitsManager
 import com.familylink.buddy.child.data.AppRules
 import com.familylink.buddy.child.data.AntiTamperDetector
+import com.familylink.buddy.child.data.BedtimeEnforcementStore
+import com.familylink.buddy.child.data.BedtimeWifiPolicy
 import com.familylink.buddy.child.data.ChatMessageRecord
 import com.familylink.buddy.child.data.CommunicationDatabaseHelper
 import com.familylink.buddy.child.data.FamilyTimeRepository
+import com.familylink.buddy.child.data.SwitchClickDecision
+import com.familylink.buddy.child.data.WifiAction
+import com.familylink.buddy.child.data.WifiSwitchNodeMatcher
 import com.familylink.buddy.child.widget.FamilyBuddyWidget
 import androidx.glance.appwidget.updateAll
 import kotlinx.coroutines.CoroutineScope
@@ -61,6 +71,16 @@ class WifiAccessibilityHelperService : AccessibilityService() {
         }
     }
 
+    private var unlockReceiverRegistered = false
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            if (action == Intent.ACTION_USER_PRESENT || action == Intent.ACTION_SCREEN_ON) {
+                checkAndEnforceBedtimeWifi(forceToggleAttempt = true)
+            }
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -70,12 +90,13 @@ class WifiAccessibilityHelperService : AccessibilityService() {
         AccessibilityAutoRecovery.tryAutoEnableAccessibility(applicationContext)
         AppLimitsManager.getInstance(this)
         startLimitsTicker()
+        registerUnlockReceiver()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val schedule = repository.bedtimeSchedule.first()
-                BedtimeScheduleReceiver.scheduleNextAlarms(applicationContext, schedule)
+                BedtimeScheduleReceiver.evaluateAndReschedule(applicationContext, schedule, repository)
             } catch (e: Exception) {
-                Log.e(TAG, "Error scheduling bedtime alarms on service connected", e)
+                Log.e(TAG, "Error evaluating bedtime schedule on service connected", e)
             }
         }
     }
@@ -83,6 +104,7 @@ class WifiAccessibilityHelperService : AccessibilityService() {
     override fun onDestroy() {
         super.onDestroy()
         stopLimitsTicker()
+        unregisterUnlockReceiver()
         try {
             val prefs = getSharedPreferences(AppLimitsManager.PREFS_NAME, Context.MODE_PRIVATE)
             AppLimitsManager.getInstance(this).saveToPreferences(prefs)
@@ -93,6 +115,35 @@ class WifiAccessibilityHelperService : AccessibilityService() {
             instance = null
         }
         Log.i(TAG, "WifiAccessibilityHelperService destroyed")
+    }
+
+    private fun registerUnlockReceiver() {
+        if (unlockReceiverRegistered) return
+        try {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(unlockReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(unlockReceiver, filter)
+            }
+            unlockReceiverRegistered = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed registering unlock receiver", e)
+        }
+    }
+
+    private fun unregisterUnlockReceiver() {
+        if (!unlockReceiverRegistered) return
+        try {
+            unregisterReceiver(unlockReceiver)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed unregistering unlock receiver", e)
+        } finally {
+            unlockReceiverRegistered = false
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -166,8 +217,14 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                 }
             }
 
-            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
-                pkg == com.familylink.buddy.child.data.InstalledAppsManager.GOOGLE_SEARCH_PACKAGE) {
+            val isPendingWifiSettingsWindow =
+                pendingTargetState != TARGET_STATE_NONE &&
+                    WifiSwitchNodeMatcher.isAllowedWifiSettingsPackage(pkg)
+
+            if (!isPendingWifiSettingsWindow &&
+                (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                    pkg == com.familylink.buddy.child.data.InstalledAppsManager.GOOGLE_SEARCH_PACKAGE)
+            ) {
                 val interception = checkAndInterceptPackage(pkg)
                 if (interception is AppInterceptionResult.BlockedBlacklist ||
                     interception is AppInterceptionResult.BlockedCategoryLimit ||
@@ -178,84 +235,99 @@ class WifiAccessibilityHelperService : AccessibilityService() {
         }
 
         if (pendingTargetState == TARGET_STATE_NONE) return
+        tryProcessPendingWifiToggle()
+    }
+
+    fun tryProcessPendingWifiToggle() {
+        val targetState = pendingTargetState
+        if (targetState == TARGET_STATE_NONE) return
 
         // Auto-expire pending requests older than 15 seconds
-        if (System.currentTimeMillis() - pendingRequestTimestamp > 15_000) {
+        if (System.currentTimeMillis() - pendingRequestTimestamp > 15_000L) {
             Log.w(TAG, "Pending Wi-Fi toggle request timed out; resetting state.")
             pendingTargetState = TARGET_STATE_NONE
             return
         }
 
         val rootNode = rootInActiveWindow ?: return
+        val rootPkg = rootNode.packageName?.toString()
+        if (!WifiSwitchNodeMatcher.isAllowedWifiSettingsPackage(rootPkg)) {
+            Log.d(TAG, "Ignoring non-settings window $rootPkg while waiting for Wi-Fi panel")
+            return
+        }
 
         try {
-            val switchNode = findWifiSwitchNode(rootNode)
-            if (switchNode != null) {
-                val isChecked = switchNode.isChecked
-                Log.d(TAG, "Found Wi-Fi switch node: isChecked=$isChecked, targetState=$pendingTargetState")
-
-                when (pendingTargetState) {
-                    TARGET_STATE_OFF -> {
-                        if (isChecked) {
-                            Log.i(TAG, "Toggling Wi-Fi OFF...")
-                            val success = switchNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                            if (!success && switchNode.parent?.isClickable == true) {
-                                switchNode.parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                            }
-                        } else {
-                            Log.i(TAG, "Wi-Fi is already OFF.")
-                        }
-                        pendingTargetState = TARGET_STATE_NONE
-                        // Dismiss the panel
-                        performGlobalAction(GLOBAL_ACTION_BACK)
-                    }
-
-                    TARGET_STATE_ON -> {
-                        if (!isChecked) {
-                            Log.i(TAG, "Toggling Wi-Fi ON...")
-                            val success = switchNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                            if (!success && switchNode.parent?.isClickable == true) {
-                                switchNode.parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                            }
-                        } else {
-                            Log.i(TAG, "Wi-Fi is already ON.")
-                        }
-                        pendingTargetState = TARGET_STATE_NONE
-                        // Dismiss the panel
-                        performGlobalAction(GLOBAL_ACTION_BACK)
-                    }
+            val nodeMap = mutableMapOf<Int, AccessibilityNodeInfo>()
+            var nextId = 0
+            fun buildSnapshot(node: AccessibilityNodeInfo): AccessibilityNodeSnapshot {
+                val id = nextId++
+                nodeMap[id] = node
+                val children = mutableListOf<AccessibilityNodeSnapshot>()
+                for (i in 0 until node.childCount) {
+                    val child = node.getChild(i) ?: continue
+                    children.add(buildSnapshot(child))
                 }
+                return AccessibilityNodeSnapshot(
+                    id = id,
+                    className = node.className?.toString(),
+                    text = node.text?.toString(),
+                    contentDescription = node.contentDescription?.toString(),
+                    isCheckable = node.isCheckable,
+                    isChecked = node.isChecked,
+                    isClickable = node.isClickable,
+                    children = children
+                )
+            }
+
+            val rootSnapshot = buildSnapshot(rootNode)
+            val matchedId = WifiSwitchNodeMatcher.findWifiSwitchNodeId(rootSnapshot) ?: return
+            val switchNode = nodeMap[matchedId] ?: return
+
+            val isChecked = switchNode.isChecked
+            val decision = WifiSwitchNodeMatcher.decideSwitchAction(isChecked, targetState)
+            Log.d(TAG, "Matched Wi-Fi switch in $rootPkg: isChecked=$isChecked, targetState=$targetState, decision=$decision")
+
+            when (decision) {
+                SwitchClickDecision.CLICK_AND_DISMISS -> {
+                    var clicked = switchNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    if (!clicked) {
+                        var ancestor = switchNode.parent
+                        var depth = 0
+                        while (ancestor != null && depth < 3 && !clicked) {
+                            if (ancestor.isClickable) {
+                                clicked = ancestor.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                            }
+                            ancestor = ancestor.parent
+                            depth++
+                        }
+                    }
+                    Log.i(TAG, "Toggled Wi-Fi switch (target=$targetState, clicked=$clicked)")
+                    pendingTargetState = TARGET_STATE_NONE
+                    tickerHandler.postDelayed({
+                        try {
+                            performGlobalAction(GLOBAL_ACTION_BACK)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Error dismissing Wi-Fi panel", e)
+                        }
+                    }, 350L)
+                }
+
+                SwitchClickDecision.ALREADY_MATCHED_DISMISS -> {
+                    Log.i(TAG, "Wi-Fi switch already in target state ($targetState); dismissing panel.")
+                    pendingTargetState = TARGET_STATE_NONE
+                    tickerHandler.postDelayed({
+                        try {
+                            performGlobalAction(GLOBAL_ACTION_BACK)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Error dismissing Wi-Fi panel", e)
+                        }
+                    }, 150L)
+                }
+
+                SwitchClickDecision.NONE -> {}
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error handling accessibility event for Wi-Fi toggle", e)
-        }
-    }
-
-    private fun findWifiSwitchNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        // 1. First pass: look for a checkable/switch node associated with Wi-Fi / WLAN / Internet
-        val candidate = searchNode(root) { node ->
-            val isSwitchOrCheckable = node.isCheckable ||
-                    node.className?.toString()?.contains("Switch", ignoreCase = true) == true ||
-                    node.className?.toString()?.contains("CompoundButton", ignoreCase = true) == true
-
-            if (!isSwitchOrCheckable) return@searchNode false
-
-            val text = node.text?.toString() ?: ""
-            val desc = node.contentDescription?.toString() ?: ""
-            val parentText = node.parent?.text?.toString() ?: ""
-            val parentDesc = node.parent?.contentDescription?.toString() ?: ""
-
-            matchesWifiKeyword(text) || matchesWifiKeyword(desc) ||
-                    matchesWifiKeyword(parentText) || matchesWifiKeyword(parentDesc)
-        }
-
-        if (candidate != null) return candidate
-
-        // 2. Second pass: in ACTION_WIFI panel, the main toggle is usually the only Switch/CompoundButton
-        return searchNode(root) { node ->
-            node.isCheckable ||
-                    node.className?.toString()?.contains("Switch", ignoreCase = true) == true ||
-                    node.className?.toString()?.contains("CompoundButton", ignoreCase = true) == true
         }
     }
 
@@ -272,13 +344,6 @@ class WifiAccessibilityHelperService : AccessibilityService() {
             if (found != null) return found
         }
         return null
-    }
-
-    private fun matchesWifiKeyword(str: String): Boolean {
-        return str.contains("Wi-Fi", ignoreCase = true) ||
-                str.contains("WLAN", ignoreCase = true) ||
-                str.contains("Wifi", ignoreCase = true) ||
-                str.contains("Internet", ignoreCase = true)
     }
 
     private fun collectNodeTexts(node: AccessibilityNodeInfo?, list: MutableList<String>, maxDepth: Int) {
@@ -446,6 +511,45 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                 } catch (e: Exception) {
                     Log.w(TAG, "Error syncing FamilyTimeRepository / widget on tick", e)
                 }
+            }
+        }
+
+        if (tickerCounter % 15L == 0L) {
+            checkAndEnforceBedtimeWifi(forceToggleAttempt = false)
+        }
+    }
+
+    private fun checkAndEnforceBedtimeWifi(forceToggleAttempt: Boolean) {
+        val now = System.currentTimeMillis()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val appContext = applicationContext
+                val repository = FamilyTimeRepository(appContext)
+                val schedule = repository.bedtimeSchedule.first()
+                val state = BedtimeEnforcementStore.load(appContext)
+                val isWifiOn = isWifiEnabled(appContext)
+                val canShowPanel = isScreenInteractive(appContext) && !isKeyguardLocked(appContext)
+
+                val decision = BedtimeWifiPolicy.evaluatePeriodicEnforcement(
+                    schedule = schedule,
+                    currentState = state,
+                    isWifiCurrentlyOn = isWifiOn,
+                    canShowWifiPanel = canShowPanel,
+                    nowMillis = now
+                ) ?: return@launch
+
+                BedtimeEnforcementStore.save(appContext, decision.updatedEnforcementState)
+                repository.updateBedtimeSchedule(decision.updatedSchedule)
+
+                if (decision.wifiAction != WifiAction.NONE) {
+                    val elapsedSinceAttempt = now - lastPeriodicWifiToggleAttemptMs
+                    if (forceToggleAttempt || elapsedSinceAttempt >= 20_000L) {
+                        lastPeriodicWifiToggleAttemptMs = now
+                        requestToggle(appContext, turnOn = decision.wifiAction == WifiAction.TURN_ON)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Error in periodic bedtime Wi-Fi enforcement", e)
             }
         }
     }
@@ -616,15 +720,18 @@ class WifiAccessibilityHelperService : AccessibilityService() {
             checkAndInterceptForeground(context)
         }
 
-        const val TARGET_STATE_NONE = 0
-        const val TARGET_STATE_OFF = 1
-        const val TARGET_STATE_ON = 2
+        const val TARGET_STATE_NONE = WifiSwitchNodeMatcher.TARGET_STATE_NONE
+        const val TARGET_STATE_OFF = WifiSwitchNodeMatcher.TARGET_STATE_OFF
+        const val TARGET_STATE_ON = WifiSwitchNodeMatcher.TARGET_STATE_ON
 
         @Volatile
         var pendingTargetState: Int = TARGET_STATE_NONE
 
         @Volatile
         var pendingRequestTimestamp: Long = 0L
+
+        @Volatile
+        private var lastPeriodicWifiToggleAttemptMs: Long = 0L
 
         /**
          * Detects the currently active foreground application's label and package name.
@@ -861,37 +968,116 @@ class WifiAccessibilityHelperService : AccessibilityService() {
             }
         }
 
+        fun isWifiEnabled(context: Context): Boolean {
+            return try {
+                val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                wifiManager?.isWifiEnabled ?: true
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to query WifiManager.isWifiEnabled", e)
+                true
+            }
+        }
+
+        fun isKeyguardLocked(context: Context): Boolean {
+            return try {
+                val keyguardManager = context.applicationContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                keyguardManager?.isKeyguardLocked ?: false
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to query KeyguardManager.isKeyguardLocked", e)
+                false
+            }
+        }
+
+        fun isScreenInteractive(context: Context): Boolean {
+            return try {
+                val powerManager = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                powerManager?.isInteractive ?: true
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to query PowerManager.isInteractive", e)
+                true
+            }
+        }
+
         /**
          * Requests toggling physical Wi-Fi state via Settings Panel and Accessibility Service.
          */
-        fun requestToggle(context: Context, turnOn: Boolean) {
+        fun requestToggle(context: Context, turnOn: Boolean): Boolean {
+            val appContext = context.applicationContext ?: context
+            val currentWifiEnabled = isWifiEnabled(appContext)
+            if (currentWifiEnabled == turnOn) {
+                Log.i(TAG, "Wi-Fi is already ${if (turnOn) "ON" else "OFF"}; skipping Settings Panel launch.")
+                pendingTargetState = TARGET_STATE_NONE
+                return true
+            }
+
+            if (isKeyguardLocked(appContext)) {
+                Log.i(TAG, "Keyguard is locked; deferring Wi-Fi toggle (turnOn=$turnOn) until screen unlock.")
+                return false
+            }
+
+            if (!isScreenInteractive(appContext)) {
+                try {
+                    val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    @Suppress("DEPRECATION")
+                    val wakeLock = pm?.newWakeLock(
+                        PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                        "FamilyLinkBuddy:WifiPanelWake"
+                    )
+                    wakeLock?.acquire(8_000L)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not briefly wake screen for Wi-Fi panel", e)
+                }
+            }
+
             pendingTargetState = if (turnOn) TARGET_STATE_ON else TARGET_STATE_OFF
             pendingRequestTimestamp = System.currentTimeMillis()
             Log.i(TAG, "Requesting Wi-Fi toggle: turnOn=$turnOn (targetState=$pendingTargetState)")
 
-            try {
-                val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    Intent(Settings.Panel.ACTION_WIFI).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                } else {
-                    Intent(Settings.ACTION_WIFI_SETTINGS).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
+            val launcher: Context = instance ?: appContext
+            val pm = launcher.packageManager
+            val candidateActions = buildList {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    add(Settings.Panel.ACTION_WIFI)
+                    add(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
                 }
-                context.startActivity(intent)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to launch Wi-Fi Settings Panel", e)
-                // Fallback to general Wi-Fi settings
+                add(Settings.ACTION_WIFI_SETTINGS)
+            }
+
+            var launched = false
+            for (action in candidateActions) {
+                try {
+                    val intent = Intent(action).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    if (intent.resolveActivity(pm) != null) {
+                        launcher.startActivity(intent)
+                        launched = true
+                        break
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to launch Wi-Fi UI with action $action", e)
+                }
+            }
+
+            if (!launched) {
                 try {
                     val fallbackIntent = Intent(Settings.ACTION_WIFI_SETTINGS).apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
-                    context.startActivity(fallbackIntent)
+                    launcher.startActivity(fallbackIntent)
+                    launched = true
                 } catch (ex: Exception) {
                     Log.e(TAG, "Failed to launch fallback Wi-Fi settings", ex)
                 }
             }
+
+            if (launched) {
+                Handler(Looper.getMainLooper()).postDelayed({
+                    instance?.tryProcessPendingWifiToggle()
+                }, 600L)
+            }
+
+            return launched
         }
     }
 }

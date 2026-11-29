@@ -206,6 +206,44 @@ void main() {
       expect(endpointCalled, isTrue);
     });
 
+    test('saveSchedule syncs isCurrentlyBlocked from child response JSON', () async {
+      final mockClient = MockClient((request) async {
+        expect(request.url.toString(), 'http://192.168.1.150:8085/set_schedule');
+        return http.Response(
+          jsonEncode({
+            'status': 'success',
+            'schedule': {
+              'isEnabled': true,
+              'bedtimeHour': 20,
+              'bedtimeMinute': 30,
+              'wakeupHour': 6,
+              'wakeupMinute': 45,
+              'activeDays': [1, 2, 3, 4, 5, 6, 7],
+              'isCurrentlyBlocked': true,
+            },
+          }),
+          200,
+        );
+      });
+
+      final repo = BedtimeRepository(httpClient: mockClient);
+      const newSchedule = BedtimeSchedule(
+        isEnabled: true,
+        bedtimeHour: 20,
+        bedtimeMinute: 30,
+        isCurrentlyBlocked: false,
+      );
+
+      final result = await repo.saveSchedule(
+        'dummy_child_token',
+        newSchedule,
+        localIpAddress: '192.168.1.150',
+      );
+
+      expect(result, isTrue);
+      expect(repo.schedule.isCurrentlyBlocked, isTrue);
+    });
+
     test('toggleManualBlock executes direct REST API call when localIpAddress is provided', () async {
       final repo = BedtimeRepository();
 
@@ -229,6 +267,24 @@ void main() {
       }));
 
       expect(endpointCalled, isTrue);
+    });
+
+    test('toggleManualBlock reverts state and returns false on HTTP error', () async {
+      final mockClient = MockClient((request) async {
+        return http.Response('Internal Server Error', 500);
+      });
+
+      final repo = BedtimeRepository(httpClient: mockClient);
+      repo.schedule = const BedtimeSchedule(isEnabled: true, isCurrentlyBlocked: false);
+
+      final result = await repo.toggleManualBlock(
+        'dummy_child_token',
+        true,
+        localIpAddress: '192.168.1.150',
+      );
+
+      expect(result, isFalse);
+      expect(repo.schedule.isCurrentlyBlocked, isFalse);
     });
 
     test('fetchSchedule updates schedule from mock HTTP response with nested schedule object', () async {
@@ -594,6 +650,161 @@ void main() {
 
       expect(savedSchedule!.activeDays, [1, 2, 3, 4, 5, 6, 7]);
       repo.stopPolling();
+    });
+
+    testWidgets('Toggling master switch sends POST /set_schedule and reflects child isCurrentlyBlocked', (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 1200));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final mockClient = MockClient((request) async {
+        if (request.url.path == '/get_schedule') {
+          return http.Response(
+            jsonEncode({
+              'schedule': const BedtimeSchedule(
+                isEnabled: false,
+                bedtimeHour: 20,
+                bedtimeMinute: 30,
+                isCurrentlyBlocked: false,
+              ).toJson(),
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/set_schedule') {
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'schedule': const BedtimeSchedule(
+                isEnabled: true,
+                bedtimeHour: 20,
+                bedtimeMinute: 30,
+                isCurrentlyBlocked: true,
+              ).toJson(),
+            }),
+            200,
+          );
+        }
+        return http.Response('{"status":"ok"}', 200);
+      });
+
+      final repo = BedtimeRepository(httpClient: mockClient);
+      final testDevice = PairedDevice(
+        id: 'tablet-switch-test',
+        name: 'Kind-Tablet',
+        fcmToken: 'token_tablet_switch_test',
+        localIpAddress: '192.168.1.180',
+        port: 8085,
+        lastSeen: DateTime.now(),
+      );
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<BedtimeRepository>.value(value: repo),
+            ChangeNotifierProvider<VolumeRepository>(create: (_) => VolumeRepository()),
+          ],
+          child: MaterialApp(
+            home: BedtimeScheduleScreen(
+              device: testDevice,
+              localIpAddress: '192.168.1.180',
+            ),
+          ),
+        ),
+      );
+
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('WLAN ist aktiv'), findsOneWidget);
+
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+
+      expect(repo.schedule.isEnabled, isTrue);
+      expect(repo.schedule.isCurrentlyBlocked, isTrue);
+      expect(find.text('WLAN ist gesperrt'), findsOneWidget);
+      repo.stopPolling();
+    });
+
+    testWidgets('Manual override button shows success on 200 and error snackbar on 500 without flipping state', (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 1200));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      int toggleStatusCode = 500;
+      final mockClient = MockClient((request) async {
+        if (request.url.path == '/get_schedule') {
+          return http.Response(
+            jsonEncode({
+              'schedule': const BedtimeSchedule(isEnabled: true, isCurrentlyBlocked: false).toJson(),
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/toggle_wifi') {
+          if (toggleStatusCode == 200) {
+            return http.Response(jsonEncode({'status': 'success', 'isCurrentlyBlocked': true}), 200);
+          }
+          return http.Response('Internal Server Error', toggleStatusCode);
+        }
+        return http.Response('{"status":"ok"}', 200);
+      });
+
+      final repo = BedtimeRepository(httpClient: mockClient);
+      final testDevice = PairedDevice(
+        id: 'tablet-manual-test',
+        name: 'Kind-Tablet',
+        fcmToken: 'token_tablet_manual_test',
+        localIpAddress: '192.168.1.180',
+        port: 8085,
+        lastSeen: DateTime.now(),
+      );
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<BedtimeRepository>.value(value: repo),
+            ChangeNotifierProvider<VolumeRepository>(create: (_) => VolumeRepository()),
+          ],
+          child: MaterialApp(
+            home: BedtimeScheduleScreen(
+              device: testDevice,
+              localIpAddress: '192.168.1.180',
+            ),
+          ),
+        ),
+      );
+
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // 1. Tap manual block when server returns 500 -> error snackbar & state remains unblocked
+      await tester.tap(find.text('WLAN jetzt ausschalten'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('WLAN konnte nicht umgeschaltet werden'), findsOneWidget);
+      expect(repo.schedule.isCurrentlyBlocked, isFalse);
+      expect(find.text('WLAN ist aktiv'), findsOneWidget);
+
+      // Let the 2-second error SnackBar dismiss before triggering the next action
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+
+      // 2. Tap manual block when server returns 200 -> success snackbar & state becomes blocked
+      toggleStatusCode = 200;
+      await tester.tap(find.text('WLAN jetzt ausschalten'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('WLAN wurde sofort gesperrt'), findsOneWidget);
+      expect(repo.schedule.isCurrentlyBlocked, isTrue);
+      expect(find.text('WLAN ist gesperrt'), findsOneWidget);
+      repo.stopPolling();
+    });
+
+    test('AppStrings wifiToggleFailed is localized in EN and DE', () {
+      final en = AppStrings.getStrings('en');
+      final de = AppStrings.getStrings('de');
+      expect(en.wifiToggleFailed, 'Could not toggle Wi-Fi');
+      expect(de.wifiToggleFailed, 'WLAN konnte nicht umgeschaltet werden');
     });
   });
 

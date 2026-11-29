@@ -57,10 +57,12 @@ data class BedtimeSchedule(
     }
 
     /**
-     * Determines whether [fromMillis] falls within an active bedtime window.
+     * Returns the start timestamp in milliseconds of the currently active bedtime window
+     * containing [fromMillis], or `null` if bedtime is disabled, `activeDays` is empty,
+     * or [fromMillis] falls outside any active window.
      */
-    fun isBedtimeActive(fromMillis: Long = System.currentTimeMillis()): Boolean {
-        if (!isEnabled || activeDays.isEmpty()) return false
+    fun getCurrentBedtimeWindowStartMillis(fromMillis: Long = System.currentTimeMillis()): Long? {
+        if (!isEnabled || activeDays.isEmpty()) return null
 
         // Check window started yesterday (if overnight)
         if (isOvernight) {
@@ -73,7 +75,7 @@ data class BedtimeSchedule(
                 val start = getBedtimeCalendarForDay(yesterdayCal).timeInMillis
                 val end = getWakeupCalendarForDay(yesterdayCal).timeInMillis
                 if (fromMillis in start until end) {
-                    return true
+                    return start
                 }
             }
         }
@@ -87,11 +89,18 @@ data class BedtimeSchedule(
             val start = getBedtimeCalendarForDay(todayCal).timeInMillis
             val end = getWakeupCalendarForDay(todayCal).timeInMillis
             if (fromMillis in start until end) {
-                return true
+                return start
             }
         }
 
-        return false
+        return null
+    }
+
+    /**
+     * Determines whether [fromMillis] falls within an active bedtime window.
+     */
+    fun isBedtimeActive(fromMillis: Long = System.currentTimeMillis()): Boolean {
+        return getCurrentBedtimeWindowStartMillis(fromMillis) != null
     }
 
     /**

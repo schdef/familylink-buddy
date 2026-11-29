@@ -324,6 +324,20 @@ class BedtimeRepository extends ChangeNotifier {
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         debugPrint('Direct HTTP set_schedule succeeded ($host)');
+        try {
+          if (response.body.isNotEmpty) {
+            final decoded = jsonDecode(response.body);
+            if (decoded is Map && decoded['schedule'] is Map) {
+              _schedule = BedtimeSchedule.fromJson(
+                Map<String, dynamic>.from(decoded['schedule'] as Map),
+              );
+              notifyListeners();
+              await _saveCache(childFcmToken);
+            }
+          }
+        } catch (e) {
+          debugPrint('BedtimeRepository: could not parse set_schedule response schedule: $e');
+        }
         return true;
       }
     } catch (e) {
@@ -340,6 +354,7 @@ class BedtimeRepository extends ChangeNotifier {
     bool block, {
     String? localIpAddress,
   }) async {
+    final previousSchedule = _schedule;
     _schedule = _schedule.copyWith(isCurrentlyBlocked: block);
     notifyListeners();
     await _saveCache(childFcmToken);
@@ -360,6 +375,21 @@ class BedtimeRepository extends ChangeNotifier {
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         debugPrint('Direct HTTP toggle_wifi succeeded ($host): block=$block');
+        try {
+          if (response.body.isNotEmpty) {
+            final decoded = jsonDecode(response.body);
+            if (decoded is Map && decoded['isCurrentlyBlocked'] is bool) {
+              final serverBlocked = decoded['isCurrentlyBlocked'] as bool;
+              if (_schedule.isCurrentlyBlocked != serverBlocked) {
+                _schedule = _schedule.copyWith(isCurrentlyBlocked: serverBlocked);
+                notifyListeners();
+                await _saveCache(childFcmToken);
+              }
+            }
+          }
+        } catch (e) {
+          debugPrint('BedtimeRepository: could not parse toggle_wifi response: $e');
+        }
         return true;
       }
     } catch (e) {
@@ -367,6 +397,9 @@ class BedtimeRepository extends ChangeNotifier {
       unawaited(_handleConnectionFailure(childFcmToken, host));
     }
 
+    _schedule = previousSchedule;
+    notifyListeners();
+    await _saveCache(childFcmToken);
     return false;
   }
 }

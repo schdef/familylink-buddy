@@ -67,9 +67,11 @@ class FamilyTimeRepository(private val context: Context) {
 
     val bedtimeSchedule: Flow<BedtimeSchedule> = context.dataStore.data
         .map { preferences ->
-            val activeDaysStr = preferences[KEY_BEDTIME_ACTIVE_DAYS] ?: "1,2,3,4,5,6,7"
-            val activeDays = if (activeDaysStr.isBlank()) emptyList() else {
-                activeDaysStr.split(",").mapNotNull { it.trim().toIntOrNull() }
+            val rawDaysStr = preferences[KEY_BEDTIME_ACTIVE_DAYS]
+            val activeDays = when {
+                rawDaysStr == null -> listOf(1, 2, 3, 4, 5, 6, 7)
+                rawDaysStr.isBlank() -> emptyList()
+                else -> rawDaysStr.split(",").mapNotNull { it.trim().toIntOrNull() }
             }
             BedtimeSchedule(
                 isEnabled = preferences[KEY_BEDTIME_ENABLED] ?: false,
@@ -77,7 +79,7 @@ class FamilyTimeRepository(private val context: Context) {
                 bedtimeMinute = preferences[KEY_BEDTIME_MINUTE] ?: 30,
                 wakeupHour = preferences[KEY_WAKEUP_HOUR] ?: 6,
                 wakeupMinute = preferences[KEY_WAKEUP_MINUTE] ?: 45,
-                activeDays = if (activeDays.isNotEmpty()) activeDays else listOf(1, 2, 3, 4, 5, 6, 7),
+                activeDays = activeDays,
                 isCurrentlyBlocked = preferences[KEY_BEDTIME_CURRENTLY_BLOCKED] ?: false
             )
         }

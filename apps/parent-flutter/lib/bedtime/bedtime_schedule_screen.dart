@@ -93,7 +93,7 @@ class _BedtimeScheduleScreenState extends State<BedtimeScheduleScreen> {
     setState(() => _isSaving = true);
     final repo = Provider.of<BedtimeRepository>(context, listen: false);
     final effectiveIp = _resolveEffectiveIp(context);
-    await repo.toggleManualBlock(
+    final success = await repo.toggleManualBlock(
       widget.device.fcmToken,
       block,
       localIpAddress: effectiveIp,
@@ -101,12 +101,19 @@ class _BedtimeScheduleScreenState extends State<BedtimeScheduleScreen> {
 
     if (mounted) {
       setState(() => _isSaving = false);
+      final String message;
+      final Color bgColor;
+      if (success) {
+        message = block ? context.strings.wifiBlockedInstant : context.strings.wifiUnblockedInstant;
+        bgColor = block ? const Color(0xFFEF4444) : const Color(0xFF10B981);
+      } else {
+        message = context.strings.wifiToggleFailed;
+        bgColor = const Color(0xFFEF4444);
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            block ? context.strings.wifiBlockedInstant : context.strings.wifiUnblockedInstant,
-          ),
-          backgroundColor: block ? const Color(0xFFEF4444) : const Color(0xFF10B981),
+          content: Text(message),
+          backgroundColor: bgColor,
           duration: const Duration(seconds: 2),
         ),
       );

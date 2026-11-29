@@ -404,6 +404,7 @@ abstract class AppStrings {
   String get scheduleSaveFailed;
   String get wifiBlockedInstant;
   String get wifiUnblockedInstant;
+  String get wifiToggleFailed;
   String get setBedtime;
   String get setWakeupTime;
   String get apply;
@@ -1190,6 +1191,8 @@ class AppStringsEn extends AppStrings {
   String get wifiBlockedInstant => 'Wi-Fi blocked immediately';
   @override
   String get wifiUnblockedInstant => 'Wi-Fi unblocked';
+  @override
+  String get wifiToggleFailed => 'Could not toggle Wi-Fi';
   @override
   String get setBedtime => 'Set bedtime';
   @override
@@ -2111,6 +2114,8 @@ class AppStringsDe extends AppStrings {
   String get wifiBlockedInstant => 'WLAN wurde sofort gesperrt';
   @override
   String get wifiUnblockedInstant => 'WLAN wurde wieder freigegeben';
+  @override
+  String get wifiToggleFailed => 'WLAN konnte nicht umgeschaltet werden';
   @override
   String get setBedtime => 'Schlafenszeit festlegen';
   @override

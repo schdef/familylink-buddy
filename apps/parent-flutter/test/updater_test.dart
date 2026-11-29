@@ -195,13 +195,13 @@ void main() {
 
     test('fetchLatestRelease returns fallback ReleaseInfo on HTTP error or rate limit', () async {
       final mockClient = MockClient((request) async {
-        expect(request.headers['User-Agent'], 'FamilyLinkBuddy-Parent/1.1.3');
+        expect(request.headers['User-Agent'], 'FamilyLinkBuddy-Parent/1.1.4');
         return http.Response('Rate limited', 403);
       });
 
       final info = await UpdaterService.fetchLatestRelease(client: mockClient);
       expect(info, isNotNull);
-      expect(info!.tagName, 'v1.1.3');
+      expect(info!.tagName, 'v1.1.4');
       expect(info.parentApkUrl, contains('parent-app-release.apk'));
       expect(info.childApkUrl, contains('child-app-release.apk'));
     });
@@ -549,7 +549,7 @@ void main() {
 
       final mockClient = MockClient((request) async {
         requestedUrls.add(request.url.toString());
-        expect(request.headers['User-Agent'], 'FamilyLinkBuddy-Parent/1.1.3');
+        expect(request.headers['User-Agent'], 'FamilyLinkBuddy-Parent/1.1.4');
         if (request.url.toString() == 'https://example.com/failing_primary.apk') {
           return http.Response('Not Found', 404);
         }

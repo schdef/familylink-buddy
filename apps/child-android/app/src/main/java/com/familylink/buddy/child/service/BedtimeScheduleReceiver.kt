@@ -8,8 +8,12 @@ import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
 import android.util.Log
+import com.familylink.buddy.child.data.AlarmTriggerType
+import com.familylink.buddy.child.data.BedtimeEnforcementStore
 import com.familylink.buddy.child.data.BedtimeSchedule
+import com.familylink.buddy.child.data.BedtimeWifiPolicy
 import com.familylink.buddy.child.data.FamilyTimeRepository
+import com.familylink.buddy.child.data.WifiAction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -35,29 +39,45 @@ class BedtimeScheduleReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val repository = FamilyTimeRepository(context)
+                val appContext = context.applicationContext ?: context
+                val repository = FamilyTimeRepository(appContext)
                 val currentSchedule = repository.bedtimeSchedule.first()
+                val now = System.currentTimeMillis()
 
                 when {
                     action == ACTION_TRIGGER_BEDTIME -> {
-                        Log.i(TAG, "Bedtime triggered! Disabling Wi-Fi and updating repository.")
-                        WifiAccessibilityHelperService.requestToggle(context, turnOn = false)
-                        val updated = currentSchedule.copy(isCurrentlyBlocked = true)
-                        repository.updateBedtimeSchedule(updated)
-                        scheduleNextAlarms(context, updated)
+                        val enforcementState = BedtimeEnforcementStore.load(appContext)
+                        val isWifiOn = WifiAccessibilityHelperService.isWifiEnabled(appContext)
+                        val canShowPanel = !WifiAccessibilityHelperService.isKeyguardLocked(appContext)
+                        val decision = BedtimeWifiPolicy.evaluateOnAlarmTrigger(
+                            triggerType = AlarmTriggerType.BEDTIME,
+                            schedule = currentSchedule,
+                            currentState = enforcementState,
+                            isWifiCurrentlyOn = isWifiOn,
+                            canShowWifiPanel = canShowPanel,
+                            nowMillis = now
+                        )
+                        applyDecision(appContext, repository, decision, now)
                     }
 
                     action == ACTION_TRIGGER_WAKEUP -> {
-                        Log.i(TAG, "Wakeup triggered! Restoring Wi-Fi and updating repository.")
-                        WifiAccessibilityHelperService.requestToggle(context, turnOn = true)
-                        val updated = currentSchedule.copy(isCurrentlyBlocked = false)
-                        repository.updateBedtimeSchedule(updated)
-                        scheduleNextAlarms(context, updated)
+                        val enforcementState = BedtimeEnforcementStore.load(appContext)
+                        val isWifiOn = WifiAccessibilityHelperService.isWifiEnabled(appContext)
+                        val canShowPanel = !WifiAccessibilityHelperService.isKeyguardLocked(appContext)
+                        val decision = BedtimeWifiPolicy.evaluateOnAlarmTrigger(
+                            triggerType = AlarmTriggerType.WAKEUP,
+                            schedule = currentSchedule,
+                            currentState = enforcementState,
+                            isWifiCurrentlyOn = isWifiOn,
+                            canShowWifiPanel = canShowPanel,
+                            nowMillis = now
+                        )
+                        applyDecision(appContext, repository, decision, now)
                     }
 
                     isRescheduleAction(action) -> {
                         Log.i(TAG, "Device booted or app replaced ($action). Evaluating bedtime state and scheduling alarms.")
-                        evaluateAndReschedule(context, currentSchedule, repository)
+                        evaluateAndReschedule(appContext, currentSchedule, repository, now)
                     }
                 }
             } catch (e: Exception) {
@@ -90,6 +110,40 @@ class BedtimeScheduleReceiver : BroadcastReceiver() {
         const val REQUEST_CODE_BEDTIME = 2001
         const val REQUEST_CODE_WAKEUP = 2002
 
+        private suspend fun applyDecision(
+            context: Context,
+            repository: FamilyTimeRepository,
+            decision: com.familylink.buddy.child.data.BedtimeDecision,
+            now: Long
+        ) {
+            BedtimeEnforcementStore.save(context, decision.updatedEnforcementState)
+            repository.updateBedtimeSchedule(decision.updatedSchedule)
+
+            if (decision.shouldCancelAlarms) {
+                cancelAlarms(context)
+            } else if (decision.shouldScheduleAlarms) {
+                scheduleNextAlarms(
+                    context = context,
+                    schedule = decision.updatedSchedule,
+                    now = now,
+                    minBedtimeFromMillis = decision.minBedtimeFromMillis ?: now,
+                    minWakeupFromMillis = decision.minWakeupFromMillis ?: now
+                )
+            }
+
+            when (decision.wifiAction) {
+                WifiAction.TURN_OFF -> {
+                    Log.i(TAG, "Bedtime decision: turning Wi-Fi OFF.")
+                    WifiAccessibilityHelperService.requestToggle(context, turnOn = false)
+                }
+                WifiAction.TURN_ON -> {
+                    Log.i(TAG, "Bedtime decision: turning Wi-Fi ON.")
+                    WifiAccessibilityHelperService.requestToggle(context, turnOn = true)
+                }
+                WifiAction.NONE -> {}
+            }
+        }
+
         /**
          * Evaluates current bedtime window, applies Wi-Fi state if needed, updates repository, and schedules alarms.
          */
@@ -99,29 +153,32 @@ class BedtimeScheduleReceiver : BroadcastReceiver() {
             repository: FamilyTimeRepository,
             now: Long = System.currentTimeMillis()
         ): BedtimeSchedule {
-            return if (currentSchedule.isEnabled) {
-                val isBlocked = currentSchedule.isBedtimeActive(now)
-                if (isBlocked) {
-                    Log.i(TAG, "Bedtime window active; turning Wi-Fi OFF.")
-                    WifiAccessibilityHelperService.requestToggle(context, turnOn = false)
-                } else if (currentSchedule.isCurrentlyBlocked) {
-                    Log.i(TAG, "Bedtime window expired; turning Wi-Fi ON.")
-                    WifiAccessibilityHelperService.requestToggle(context, turnOn = true)
-                }
-                val updated = currentSchedule.copy(isCurrentlyBlocked = isBlocked)
-                repository.updateBedtimeSchedule(updated)
-                scheduleNextAlarms(context, updated)
-                updated
-            } else {
-                cancelAlarms(context)
-                currentSchedule
-            }
+            val appContext = context.applicationContext ?: context
+            val enforcementState = BedtimeEnforcementStore.load(appContext)
+            val isWifiOn = WifiAccessibilityHelperService.isWifiEnabled(appContext)
+            val canShowPanel = !WifiAccessibilityHelperService.isKeyguardLocked(appContext)
+            val decision = BedtimeWifiPolicy.evaluateOnScheduleUpdate(
+                previous = currentSchedule,
+                incoming = currentSchedule,
+                currentState = enforcementState,
+                isWifiCurrentlyOn = isWifiOn,
+                canShowWifiPanel = canShowPanel,
+                nowMillis = now
+            )
+            applyDecision(appContext, repository, decision, now)
+            return decision.updatedSchedule
         }
 
         /**
          * Schedules the next exact alarms for bedtime and wakeup using AlarmManager.
          */
-        fun scheduleNextAlarms(context: Context, schedule: BedtimeSchedule) {
+        fun scheduleNextAlarms(
+            context: Context,
+            schedule: BedtimeSchedule,
+            now: Long = System.currentTimeMillis(),
+            minBedtimeFromMillis: Long = now,
+            minWakeupFromMillis: Long = now
+        ) {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
             if (alarmManager == null) {
                 Log.e(TAG, "AlarmManager not available")
@@ -134,9 +191,8 @@ class BedtimeScheduleReceiver : BroadcastReceiver() {
                 return
             }
 
-            val now = System.currentTimeMillis()
-            val nextBedtimeMillis = schedule.getNextBedtimeMillis(now)
-            val nextWakeupMillis = schedule.getNextWakeupMillis(now)
+            val nextBedtimeMillis = schedule.getNextBedtimeMillis(maxOf(now, minBedtimeFromMillis))
+            val nextWakeupMillis = schedule.getNextWakeupMillis(maxOf(now, minWakeupFromMillis))
 
             Log.i(TAG, "Scheduling next alarms: bedtimeMillis=$nextBedtimeMillis, wakeupMillis=$nextWakeupMillis (now=$now)")
 
