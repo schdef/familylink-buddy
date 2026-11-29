@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import androidx.core.content.FileProvider
+import androidx.glance.appwidget.updateAll
 import com.familylink.buddy.child.BuildConfig
 import com.familylink.buddy.child.data.AppLimitsManager
 import com.familylink.buddy.child.data.AppRules
@@ -25,13 +26,16 @@ import com.familylink.buddy.child.data.PackageInstallerHelper
 import com.familylink.buddy.child.data.FamilyTimeRepository
 import com.familylink.buddy.child.data.InstalledAppsManager
 import com.familylink.buddy.child.data.SilentCameraManager
+import com.familylink.buddy.child.data.TimeBankHelper
 import com.familylink.buddy.child.data.UpdateManager
 import com.familylink.buddy.child.data.VolumeState
 import com.familylink.buddy.child.data.toJsonArray
+import com.familylink.buddy.child.widget.FamilyBuddyWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -81,6 +85,48 @@ class LocalHttpServer(
             val fromBody = bodyJson?.optString("downloadUrl")?.takeIf { it.isNotBlank() }
             val fromQuery = queryParams["downloadUrl"]?.takeIf { it.isNotBlank() }
             return fromBody ?: fromQuery ?: UpdateManager.FALLBACK_DOWNLOAD_URL
+        }
+
+        fun parseIntParam(
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String>,
+            key: String,
+            defaultValue: Int = 0
+        ): Int {
+            if (bodyJson != null && bodyJson.has(key) && !bodyJson.isNull(key)) {
+                return bodyJson.optInt(key, defaultValue)
+            }
+            return queryParams[key]?.toIntOrNull() ?: defaultValue
+        }
+
+        fun parseStringParam(
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String>,
+            key: String,
+            defaultValue: String = ""
+        ): String {
+            val fromBody = if (bodyJson != null && bodyJson.has(key) && !bodyJson.isNull(key)) {
+                bodyJson.optString(key, "").takeIf { it.isNotBlank() }
+            } else null
+            return fromBody ?: queryParams[key]?.takeIf { it.isNotBlank() } ?: defaultValue
+        }
+
+        fun parseBooleanParam(
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String>,
+            keys: List<String>,
+            defaultValue: Boolean
+        ): Boolean {
+            for (key in keys) {
+                if (bodyJson != null && bodyJson.has(key) && !bodyJson.isNull(key)) {
+                    return bodyJson.optBoolean(key, defaultValue)
+                }
+                if (queryParams.containsKey(key)) {
+                    val v = queryParams[key]
+                    return v.equals("true", ignoreCase = true) || v == "1"
+                }
+            }
+            return defaultValue
         }
     }
 
@@ -374,6 +420,24 @@ class LocalHttpServer(
                     null
                 }
                 handleAddBonusMinutes(writer, queryParams, bodyJson)
+            } else if (path == "/time_bank/state") {
+                handleGetTimeBankState(writer)
+            } else if (path == "/time_bank/adjust") {
+                val bodyString = readBodyString(rawInput, contentLength)
+                val bodyJson = try {
+                    if (bodyString.isNotBlank()) JSONObject(bodyString) else null
+                } catch (e: Exception) {
+                    null
+                }
+                handleTimeBankAdjust(writer, queryParams, bodyJson)
+            } else if (path == "/time_bank/settings") {
+                val bodyString = readBodyString(rawInput, contentLength)
+                val bodyJson = try {
+                    if (bodyString.isNotBlank()) JSONObject(bodyString) else null
+                } catch (e: Exception) {
+                    null
+                }
+                handleTimeBankSettings(writer, queryParams, bodyJson)
             } else if (path == "/award_coins") {
                 val bodyString = readBodyString(rawInput, contentLength)
                 val bodyJson = try {
@@ -381,22 +445,30 @@ class LocalHttpServer(
                 } catch (e: Exception) {
                     null
                 }
-                val amount = bodyJson?.optInt("amount", -1).let {
-                    if (it != null && it != -1) it else queryParams["amount"]?.toIntOrNull() ?: 0
-                }
-                val description = bodyJson?.optString("description") ?: queryParams["description"] ?: ""
-                val emoji = bodyJson?.optString("emoji") ?: queryParams["emoji"] ?: "⏳"
+                val amount = parseIntParam(bodyJson, queryParams, "amount", 0)
+                val description = parseStringParam(bodyJson, queryParams, "description", "")
+                val emoji = parseStringParam(bodyJson, queryParams, "emoji", "⏳")
 
-                val intent = Intent(WidgetUpdateService.ACTION_COIN_AWARD).apply {
-                    putExtra("amount", amount)
-                    putExtra("description", description)
-                    putExtra("emoji", emoji)
+                if (amount > 0) {
+                    val intent = Intent(WidgetUpdateService.ACTION_COIN_AWARD).apply {
+                        putExtra("amount", amount)
+                        putExtra("description", description)
+                        putExtra("emoji", emoji)
+                    }
+                    context.sendBroadcast(intent)
                 }
-                context.sendBroadcast(intent)
 
-                scope.launch {
-                    val current = repository.timeBankState.first()
-                    repository.updateTimeBankState(current.copy(balance = current.balance + amount))
+                if (amount != 0) {
+                    WifiAccessibilityHelperService.adjustGlobalTimeBankDelta(context, amount)
+                }
+
+                val manager = AppLimitsManager.getInstance(context)
+                runBlocking {
+                    if (amount != 0) {
+                        repository.recordTimeBankAdjustment(amount, description, emoji)
+                        repository.syncFamilyTimeFromAppLimits(manager, fallbackDeltaAmount = amount)
+                    }
+                    FamilyBuddyWidget().updateAll(context)
                 }
 
                 sendHttpResponse(writer, 200, "OK", "{\"status\":\"success\",\"awarded\":$amount}")
@@ -984,6 +1056,11 @@ class LocalHttpServer(
                 WifiAccessibilityHelperService.updateAppRules(context, rules)
             }
 
+            runBlocking {
+                repository.syncFamilyTimeFromAppLimits(manager, clearWhenEmpty = true)
+                FamilyBuddyWidget().updateAll(context)
+            }
+
             val currentRules = manager.getRules()
             val responseJson = JSONObject().apply {
                 put("status", "success")
@@ -1001,9 +1078,12 @@ class LocalHttpServer(
     private fun handleGetAppRules(writer: PrintWriter) {
         try {
             val manager = AppLimitsManager.getInstance(context)
+            manager.checkMidnightReset()
             val rules = manager.getRules()
             val usage = manager.getAllCategoryUsageSeconds()
+            val perAppUsage = manager.getAllPerAppUsageSeconds()
             val bonus = manager.getAllBonusMinutes()
+            val globalDelta = manager.getGlobalTimeBankDeltaMinutes()
 
             val responseJson = JSONObject().apply {
                 put("status", "success")
@@ -1011,9 +1091,13 @@ class LocalHttpServer(
                 val usageObj = JSONObject()
                 usage.forEach { (k, v) -> usageObj.put(k, v) }
                 put("categoryUsageSeconds", usageObj)
+                val perAppObj = JSONObject()
+                perAppUsage.forEach { (k, v) -> perAppObj.put(k, v) }
+                put("perAppUsageSeconds", perAppObj)
                 val bonusObj = JSONObject()
                 bonus.forEach { (k, v) -> bonusObj.put(k, v) }
                 put("bonusMinutes", bonusObj)
+                put("globalTimeBankDeltaMinutes", globalDelta)
             }
             sendHttpResponse(writer, 200, "OK", responseJson.toString())
         } catch (e: Exception) {
@@ -1050,19 +1134,20 @@ class LocalHttpServer(
         bodyJson: JSONObject?
     ) {
         try {
-            val categoryId = bodyJson?.optString("categoryId")
-                ?: queryParams["categoryId"]
-                ?: ""
-            val minutes = bodyJson?.optInt("minutes", -1).let {
-                if (it != null && it != -1) it else queryParams["minutes"]?.toIntOrNull() ?: 0
-            }
+            val categoryId = parseStringParam(bodyJson, queryParams, "categoryId", "")
+            val minutes = parseIntParam(bodyJson, queryParams, "minutes", 0)
 
-            if (categoryId.isBlank() || minutes <= 0) {
-                sendHttpResponse(writer, 400, "Bad Request", "{\"status\":\"error\",\"message\":\"Missing categoryId or valid minutes\"}")
+            if (categoryId.isBlank() || minutes == 0) {
+                sendHttpResponse(writer, 400, "Bad Request", "{\"status\":\"error\",\"message\":\"Missing categoryId or non-zero minutes\"}")
                 return
             }
 
             WifiAccessibilityHelperService.addBonusMinutes(context, categoryId, minutes)
+            val manager = AppLimitsManager.getInstance(context)
+            runBlocking {
+                repository.syncFamilyTimeFromAppLimits(manager)
+                FamilyBuddyWidget().updateAll(context)
+            }
 
             val responseJson = JSONObject().apply {
                 put("status", "success")
@@ -1072,6 +1157,144 @@ class LocalHttpServer(
             sendHttpResponse(writer, 200, "OK", responseJson.toString())
         } catch (e: Exception) {
             Log.e(TAG, "Error adding bonus minutes over LAN", e)
+            sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
+        }
+    }
+
+    private fun handleGetTimeBankState(writer: PrintWriter) {
+        try {
+            val today = TimeBankHelper.currentDateString()
+            val (state, transactions) = runBlocking {
+                repository.timeBankState.first() to repository.timeBankTransactions.first()
+            }
+            val txArray = JSONArray()
+            transactions.forEach { txArray.put(it.toJsonObject()) }
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("isEnabled", state.isEnabled)
+                put("isChildVisible", state.isChildVisible)
+                put("balance", state.balance)
+                put("todayDeltaMinutes", state.effectiveTodayDelta(today))
+                put("transactions", txArray)
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error reading Time Bank state", e)
+            sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
+        }
+    }
+
+    private fun handleTimeBankAdjust(
+        writer: PrintWriter,
+        queryParams: Map<String, String>,
+        bodyJson: JSONObject?
+    ) {
+        try {
+            val amount = parseIntParam(bodyJson, queryParams, "amount", 0)
+            if (amount == 0) {
+                sendHttpResponse(writer, 400, "Bad Request", "{\"status\":\"error\",\"message\":\"Missing or zero 'amount' parameter\"}")
+                return
+            }
+
+            val description = parseStringParam(
+                bodyJson,
+                queryParams,
+                "description",
+                if (amount >= 0) context.getString(com.familylink.buddy.child.R.string.time_bank_default_bonus)
+                else context.getString(com.familylink.buddy.child.R.string.time_bank_default_deduct)
+            )
+            val emoji = parseStringParam(
+                bodyJson,
+                queryParams,
+                "emoji",
+                if (amount >= 0) "⏳" else "⚠️"
+            )
+            val categoryId = parseStringParam(bodyJson, queryParams, "categoryId", "")
+                .takeIf { it.isNotBlank() && it != "null" }
+
+            if (categoryId != null) {
+                WifiAccessibilityHelperService.addBonusMinutes(context, categoryId, amount)
+            } else {
+                WifiAccessibilityHelperService.adjustGlobalTimeBankDelta(context, amount)
+            }
+
+            val manager = AppLimitsManager.getInstance(context)
+            val (updatedState, updatedTransactions) = runBlocking {
+                val res = repository.recordTimeBankAdjustment(
+                    amount = amount,
+                    description = description,
+                    emoji = emoji,
+                    categoryId = categoryId
+                )
+                repository.syncFamilyTimeFromAppLimits(manager, fallbackDeltaAmount = amount)
+                FamilyBuddyWidget().updateAll(context)
+                res
+            }
+
+            if (amount > 0) {
+                val intent = Intent(WidgetUpdateService.ACTION_COIN_AWARD).apply {
+                    putExtra("amount", amount)
+                    putExtra("description", description)
+                    putExtra("emoji", emoji)
+                }
+                context.sendBroadcast(intent)
+            }
+
+            val txArray = JSONArray()
+            updatedTransactions.forEach { txArray.put(it.toJsonObject()) }
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("balance", updatedState.balance)
+                put("todayDeltaMinutes", updatedState.todayDeltaMinutes)
+                put("amount", amount)
+                put("transactions", txArray)
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error adjusting Time Bank over LAN", e)
+            sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
+        }
+    }
+
+    private fun handleTimeBankSettings(
+        writer: PrintWriter,
+        queryParams: Map<String, String>,
+        bodyJson: JSONObject?
+    ) {
+        try {
+            val current = runBlocking { repository.timeBankState.first() }
+            val isEnabled = parseBooleanParam(
+                bodyJson,
+                queryParams,
+                listOf("isEnabled", "enabled"),
+                current.isEnabled
+            )
+            val isChildVisible = parseBooleanParam(
+                bodyJson,
+                queryParams,
+                listOf("isChildVisible", "childVisible"),
+                current.isChildVisible
+            )
+
+            val updated = current.copy(
+                isEnabled = isEnabled,
+                isChildVisible = isChildVisible
+            )
+            runBlocking {
+                repository.updateTimeBankState(updated)
+                FamilyBuddyWidget().updateAll(context)
+            }
+
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("isEnabled", updated.isEnabled)
+                put("isChildVisible", updated.isChildVisible)
+                put("balance", updated.balance)
+                put("todayDeltaMinutes", updated.effectiveTodayDelta(TimeBankHelper.currentDateString()))
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error updating Time Bank settings over LAN", e)
             sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
         }
     }

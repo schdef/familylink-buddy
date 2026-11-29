@@ -14,12 +14,17 @@ class AppLimitsManager(
     }
 ) {
     private var appContext: Context? = null
+    private var hasLoadedFromPrefs: Boolean = false
     private var rules = AppRules()
     private val categoryUsageTodaySeconds = mutableMapOf<String, Long>()
+    private val packageUsageTodaySeconds = mutableMapOf<String, Long>()
     private val bonusMinutes = mutableMapOf<String, Int>()
+    private var globalTimeBankDeltaMinutes: Int = 0
     private var lastEvaluationDate = currentDateProvider()
 
     var activePackageName: String? = null
+        private set
+    var activeAppName: String? = null
         private set
     var activeCategoryId: String? = null
         private set
@@ -39,14 +44,41 @@ class AppLimitsManager(
     fun getAllCategoryUsageSeconds(): Map<String, Long> = categoryUsageTodaySeconds.toMap()
 
     @Synchronized
+    fun getPackageUsageSeconds(packageName: String): Long = packageUsageTodaySeconds[packageName] ?: 0L
+
+    /**
+     * Returns a snapshot of daily foreground usage in seconds keyed by package name.
+     * Tracked alongside category pool usage and reset on daily date rollover.
+     */
+    @Synchronized
+    fun getAllPerAppUsageSeconds(): Map<String, Long> = packageUsageTodaySeconds.toMap()
+
+    @Synchronized
     fun getBonusMinutes(categoryId: String): Int = bonusMinutes[categoryId] ?: 0
 
     @Synchronized
     fun getAllBonusMinutes(): Map<String, Int> = bonusMinutes.toMap()
 
     @Synchronized
+    fun getGlobalTimeBankDeltaMinutes(): Int = globalTimeBankDeltaMinutes
+
+    /**
+     * Computes the effective daily limit (in minutes) for [category] by combining its configured
+     * base limit with any category-specific [bonusMinutes] and the daily [globalTimeBankDeltaMinutes]
+     * (applied uniformly when a Time Bank adjustment has no specific target category), clamped >= 0.
+     */
+    @Synchronized
+    fun getEffectiveCategoryLimitMinutes(category: CategoryConfig): Int =
+        (category.dailyMinutes + (bonusMinutes[category.id] ?: 0) + globalTimeBankDeltaMinutes).coerceAtLeast(0)
+
+    @Synchronized
     fun setCategoryUsageSeconds(categoryId: String, seconds: Long) {
-        categoryUsageTodaySeconds[categoryId] = seconds
+        categoryUsageTodaySeconds[categoryId] = seconds.coerceAtLeast(0L)
+    }
+
+    @Synchronized
+    fun setPackageUsageSeconds(packageName: String, seconds: Long) {
+        packageUsageTodaySeconds[packageName] = seconds.coerceAtLeast(0L)
     }
 
     @Synchronized
@@ -59,7 +91,9 @@ class AppLimitsManager(
         val today = currentDateProvider()
         if (today != lastEvaluationDate) {
             categoryUsageTodaySeconds.clear()
+            packageUsageTodaySeconds.clear()
             bonusMinutes.clear()
+            globalTimeBankDeltaMinutes = 0
             lastEvaluationDate = today
             return true
         }
@@ -75,18 +109,11 @@ class AppLimitsManager(
             bonusMinutes[catId] = minutes
         }
 
-        val targetPrefs = prefs ?: appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        targetPrefs?.let {
-            try {
-                saveToPreferences(it)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error saving rules in updateRules", e)
-            }
-        }
+        persistPreferences(prefs, "updateRules")
 
         val pkg = activePackageName
         if (!pkg.isNullOrBlank()) {
-            return onPackageChanged(pkg, null)
+            return onPackageChanged(pkg, activeAppName)
         }
         return AppInterceptionResult.None
     }
@@ -106,17 +133,10 @@ class AppLimitsManager(
         }
         rules = rules.copy(blacklistedPackages = currentBlacklist)
 
-        val targetPrefs = prefs ?: appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        targetPrefs?.let {
-            try {
-                saveToPreferences(it)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error saving rules in toggleAppBlacklist", e)
-            }
-        }
+        persistPreferences(prefs, "toggleAppBlacklist")
 
         if (isBlocked && activePackageName == packageName) {
-            onPackageChanged(packageName, null)
+            onPackageChanged(packageName, activeAppName)
         }
 
         return rules.blacklistedPackages
@@ -125,23 +145,62 @@ class AppLimitsManager(
     @Synchronized
     fun addBonusMinutes(categoryId: String, extraMinutes: Int, prefs: SharedPreferences? = null): AppInterceptionResult {
         checkMidnightReset()
+        if (extraMinutes == 0) {
+            return AppInterceptionResult.None
+        }
         val current = bonusMinutes[categoryId] ?: 0
         bonusMinutes[categoryId] = current + extraMinutes
 
+        persistPreferences(prefs, "addBonusMinutes")
+
+        val pkg = activePackageName
+        if (!pkg.isNullOrBlank()) {
+            return onPackageChanged(pkg, activeAppName)
+        }
+        return AppInterceptionResult.None
+    }
+
+    /**
+     * Adjusts the daily net global Time Bank delta (in minutes) applied across categories
+     * when no specific target categoryId is specified. Accepts positive or negative values.
+     */
+    @Synchronized
+    fun adjustGlobalTimeBankDelta(deltaMinutes: Int, prefs: SharedPreferences? = null): AppInterceptionResult {
+        checkMidnightReset()
+        if (deltaMinutes == 0) {
+            return AppInterceptionResult.None
+        }
+        globalTimeBankDeltaMinutes += deltaMinutes
+
+        persistPreferences(prefs, "adjustGlobalTimeBankDelta")
+
+        val pkg = activePackageName
+        if (!pkg.isNullOrBlank()) {
+            return onPackageChanged(pkg, activeAppName)
+        }
+        return AppInterceptionResult.None
+    }
+
+    @Synchronized
+    fun resetDailyUsageAndBonuses(prefs: SharedPreferences? = null) {
+        categoryUsageTodaySeconds.clear()
+        packageUsageTodaySeconds.clear()
+        bonusMinutes.clear()
+        globalTimeBankDeltaMinutes = 0
+        lastEvaluationDate = currentDateProvider()
+        activeCategoryId = null
+        persistPreferences(prefs, "resetDailyUsageAndBonuses")
+    }
+
+    private fun persistPreferences(prefs: SharedPreferences?, caller: String) {
         val targetPrefs = prefs ?: appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         targetPrefs?.let {
             try {
                 saveToPreferences(it)
             } catch (e: Exception) {
-                Log.e(TAG, "Error saving bonus minutes in addBonusMinutes", e)
+                Log.e(TAG, "Error saving preferences in $caller", e)
             }
         }
-
-        val pkg = activePackageName
-        if (!pkg.isNullOrBlank()) {
-            return onPackageChanged(pkg, null)
-        }
-        return AppInterceptionResult.None
     }
 
     @Synchronized
@@ -149,6 +208,7 @@ class AppLimitsManager(
         checkMidnightReset()
         activePackageName = packageName
         val displayName = if (!appName.isNullOrBlank()) appName else packageName
+        activeAppName = displayName
 
         // 1. Blacklist check
         if (rules.blacklistedPackages.contains(packageName)) {
@@ -163,9 +223,24 @@ class AppLimitsManager(
         // 2. Category match
         val matchingCategory = rules.categories.firstOrNull { it.packages.contains(packageName) }
         if (matchingCategory != null) {
+            // Check individual per-app cap first
+            val appCapMin = matchingCategory.perAppLimitsMinutes[packageName]
+            if (appCapMin != null && appCapMin > 0) {
+                val appUsedSeconds = packageUsageTodaySeconds[packageName] ?: 0L
+                if (appUsedSeconds >= appCapMin * 60L) {
+                    activeCategoryId = null
+                    return AppInterceptionResult.BlockedAppLimit(
+                        packageName = packageName,
+                        appName = displayName,
+                        categoryId = matchingCategory.id,
+                        categoryName = matchingCategory.name,
+                        appLimitMinutes = appCapMin
+                    )
+                }
+            }
+
             val usedSeconds = categoryUsageTodaySeconds[matchingCategory.id] ?: 0L
-            val bonus = bonusMinutes[matchingCategory.id] ?: 0
-            val totalAllowedSeconds = (matchingCategory.dailyMinutes + bonus) * 60L
+            val totalAllowedSeconds = getEffectiveCategoryLimitMinutes(matchingCategory) * 60L
 
             if (usedSeconds >= totalAllowedSeconds) {
                 activeCategoryId = null
@@ -188,6 +263,7 @@ class AppLimitsManager(
     fun onSystemOrLauncherActive(packageName: String? = null) {
         checkMidnightReset()
         activePackageName = packageName
+        activeAppName = null
         activeCategoryId = null
     }
 
@@ -198,15 +274,31 @@ class AppLimitsManager(
             return AppInterceptionResult.None
         }
         val catId = activeCategoryId ?: return AppInterceptionResult.None
+        val pkg = activePackageName ?: return AppInterceptionResult.None
         val cat = rules.categories.firstOrNull { it.id == catId } ?: return AppInterceptionResult.None
 
-        val currentSeconds = (categoryUsageTodaySeconds[catId] ?: 0L) + 1L
-        categoryUsageTodaySeconds[catId] = currentSeconds
+        val currentCatSeconds = (categoryUsageTodaySeconds[catId] ?: 0L) + 1L
+        categoryUsageTodaySeconds[catId] = currentCatSeconds
 
-        val bonus = bonusMinutes[catId] ?: 0
-        val totalAllowedSeconds = (cat.dailyMinutes + bonus) * 60L
+        val currentPkgSeconds = (packageUsageTodaySeconds[pkg] ?: 0L) + 1L
+        packageUsageTodaySeconds[pkg] = currentPkgSeconds
 
-        if (currentSeconds >= totalAllowedSeconds) {
+        val appCapMin = cat.perAppLimitsMinutes[pkg]
+        if (appCapMin != null && appCapMin > 0 && currentPkgSeconds >= appCapMin * 60L) {
+            activeCategoryId = null
+            val displayName = activeAppName?.takeIf { it.isNotBlank() } ?: pkg
+            return AppInterceptionResult.BlockedAppLimit(
+                packageName = pkg,
+                appName = displayName,
+                categoryId = cat.id,
+                categoryName = cat.name,
+                appLimitMinutes = appCapMin
+            )
+        }
+
+        val totalAllowedSeconds = getEffectiveCategoryLimitMinutes(cat) * 60L
+
+        if (currentCatSeconds >= totalAllowedSeconds) {
             activeCategoryId = null
             return AppInterceptionResult.BlockedCategoryLimit(
                 categoryId = cat.id,
@@ -223,16 +315,34 @@ class AppLimitsManager(
         val editor = prefs.edit()
         editor.putString(KEY_RULES_JSON, rules.toJson())
         editor.putString(KEY_LAST_DATE, lastEvaluationDate)
-
-        val usageJson = JSONObject()
-        categoryUsageTodaySeconds.forEach { (k, v) -> usageJson.put(k, v) }
-        editor.putString(KEY_CATEGORY_USAGE, usageJson.toString())
+        editor.putString(KEY_CATEGORY_USAGE, longMapToJsonString(categoryUsageTodaySeconds))
+        editor.putString(KEY_PACKAGE_USAGE, longMapToJsonString(packageUsageTodaySeconds))
 
         val bonusJson = JSONObject()
         bonusMinutes.forEach { (k, v) -> bonusObjPut(bonusJson, k, v) }
         editor.putString(KEY_BONUS_MINUTES, bonusJson.toString())
+        editor.putInt(KEY_GLOBAL_TIME_BANK_DELTA, globalTimeBankDeltaMinutes)
 
         editor.apply()
+    }
+
+    private fun longMapToJsonString(map: Map<String, Long>): String {
+        val json = JSONObject()
+        map.forEach { (k, v) -> json.put(k, v) }
+        return json.toString()
+    }
+
+    private fun readLongMapFromJsonString(jsonStr: String?, target: MutableMap<String, Long>) {
+        target.clear()
+        if (jsonStr.isNullOrBlank()) return
+        try {
+            val obj = JSONObject(jsonStr)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                target[k] = obj.optLong(k, 0L)
+            }
+        } catch (ignored: Exception) {}
     }
 
     private fun bonusObjPut(json: JSONObject, key: String, value: Int) {
@@ -245,6 +355,7 @@ class AppLimitsManager(
 
     @Synchronized
     fun loadFromPreferences(prefs: SharedPreferences) {
+        hasLoadedFromPrefs = true
         val rulesStr = prefs.getString(KEY_RULES_JSON, null)
         if (!rulesStr.isNullOrBlank()) {
             rules = AppRules.fromJson(rulesStr)
@@ -255,18 +366,8 @@ class AppLimitsManager(
 
         if (savedDate == today) {
             lastEvaluationDate = today
-            categoryUsageTodaySeconds.clear()
-            val usageStr = prefs.getString(KEY_CATEGORY_USAGE, null)
-            if (!usageStr.isNullOrBlank()) {
-                try {
-                    val obj = JSONObject(usageStr)
-                    val keys = obj.keys()
-                    while (keys.hasNext()) {
-                        val k = keys.next()
-                        categoryUsageTodaySeconds[k] = obj.optLong(k, 0L)
-                    }
-                } catch (ignored: Exception) {}
-            }
+            readLongMapFromJsonString(prefs.getString(KEY_CATEGORY_USAGE, null), categoryUsageTodaySeconds)
+            readLongMapFromJsonString(prefs.getString(KEY_PACKAGE_USAGE, null), packageUsageTodaySeconds)
 
             bonusMinutes.clear()
             val bonusStr = prefs.getString(KEY_BONUS_MINUTES, null)
@@ -280,10 +381,13 @@ class AppLimitsManager(
                     }
                 } catch (ignored: Exception) {}
             }
+            globalTimeBankDeltaMinutes = prefs.getInt(KEY_GLOBAL_TIME_BANK_DELTA, 0)
         } else {
             lastEvaluationDate = today
             categoryUsageTodaySeconds.clear()
+            packageUsageTodaySeconds.clear()
             bonusMinutes.clear()
+            globalTimeBankDeltaMinutes = 0
             saveToPreferences(prefs)
         }
     }
@@ -294,7 +398,9 @@ class AppLimitsManager(
         private const val KEY_RULES_JSON = "key_rules_json"
         private const val KEY_LAST_DATE = "key_last_date"
         private const val KEY_CATEGORY_USAGE = "key_category_usage"
+        private const val KEY_PACKAGE_USAGE = "key_package_usage"
         private const val KEY_BONUS_MINUTES = "key_bonus_minutes"
+        private const val KEY_GLOBAL_TIME_BANK_DELTA = "key_global_time_bank_delta"
 
         @Volatile
         private var instance: AppLimitsManager? = null
@@ -306,7 +412,7 @@ class AppLimitsManager(
                     if (existing.appContext == null) {
                         existing.appContext = context.applicationContext
                     }
-                    if (existing.rules.blacklistedPackages.isEmpty() && existing.rules.categories.isEmpty()) {
+                    if (!existing.hasLoadedFromPrefs) {
                         val prefs = context.applicationContext.getSharedPreferences(
                             PREFS_NAME,
                             Context.MODE_PRIVATE

@@ -42,6 +42,7 @@ class AppLimitsRepository extends ChangeNotifier {
 
   AppLimitsState get state => _state;
   List<AppOpeningRecord> get appHistory => _appHistory;
+  int get globalTimeBankDeltaMinutes => _state.globalTimeBankDeltaMinutes;
   String? get localIpAddress => _discoveredIpAddress ?? _localIpAddress;
 
   set localIpAddress(String? ip) {
@@ -444,13 +445,44 @@ class AppLimitsRepository extends ChangeNotifier {
         final bonusMap = data['bonusMinutes'] as Map<String, dynamic>? ?? {};
         final usageMap = data['categoryUsageSeconds'] as Map<String, dynamic>? ?? {};
 
+        Map<String, int> parsedAppUsages = _state.appUsages;
+        final rawPerAppSec = data['perAppUsageSeconds'];
+        final rawAppUsages = data['appUsages'];
+        if (rawPerAppSec is Map || rawAppUsages is Map) {
+          final updatedUsages = <String, int>{};
+          if (rawPerAppSec is Map) {
+            rawPerAppSec.forEach((k, v) {
+              final pkg = k.toString();
+              final sec = v is num ? v.toInt() : int.tryParse(v?.toString() ?? '');
+              if (pkg.isNotEmpty && sec != null) {
+                updatedUsages[pkg] = (sec / 60).round();
+              }
+            });
+          }
+          if (rawAppUsages is Map) {
+            rawAppUsages.forEach((k, v) {
+              final pkg = k.toString();
+              final mins = v is num ? v.toInt() : int.tryParse(v?.toString() ?? '');
+              if (pkg.isNotEmpty && mins != null) {
+                updatedUsages[pkg] = mins;
+              }
+            });
+          }
+          parsedAppUsages = updatedUsages;
+        }
+
+        final globalDelta =
+            (data['globalTimeBankDeltaMinutes'] as num?)?.toInt() ??
+                _state.globalTimeBankDeltaMinutes;
+
         List<AppCategoryRule> categories;
         if (rawCats != null) {
           categories = rawCats.map((c) {
             final cat = AppCategoryRule.fromJson(Map<String, dynamic>.from(c as Map));
             final bonus = (bonusMap[cat.id] as num?)?.toInt() ?? cat.bonusMinutes;
-            final usedSec = (usageMap[cat.id] as num?)?.toInt() ?? (cat.usedMinutes * 60);
-            return cat.copyWith(bonusMinutes: bonus, usedMinutes: (usedSec / 60).round());
+            final usedSec = (usageMap[cat.id] as num?)?.toInt();
+            final usedMins = usedSec != null ? (usedSec / 60).round() : cat.usedMinutes;
+            return cat.copyWith(bonusMinutes: bonus, usedMinutes: usedMins);
           }).toList();
         } else {
           categories = _state.categories;
@@ -459,6 +491,8 @@ class AppLimitsRepository extends ChangeNotifier {
         _state = _state.copyWith(
           blacklistedPackages: blacklist,
           categories: categories,
+          appUsages: parsedAppUsages,
+          globalTimeBankDeltaMinutes: globalDelta,
           lastUpdated: DateTime.now(),
         );
         notifyListeners();
@@ -655,6 +689,10 @@ class AppLimitsRepository extends ChangeNotifier {
       final payload = jsonEncode({
         'blacklistedPackages': _state.blacklistedPackages,
         'categories': _state.categories.map((c) => c.toJson()).toList(),
+        'bonusMinutes': {
+          for (final c in _state.categories)
+            if (c.bonusMinutes != 0) c.id: c.bonusMinutes,
+        },
         'timestamp': DateTime.now().millisecondsSinceEpoch,
       });
 
@@ -771,16 +809,32 @@ class AppLimitsRepository extends ChangeNotifier {
     return saveRules(childFcmToken, localIpAddress: localIpAddress);
   }
 
-  /// Grants quick bonus minutes to a category on the fly (+15 Min. / +30 Min.)
+  /// Grants or deducts bonus minutes for a category (+15 Min., +30 Min., -15 Min.)
   Future<bool> grantBonusMinutes(
     String childFcmToken,
     String categoryId,
     int bonusMinutesToAdd, {
     String? localIpAddress,
+  }) {
+    return adjustBonusMinutes(
+      childFcmToken,
+      categoryId,
+      bonusMinutesToAdd,
+      localIpAddress: localIpAddress,
+    );
+  }
+
+  /// Adjusts bonus minutes for a category (supports positive and negative deltas)
+  Future<bool> adjustBonusMinutes(
+    String childFcmToken,
+    String categoryId,
+    int deltaMinutes, {
+    String? localIpAddress,
   }) async {
+    if (deltaMinutes == 0) return false;
     final updatedCategories = _state.categories.map((c) {
       if (c.id == categoryId) {
-        return c.copyWith(bonusMinutes: c.bonusMinutes + bonusMinutesToAdd);
+        return c.copyWith(bonusMinutes: c.bonusMinutes + deltaMinutes);
       }
       return c;
     }).toList();
@@ -793,7 +847,7 @@ class AppLimitsRepository extends ChangeNotifier {
       final url = Uri.parse('http://$host:8085/add_bonus_minutes');
       final payload = jsonEncode({
         'categoryId': categoryId,
-        'minutes': bonusMinutesToAdd,
+        'minutes': deltaMinutes,
       });
 
       final client = _httpClient;

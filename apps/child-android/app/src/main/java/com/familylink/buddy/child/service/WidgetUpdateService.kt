@@ -28,6 +28,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
+import com.familylink.buddy.child.data.AppLimitsManager
 import com.familylink.buddy.child.data.AppUsage
 import com.familylink.buddy.child.data.AppRules
 import com.familylink.buddy.child.data.BedtimeSchedule
@@ -208,36 +209,30 @@ class WidgetUpdateService : Service() {
                     continue
                 }
 
-                if (currentData.totalRemainingMinutes > 0) {
-                    val updatedAppUsages = if (checkUsageAccessPermission()) {
-                        try {
-                            val usageStatsManager = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-                            val calendar = Calendar.getInstance()
-                            calendar.set(Calendar.HOUR_OF_DAY, 0)
-                            calendar.set(Calendar.MINUTE, 0)
-                            calendar.set(Calendar.SECOND, 0)
-                            val startTime = calendar.timeInMillis
-                            val endTime = System.currentTimeMillis()
-                            
-                            val usageStats = usageStatsManager?.queryAndAggregateUsageStats(startTime, endTime)
-                            currentData.appUsages.map { app ->
-                                val timeInForegroundMs = usageStats?.get(app.packageName)?.totalTimeInForeground ?: 0L
-                                val usedMin = (timeInForegroundMs / (1000 * 60)).toInt()
-                                app.copy(usedMinutes = usedMin)
-                            }
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Error querying usage stats in ticker", e)
-                            currentData.appUsages
-                        }
-                    } else {
-                        // Simulate usage incrementing by 1 minute for active apps
+                val limitsManager = AppLimitsManager.getInstance(applicationContext)
+                if (limitsManager.getRules().categories.isNotEmpty()) {
+                    val synced = repository.syncFamilyTimeFromAppLimits(limitsManager)
+                    Log.d(TAG, "Ticker synced AppLimitsManager: ${synced.totalRemainingMinutes}/${synced.totalLimitMinutes} min (delta=${synced.timeBankDeltaMinutes})")
+                    FamilyBuddyWidget().updateAll(applicationContext)
+                } else if (currentData.totalRemainingMinutes > 0 && currentData.appUsages.isNotEmpty() && checkUsageAccessPermission()) {
+                    val updatedAppUsages = try {
+                        val usageStatsManager = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+                        val calendar = Calendar.getInstance()
+                        calendar.set(Calendar.HOUR_OF_DAY, 0)
+                        calendar.set(Calendar.MINUTE, 0)
+                        calendar.set(Calendar.SECOND, 0)
+                        val startTime = calendar.timeInMillis
+                        val endTime = System.currentTimeMillis()
+
+                        val usageStats = usageStatsManager?.queryAndAggregateUsageStats(startTime, endTime)
                         currentData.appUsages.map { app ->
-                            val shouldIncrement = app.packageName == "com.google.android.youtube" || 
-                                                  app.packageName == "com.mojang.minecraftpe"
-                            if (shouldIncrement && app.usedMinutes < app.limitMinutes) {
-                                app.copy(usedMinutes = app.usedMinutes + 1)
-                            } else app
+                            val timeInForegroundMs = usageStats?.get(app.packageName)?.totalTimeInForeground ?: 0L
+                            val usedMin = (timeInForegroundMs / (1000 * 60)).toInt()
+                            app.copy(usedMinutes = usedMin)
                         }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error querying usage stats in ticker", e)
+                        currentData.appUsages
                     }
 
                     val updatedData = currentData.copy(
@@ -246,9 +241,7 @@ class WidgetUpdateService : Service() {
                     )
 
                     repository.updateFamilyTimeData(updatedData)
-                    Log.d(TAG, "Ticker updated: ${updatedData.totalRemainingMinutes} min remaining (no local decrement)")
-                    
-                    // Force refresh all widget instances
+                    Log.d(TAG, "Ticker updated fallback usage stats: ${updatedData.totalRemainingMinutes} min remaining")
                     FamilyBuddyWidget().updateAll(applicationContext)
                 }
 
@@ -320,26 +313,35 @@ class WidgetUpdateService : Service() {
         val remaining = data.totalRemainingMinutes
         val foregroundPkg = getForegroundPackageName()
 
-        // Find if foreground app is locked
+        // Find if foreground app is locked (either by its own per-app cap or by shared pool exhaustion)
         val fgLockedApp = if (foregroundPkg != null) {
-            data.appUsages.firstOrNull { it.packageName == foregroundPkg && it.remainingMinutes <= 0 }
-        } else {
-            null
-        }
-
-        // Find if foreground app is going to be locked (remaining minutes <= 3 and > 0)
-        val fgGoingToLockApp = if (foregroundPkg != null && fgLockedApp == null) {
-            data.appUsages.firstOrNull { 
-                it.packageName == foregroundPkg && 
-                it.limitMinutes < 1440 && 
-                it.remainingMinutes <= 3 && 
-                it.remainingMinutes > 0 
+            data.appUsages.firstOrNull {
+                val effectiveLeft = minOf(it.remainingMinutes, remaining.coerceAtLeast(0))
+                it.packageName == foregroundPkg && (it.remainingMinutes <= 0 || effectiveLeft <= 0)
             }
         } else {
             null
         }
 
-        val shouldShow = (remaining <= 0) || (remaining <= 3 && remaining > 0) || (fgLockedApp != null) || (fgGoingToLockApp != null)
+        // Find if foreground app is going to be locked (effective remaining minutes <= 3 and > 0)
+        val fgGoingToLockApp = if (foregroundPkg != null && fgLockedApp == null) {
+            data.appUsages.firstOrNull {
+                val effectiveLeft = minOf(it.remainingMinutes, remaining.coerceAtLeast(0))
+                it.packageName == foregroundPkg &&
+                    effectiveLeft <= 3 &&
+                    effectiveLeft > 0 &&
+                    (it.limitMinutes < 1440 || remaining <= 3)
+            }
+        } else {
+            null
+        }
+
+        val hasConfiguredLimits = data.totalLimitMinutes > 0 ||
+            AppLimitsManager.getInstance(applicationContext).getRules().categories.isNotEmpty() ||
+            data.appUsages.any { it.limitMinutes < 1440 }
+
+        val shouldShow = hasConfiguredLimits &&
+            ((remaining <= 0) || (remaining <= 3 && remaining > 0) || (fgLockedApp != null) || (fgGoingToLockApp != null))
 
         if (shouldShow) {
             val previousAppPkg = foregroundLockedApp?.packageName
@@ -353,8 +355,9 @@ class WidgetUpdateService : Service() {
                 overlaySecondsRemaining = 0
             } else if (fgGoingToLockApp != null) {
                 foregroundLockedApp = fgGoingToLockApp
+                val effectiveLeftMin = minOf(fgGoingToLockApp.remainingMinutes, remaining.coerceAtLeast(0))
                 if (!isOverlayShown || previousAppPkg != fgGoingToLockApp.packageName) {
-                    overlaySecondsRemaining = fgGoingToLockApp.remainingMinutes * 60
+                    overlaySecondsRemaining = effectiveLeftMin * 60
                 }
             } else {
                 foregroundLockedApp = null

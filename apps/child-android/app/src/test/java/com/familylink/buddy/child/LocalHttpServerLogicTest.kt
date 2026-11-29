@@ -335,4 +335,49 @@ class LocalHttpServerLogicTest {
         // Correct token -> authorized
         assertFalse(checkAuth("sec_test_secret_token_123"))
     }
+
+    @Test
+    fun testSignedIntParamParsingHandlesNegativeValuesIncludingMinusOne() {
+        val bodyMinusOne = JSONObject().put("amount", -1).put("minutes", -15)
+        assertEquals(-1, LocalHttpServer.parseIntParam(bodyMinusOne, emptyMap(), "amount", 0))
+        assertEquals(-15, LocalHttpServer.parseIntParam(bodyMinusOne, emptyMap(), "minutes", 0))
+
+        val queryMinusTen = mapOf("amount" to "-10")
+        assertEquals(-10, LocalHttpServer.parseIntParam(null, queryMinusTen, "amount", 0))
+    }
+
+    @Test
+    fun testTimeBankTransactionAndCategoryJsonContract() {
+        val cat = com.familylink.buddy.child.data.CategoryConfig(
+            id = "games",
+            name = "Games",
+            dailyMinutes = 30,
+            packages = setOf("com.a", "com.b"),
+            icon = "sports_esports",
+            perAppLimitsMinutes = mapOf("com.a" to 15)
+        )
+        val catJson = cat.toJsonObject()
+        assertEquals(30, catJson.getInt("dailyMinutes"))
+        assertEquals(30, catJson.getInt("dailyLimitMinutes"))
+        assertEquals(2, catJson.getJSONArray("packages").length())
+        assertEquals(2, catJson.getJSONArray("packageNames").length())
+        assertEquals("sports_esports", catJson.getString("icon"))
+        assertEquals("sports_esports", catJson.getString("iconName"))
+        assertEquals(15, catJson.getJSONObject("perAppLimitsMinutes").getInt("com.a"))
+
+        val tx = com.familylink.buddy.child.data.TimeBankTransaction(
+            id = "tx-1",
+            timestamp = 1731440000000L,
+            type = "MANUAL_DEDUCT",
+            amount = -15,
+            description = "Too late",
+            emoji = "⚠️",
+            date = "2026-11-29",
+            categoryId = "games"
+        )
+        val txJson = tx.toJsonObject()
+        assertEquals(-15, txJson.getInt("amount"))
+        assertEquals("MANUAL_DEDUCT", txJson.getString("type"))
+        assertEquals("games", txJson.getString("categoryId"))
+    }
 }

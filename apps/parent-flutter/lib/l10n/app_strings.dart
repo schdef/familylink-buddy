@@ -347,6 +347,23 @@ abstract class AppStrings {
   String get noAppsInGroup;
   String get add15MinBonus;
   String get add30MinBonus;
+  String get reduce15Min;
+  String timeAdjusted(int min, String category);
+  String get sharedDailyPool;
+  String get sharedPoolHint;
+  String get perAppCapLabel;
+  String get noPerAppCap;
+  String perAppMaxMinutes(int min);
+  String perAppUsageCap(int used, int cap);
+  String perAppUsageOnly(int used);
+  String get limitReached;
+  String minutesRemaining(int min);
+  String usedOfAllowedToday(int used, int allowed);
+  String moreAppsCount(int count);
+  String selectedAppsCount(int count);
+  String get categoriesBannerText;
+  String bonusPositiveBadge(int min);
+  String bonusNegativeBadge(int min);
   String get editCategory;
   String get newTimeCategory;
   String get categoryNameLabel;
@@ -367,6 +384,17 @@ abstract class AppStrings {
   String get searchAvailableApps;
   String get switchKid;
   String get addKid;
+  String globalTimeBankDeltaBanner(int deltaMin);
+  String globalTimeBankBadge(int deltaMin);
+  String get customPoolLimitLabel;
+  String get customPerAppCapLabel;
+  String get customOption;
+  String get enterMinutesRangeValidator;
+  String perAppCapExceedsPoolWarning(int cap, int pool);
+  String get showAllApps;
+  String get showFewerApps;
+  String formatMinutes(int minutes);
+  String minuteChipLabel(int minutes);
 
   // ===========================================================================
   // 7. BEDTIME SCHEDULE SCREEN
@@ -452,6 +480,19 @@ abstract class AppStrings {
   String get hiddenForChild;
   String get timeCoins;
   String get awardCoins;
+  String get addTimeBonus;
+  String get reduceTime;
+  String get reduceTimeTitle;
+  String get applyDeductionButton;
+  String timeReduced(int count);
+  String get timeBankSyncFailed;
+  String get todayImpactTitle;
+  String todayImpactPositive(int min);
+  String todayImpactNegative(int min);
+  String get todayImpactNeutral;
+  String get targetCategoryLabel;
+  String get allOverallTimeOption;
+  String get reduceReasonLabel;
   String get tasksAndRewards;
   String get pendingClaims;
   String costCoins(int cost);
@@ -493,6 +534,13 @@ abstract class AppStrings {
   String instantTaskSubtitle(int rew);
   String get noRewardsYet;
   String get addRewardButton;
+  String get customMinutesLabel;
+  String get quickReasonsLabel;
+  List<String> get bonusReasonPresets;
+  List<String> get deductReasonPresets;
+  String get timeBankExtensionHint;
+  String targetCategoryTag(String name);
+  String get overallTimeTag;
 
   // ===========================================================================
   // 9. COMMS SCREEN
@@ -1018,6 +1066,44 @@ class AppStringsEn extends AppStrings {
   @override
   String get add30MinBonus => '+30 min';
   @override
+  String get reduce15Min => '-15 min';
+  @override
+  String timeAdjusted(int min, String category) => min >= 0
+      ? '+$min min bonus added for „$category“!'
+      : '${min.abs()} min deducted from „$category“.';
+  @override
+  String get sharedDailyPool => 'Shared Daily Pool';
+  @override
+  String get sharedPoolHint => 'All apps in this category share this daily time pool.';
+  @override
+  String get perAppCapLabel => 'Per-app limit';
+  @override
+  String get noPerAppCap => 'No extra limit';
+  @override
+  String perAppMaxMinutes(int min) => '$min min max';
+  @override
+  String perAppUsageCap(int used, int cap) => '$used / $cap min max';
+  @override
+  String perAppUsageOnly(int used) => '$used min';
+  @override
+  String get limitReached => 'Limit reached';
+  @override
+  String minutesRemaining(int min) => '$min min remaining';
+  @override
+  String usedOfAllowedToday(int used, int allowed) =>
+      '$used of $allowed min used today';
+  @override
+  String moreAppsCount(int count) => '+$count more';
+  @override
+  String selectedAppsCount(int count) => '$count selected';
+  @override
+  String get categoriesBannerText =>
+      'Shared time pools for app groups. When the daily limit (or an app cap) is reached, the tablet pauses those apps.';
+  @override
+  String bonusPositiveBadge(int min) => '+${min}m Bonus';
+  @override
+  String bonusNegativeBadge(int min) => '${min}m';
+  @override
   String get editCategory => 'Edit Category';
   @override
   String get newTimeCategory => 'New Time Category';
@@ -1057,6 +1143,41 @@ class AppStringsEn extends AppStrings {
   String get switchKid => 'Switch Kid';
   @override
   String get addKid => 'Add Kid';
+  @override
+  String globalTimeBankDeltaBanner(int deltaMin) => deltaMin >= 0
+      ? 'Time Bank bonus active today: +$deltaMin min added to shared pools'
+      : 'Time Bank deduction active today: $deltaMin min on shared pools';
+  @override
+  String globalTimeBankBadge(int deltaMin) =>
+      deltaMin >= 0 ? '+${deltaMin}m Time Bank' : '${deltaMin}m Time Bank';
+  @override
+  String get customPoolLimitLabel => 'Custom pool limit (min)';
+  @override
+  String get customPerAppCapLabel => 'Custom per-app cap (min)';
+  @override
+  String get customOption => 'Custom...';
+  @override
+  String get enterMinutesRangeValidator => 'Enter 1 to 1440 minutes';
+  @override
+  String perAppCapExceedsPoolWarning(int cap, int pool) =>
+      'Note: App cap ($cap min) exceeds pool ($pool min); effective max is $pool min.';
+  @override
+  String get showAllApps => 'Show all';
+  @override
+  String get showFewerApps => 'Show fewer';
+  @override
+  String formatMinutes(int minutes) {
+    if (minutes <= 0) return '0 min';
+    if (minutes < 60) return '$minutes min';
+    final hours = minutes ~/ 60;
+    final remainder = minutes % 60;
+    if (remainder == 0) {
+      return hours == 1 ? '1 hr' : '$hours hrs';
+    }
+    return '$hours hr $remainder min';
+  }
+  @override
+  String minuteChipLabel(int minutes) => '$minutes min';
 
   // 7. Bedtime Schedule Screen
   @override
@@ -1160,6 +1281,32 @@ class AppStringsEn extends AppStrings {
   @override
   String get awardCoins => 'Award coins';
   @override
+  String get addTimeBonus => '+ Add Time / Bonus';
+  @override
+  String get reduceTime => '- Reduce Time';
+  @override
+  String get reduceTimeTitle => 'Reduce Time ⏳';
+  @override
+  String get applyDeductionButton => 'Reduce ✓';
+  @override
+  String timeReduced(int count) => '$count min reduced successfully!';
+  @override
+  String get timeBankSyncFailed => 'Device unreachable. Saved locally.';
+  @override
+  String get todayImpactTitle => 'Today\'s impact on screen time';
+  @override
+  String todayImpactPositive(int min) => '+$min min extra time today';
+  @override
+  String todayImpactNegative(int min) => '$min min less time today';
+  @override
+  String get todayImpactNeutral => 'No screen time change today';
+  @override
+  String get targetCategoryLabel => 'Target category pool';
+  @override
+  String get allOverallTimeOption => 'All / Overall Time';
+  @override
+  String get reduceReasonLabel => 'Reason (e.g. chores not done)';
+  @override
   String get tasksAndRewards => 'Tasks & Rewards';
   @override
   String get pendingClaims => 'Pending payouts';
@@ -1241,6 +1388,31 @@ class AppStringsEn extends AppStrings {
   String get noRewardsYet => 'No rewards created yet.';
   @override
   String get addRewardButton => 'Add reward';
+  @override
+  String get customMinutesLabel => 'Custom minutes (1–1440)';
+  @override
+  String get quickReasonsLabel => 'Quick reasons:';
+  @override
+  List<String> get bonusReasonPresets => const [
+        'Read 30 min',
+        'Cleaned room',
+        'Homework done',
+        'Helped at home',
+      ];
+  @override
+  List<String> get deductReasonPresets => const [
+        'Chores not done',
+        'Screen time exceeded',
+        'Bedtime late',
+        'Rule broken',
+      ];
+  @override
+  String get timeBankExtensionHint =>
+      '1 Time Coin = 1 min of screen time. Additions extend today\'s shared app pools; deductions reduce today\'s available time.';
+  @override
+  String targetCategoryTag(String name) => 'Pool: $name';
+  @override
+  String get overallTimeTag => 'All pools';
 
   // 9. Comms Screen
   @override
@@ -1814,6 +1986,45 @@ class AppStringsDe extends AppStrings {
   @override
   String get add30MinBonus => '+30 Min.';
   @override
+  String get reduce15Min => '-15 Min.';
+  @override
+  String timeAdjusted(int min, String category) => min >= 0
+      ? '+$min Min. Bonus für „$category“ hinzugefügt!'
+      : '${min.abs()} Min. bei „$category“ abgezogen.';
+  @override
+  String get sharedDailyPool => 'Gesamt-Zeitpool';
+  @override
+  String get sharedPoolHint =>
+      'Alle Apps dieser Kategorie teilen sich diesen gemeinsamen Tages-Zeitpool.';
+  @override
+  String get perAppCapLabel => 'App-Einzellimit';
+  @override
+  String get noPerAppCap => 'Kein Extra-Limit';
+  @override
+  String perAppMaxMinutes(int min) => '$min Min. max';
+  @override
+  String perAppUsageCap(int used, int cap) => '$used / $cap Min. max';
+  @override
+  String perAppUsageOnly(int used) => '$used Min.';
+  @override
+  String get limitReached => 'Limit erreicht';
+  @override
+  String minutesRemaining(int min) => '$min Min. verbleibend';
+  @override
+  String usedOfAllowedToday(int used, int allowed) =>
+      '$used von $allowed Min. heute genutzt';
+  @override
+  String moreAppsCount(int count) => '+$count weitere';
+  @override
+  String selectedAppsCount(int count) => '$count ausgewählt';
+  @override
+  String get categoriesBannerText =>
+      'Gemeinsame Zeit-Pools für App-Gruppen. Wenn das Tageslimit (oder ein App-Einzellimit) erreicht ist, pausiert das Tablet die Apps.';
+  @override
+  String bonusPositiveBadge(int min) => '+${min}m Bonus';
+  @override
+  String bonusNegativeBadge(int min) => '${min}m';
+  @override
   String get editCategory => 'Kategorie bearbeiten';
   @override
   String get newTimeCategory => 'Neue Zeit-Kategorie';
@@ -1853,6 +2064,41 @@ class AppStringsDe extends AppStrings {
   String get switchKid => 'Kind wechseln';
   @override
   String get addKid => 'Kind hinzufügen';
+  @override
+  String globalTimeBankDeltaBanner(int deltaMin) => deltaMin >= 0
+      ? 'Zeitkonto-Bonus heute aktiv: +$deltaMin Min. auf alle Zeit-Pools'
+      : 'Zeitkonto-Abzug heute aktiv: $deltaMin Min. auf alle Zeit-Pools';
+  @override
+  String globalTimeBankBadge(int deltaMin) =>
+      deltaMin >= 0 ? '+${deltaMin}m Zeitkonto' : '${deltaMin}m Zeitkonto';
+  @override
+  String get customPoolLimitLabel => 'Eigenes Pool-Limit (Min.)';
+  @override
+  String get customPerAppCapLabel => 'Eigenes App-Limit (Min.)';
+  @override
+  String get customOption => 'Eigene Zeit...';
+  @override
+  String get enterMinutesRangeValidator => '1 bis 1440 Min. eingeben';
+  @override
+  String perAppCapExceedsPoolWarning(int cap, int pool) =>
+      'Hinweis: App-Limit ($cap Min.) liegt über dem Pool ($pool Min.); effektiv max. $pool Min.';
+  @override
+  String get showAllApps => 'Alle zeigen';
+  @override
+  String get showFewerApps => 'Weniger';
+  @override
+  String formatMinutes(int minutes) {
+    if (minutes <= 0) return '0 Min.';
+    if (minutes < 60) return '$minutes Min.';
+    final hours = minutes ~/ 60;
+    final remainder = minutes % 60;
+    if (remainder == 0) {
+      return hours == 1 ? '1 Std.' : '$hours Std.';
+    }
+    return '$hours Std. $remainder Min.';
+  }
+  @override
+  String minuteChipLabel(int minutes) => '$minutes Min.';
 
   // 7. Bedtime Schedule Screen
   @override
@@ -1956,6 +2202,32 @@ class AppStringsDe extends AppStrings {
   @override
   String get awardCoins => 'Coins vergeben';
   @override
+  String get addTimeBonus => '+ Zeit / Bonus';
+  @override
+  String get reduceTime => '- Zeit abziehen';
+  @override
+  String get reduceTimeTitle => 'Zeit abziehen ⏳';
+  @override
+  String get applyDeductionButton => 'Abziehen ✓';
+  @override
+  String timeReduced(int count) => '$count Min. erfolgreich abgezogen!';
+  @override
+  String get timeBankSyncFailed => 'Gerät nicht erreichbar. Lokal vorgemerkt.';
+  @override
+  String get todayImpactTitle => 'Auswirkung auf heutige Bildschirmzeit';
+  @override
+  String todayImpactPositive(int min) => '+$min Min. mehr Zeit heute';
+  @override
+  String todayImpactNegative(int min) => '$min Min. weniger Zeit heute';
+  @override
+  String get todayImpactNeutral => 'Keine Änderung der Bildschirmzeit heute';
+  @override
+  String get targetCategoryLabel => 'Gilt für Zeit-Kategorie';
+  @override
+  String get allOverallTimeOption => 'Alle / Gesamtzeit';
+  @override
+  String get reduceReasonLabel => 'Grund (z.B. Aufgaben nicht erledigt)';
+  @override
   String get tasksAndRewards => 'Aufgaben & Bel.';
   @override
   String get pendingClaims => 'Offene Auszahlungen';
@@ -2037,6 +2309,31 @@ class AppStringsDe extends AppStrings {
   String get noRewardsYet => 'Noch keine Belohnungen erstellt.';
   @override
   String get addRewardButton => 'Belohnung hinzufügen';
+  @override
+  String get customMinutesLabel => 'Eigene Minuten (1–1440)';
+  @override
+  String get quickReasonsLabel => 'Schnellauswahl Grund:';
+  @override
+  List<String> get bonusReasonPresets => const [
+        '30 Min. gelesen',
+        'Zimmer aufgeräumt',
+        'Hausaufgaben erledigt',
+        'Im Haushalt geholfen',
+      ];
+  @override
+  List<String> get deductReasonPresets => const [
+        'Aufgaben nicht erledigt',
+        'Zeit überschritten',
+        'Zu spät ins Bett',
+        'Regel verletzt',
+      ];
+  @override
+  String get timeBankExtensionHint =>
+      '1 Time Coin = 1 Min. Bildschirmzeit. Gutschriften verlängern die heutigen App-Pools; Abzüge verkürzen die heutige Zeit.';
+  @override
+  String targetCategoryTag(String name) => 'Pool: $name';
+  @override
+  String get overallTimeTag => 'Alle Pools';
 
   // 9. Comms Screen
   @override

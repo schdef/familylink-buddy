@@ -473,6 +473,258 @@ class AppLimitsLogicTest {
         assertEquals("com.supercell.brawlstars", blockedBlacklist.packageName)
     }
 
+    @Test
+    fun testSharedPoolWithPerAppMaxCaps() {
+        val fakePrefs = FakeSharedPreferences()
+        val manager = AppLimitsManager()
+        val pkgCutTheRope = "com.zeptolab.ctr.ads"
+        val pkgBilliard = "com.miniclip.eightballpool"
+        val pkgShips = "com.example.ships"
+
+        val gamesPool = CategoryConfig(
+            id = "games_pool",
+            name = "Games",
+            dailyMinutes = 30,
+            packages = setOf(pkgCutTheRope, pkgBilliard, pkgShips),
+            perAppLimitsMinutes = mapOf(
+                pkgCutTheRope to 15,
+                pkgBilliard to 15,
+                pkgShips to 15
+            )
+        )
+        manager.updateRules(AppRules(categories = listOf(gamesPool)), fakePrefs)
+
+        // 1. Play Cut the Rope for 15 minutes (900 seconds) -> hits per-app cap at 900th tick
+        val openCtr = manager.onPackageChanged(pkgCutTheRope, "Cut the Rope")
+        assertTrue(openCtr is AppInterceptionResult.Allowed)
+
+        for (i in 1..899) {
+            assertTrue(manager.onTick(isScreenInteractive = true) is AppInterceptionResult.None)
+        }
+        val ctrCapReached = manager.onTick(isScreenInteractive = true)
+        assertTrue(ctrCapReached is AppInterceptionResult.BlockedAppLimit)
+        val blockedCtr = ctrCapReached as AppInterceptionResult.BlockedAppLimit
+        assertEquals(pkgCutTheRope, blockedCtr.packageName)
+        assertEquals("Cut the Rope", blockedCtr.appName)
+        assertEquals("games_pool", blockedCtr.categoryId)
+        assertEquals(15, blockedCtr.appLimitMinutes)
+        assertEquals(900L, manager.getPackageUsageSeconds(pkgCutTheRope))
+        assertEquals(900L, manager.getCategoryUsageSeconds("games_pool"))
+
+        // Re-opening Cut the Rope stays blocked by per-app limit
+        assertTrue(manager.onPackageChanged(pkgCutTheRope, "Cut the Rope") is AppInterceptionResult.BlockedAppLimit)
+
+        // 2. Billiard & Ships remain allowed from the remaining 15m of the 30m shared pool
+        val openBilliard = manager.onPackageChanged(pkgBilliard, "Billiard")
+        assertTrue(openBilliard is AppInterceptionResult.Allowed)
+        for (i in 1..600) { // 10 minutes
+            assertTrue(manager.onTick(isScreenInteractive = true) is AppInterceptionResult.None)
+        }
+        assertEquals(600L, manager.getPackageUsageSeconds(pkgBilliard))
+        assertEquals(1500L, manager.getCategoryUsageSeconds("games_pool"))
+
+        // 3. Switch to Ships for final 5 minutes (300 seconds) -> cumulative reaches 30m (1800s) -> BlockedCategoryLimit!
+        val openShips = manager.onPackageChanged(pkgShips, "Ships")
+        assertTrue(openShips is AppInterceptionResult.Allowed)
+        for (i in 1..299) {
+            assertTrue(manager.onTick(isScreenInteractive = true) is AppInterceptionResult.None)
+        }
+        val poolExhausted = manager.onTick(isScreenInteractive = true)
+        assertTrue(poolExhausted is AppInterceptionResult.BlockedCategoryLimit)
+        assertEquals("games_pool", (poolExhausted as AppInterceptionResult.BlockedCategoryLimit).categoryId)
+        assertEquals(1800L, manager.getCategoryUsageSeconds("games_pool"))
+
+        // Now Billiard (even though it only used 10m of its 15m cap) is blocked because shared pool is 0
+        assertTrue(manager.onPackageChanged(pkgBilliard, "Billiard") is AppInterceptionResult.BlockedCategoryLimit)
+    }
+
+    @Test
+    fun testNegativeAndPositiveBonusAndGlobalTimeBankDeltaClamping() {
+        val fakePrefs = FakeSharedPreferences()
+        var testDate = "2026-11-29"
+        val manager = AppLimitsManager(currentDateProvider = { testDate })
+        val pkg = "com.zeptolab.ctr.ads"
+        val gamesPool = CategoryConfig(
+            id = "games",
+            name = "Spiele",
+            dailyMinutes = 30,
+            packages = setOf(pkg)
+        )
+        manager.updateRules(AppRules(categories = listOf(gamesPool)), fakePrefs)
+        assertEquals(30, manager.getEffectiveCategoryLimitMinutes(gamesPool))
+
+        // Negative global Time Bank deduction (-10m -> effective 20m)
+        manager.adjustGlobalTimeBankDelta(-10, fakePrefs)
+        assertEquals(-10, manager.getGlobalTimeBankDeltaMinutes())
+        assertEquals(20, manager.getEffectiveCategoryLimitMinutes(gamesPool))
+
+        // Positive category bonus (+15m -> effective 35m)
+        manager.addBonusMinutes("games", 15, fakePrefs)
+        assertEquals(15, manager.getBonusMinutes("games"))
+        assertEquals(35, manager.getEffectiveCategoryLimitMinutes(gamesPool))
+
+        // Large negative deduction clamps effective limit >= 0 (not negative)
+        manager.addBonusMinutes("games", -100, fakePrefs)
+        assertEquals(-85, manager.getBonusMinutes("games"))
+        assertEquals(0, manager.getEffectiveCategoryLimitMinutes(gamesPool))
+        assertTrue(manager.onPackageChanged(pkg, "Cut the Rope") is AppInterceptionResult.BlockedCategoryLimit)
+
+        // Verify persistence and reload
+        val reloaded = AppLimitsManager(currentDateProvider = { testDate })
+        reloaded.loadFromPreferences(fakePrefs)
+        assertEquals(-10, reloaded.getGlobalTimeBankDeltaMinutes())
+        assertEquals(-85, reloaded.getBonusMinutes("games"))
+        assertEquals(0, reloaded.getEffectiveCategoryLimitMinutes(gamesPool))
+
+        // Verify midnight rollover resets globalTimeBankDeltaMinutes, bonusMinutes, and packageUsageTodaySeconds
+        manager.setPackageUsageSeconds(pkg, 420L)
+        testDate = "2026-11-30"
+        assertTrue(manager.checkMidnightReset())
+        assertEquals(0, manager.getGlobalTimeBankDeltaMinutes())
+        assertEquals(0, manager.getBonusMinutes("games"))
+        assertEquals(0L, manager.getPackageUsageSeconds(pkg))
+        assertEquals(30, manager.getEffectiveCategoryLimitMinutes(gamesPool))
+    }
+
+    @Test
+    fun testPerAppLimitsSerializationRoundtripAndBackwardCompatibility() {
+        val original = AppRules(
+            categories = listOf(
+                CategoryConfig(
+                    id = "games",
+                    name = "Spiele",
+                    dailyMinutes = 30,
+                    packages = setOf("com.a", "com.b"),
+                    perAppLimitsMinutes = mapOf("com.a" to 15)
+                )
+            )
+        )
+        val parsedJson = AppRules.fromJson(original.toJson())
+        assertEquals(mapOf("com.a" to 15), parsedJson.categories[0].perAppLimitsMinutes)
+
+        val parsedMap = AppRules.fromMap(original.toMap())
+        assertEquals(mapOf("com.a" to 15), parsedMap.categories[0].perAppLimitsMinutes)
+
+        // Backward-compatibility when perAppLimitsMinutes field is absent
+        val legacyJson = """{"blacklistedPackages":[],"categories":[{"id":"legacy","name":"Legacy","dailyMinutes":45,"packages":["com.legacy"]}],"bonusMinutes":{}}"""
+        val parsedLegacy = AppRules.fromJson(legacyJson)
+        assertEquals(1, parsedLegacy.categories.size)
+        assertTrue(parsedLegacy.categories[0].perAppLimitsMinutes.isEmpty())
+    }
+
+    @Test
+    fun testFlutterPackageNamesIconNameAndPerCategoryBonusCompatibility() {
+        val flutterPayload = """
+            {
+              "blacklistedPackages": ["com.blocked"],
+              "categories": [
+                {
+                  "id": "cat-games",
+                  "name": "Spiele",
+                  "packageNames": ["com.zeptolab.ctr.ads", "com.miniclip.eightballpool"],
+                  "dailyLimitMinutes": 30,
+                  "bonusMinutes": 10,
+                  "perAppLimitsMinutes": {"com.zeptolab.ctr.ads": 15},
+                  "iconName": "sports_esports"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = AppRules.fromJson(flutterPayload)
+        assertEquals(1, parsed.categories.size)
+        val cat = parsed.categories[0]
+        assertEquals(setOf("com.zeptolab.ctr.ads", "com.miniclip.eightballpool"), cat.packages)
+        assertEquals(30, cat.dailyMinutes)
+        assertEquals("sports_esports", cat.icon)
+        assertEquals(mapOf("com.zeptolab.ctr.ads" to 15), cat.perAppLimitsMinutes)
+        assertEquals(10, parsed.bonusMinutes["cat-games"])
+
+        // Serialized JSON emits both packages/packageNames and icon/iconName
+        val emittedJson = org.json.JSONObject(parsed.toJson())
+        val emittedCat = emittedJson.getJSONArray("categories").getJSONObject(0)
+        assertEquals(2, emittedCat.getJSONArray("packages").length())
+        assertEquals(2, emittedCat.getJSONArray("packageNames").length())
+        assertEquals("sports_esports", emittedCat.getString("icon"))
+        assertEquals("sports_esports", emittedCat.getString("iconName"))
+        assertEquals(15, emittedCat.getJSONObject("perAppLimitsMinutes").getInt("com.zeptolab.ctr.ads"))
+    }
+
+    @Test
+    fun testPerAppCapLargerThanEffectivePoolAndResetDailyUsage() {
+        val fakePrefs = FakeSharedPreferences()
+        val manager = AppLimitsManager()
+        val pkgA = "com.example.a"
+        val pool = CategoryConfig(
+            id = "pool",
+            name = "Games",
+            dailyMinutes = 30,
+            packages = setOf(pkgA),
+            perAppLimitsMinutes = mapOf(pkgA to 45) // individual cap > pool cap
+        )
+        manager.updateRules(AppRules(categories = listOf(pool)), fakePrefs)
+
+        // Deduct 15m -> pool effective becomes 15m (< 45m app cap)
+        manager.adjustGlobalTimeBankDelta(-15, fakePrefs)
+        assertEquals(15, manager.getEffectiveCategoryLimitMinutes(pool))
+
+        assertTrue(manager.onPackageChanged(pkgA, "App A") is AppInterceptionResult.Allowed)
+        for (i in 1..899) {
+            assertTrue(manager.onTick(isScreenInteractive = true) is AppInterceptionResult.None)
+        }
+        // 900th tick hits pool limit (15m) even though app cap is 45m
+        assertTrue(manager.onTick(isScreenInteractive = true) is AppInterceptionResult.BlockedCategoryLimit)
+
+        // Reset clears usage, bonus, and global delta
+        manager.resetDailyUsageAndBonuses(fakePrefs)
+        assertEquals(0L, manager.getCategoryUsageSeconds("pool"))
+        assertEquals(0L, manager.getPackageUsageSeconds(pkgA))
+        assertEquals(0, manager.getGlobalTimeBankDeltaMinutes())
+        assertEquals(30, manager.getEffectiveCategoryLimitMinutes(pool))
+    }
+
+    @Test
+    fun testComputeSyncedFamilyTimeDataClearsWhenLastCategoryDeleted() {
+        val manager = AppLimitsManager()
+        val pkgA = "com.example.a"
+        val pool = CategoryConfig(
+            id = "pool",
+            name = "Games",
+            dailyMinutes = 30,
+            packages = setOf(pkgA),
+            perAppLimitsMinutes = mapOf(pkgA to 15)
+        )
+        manager.updateRules(AppRules(categories = listOf(pool)))
+        val populated = com.familylink.buddy.child.data.FamilyTimeRepository.computeSyncedFamilyTimeData(
+            appLimitsManager = manager,
+            clearWhenEmpty = true
+        )
+        assertEquals(30, populated.totalLimitMinutes)
+        assertEquals(30, populated.totalRemainingMinutes)
+        assertEquals(1, populated.appUsages.size)
+
+        // Parent deletes the last category via /set_app_rules -> empty rules with clearWhenEmpty = true
+        manager.updateRules(AppRules(categories = emptyList()))
+        val cleared = com.familylink.buddy.child.data.FamilyTimeRepository.computeSyncedFamilyTimeData(
+            appLimitsManager = manager,
+            clearWhenEmpty = true,
+            fallbackData = populated
+        )
+        assertEquals(0, cleared.totalLimitMinutes)
+        assertEquals(0, cleared.totalRemainingMinutes)
+        assertEquals(0, cleared.baseLimitMinutes)
+        assertEquals(0, cleared.timeBankDeltaMinutes)
+        assertTrue(cleared.appUsages.isEmpty())
+
+        // With clearWhenEmpty = false (e.g. mock fallback mode), fallbackData is preserved
+        val preserved = com.familylink.buddy.child.data.FamilyTimeRepository.computeSyncedFamilyTimeData(
+            appLimitsManager = manager,
+            clearWhenEmpty = false,
+            fallbackData = populated
+        )
+        assertEquals(30, preserved.totalLimitMinutes)
+    }
+
     private class FakeSharedPreferences : android.content.SharedPreferences {
         val map = mutableMapOf<String, Any?>()
 

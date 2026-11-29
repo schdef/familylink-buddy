@@ -13,6 +13,9 @@
     <string name="widget_talk_action">🎙️ Talk</string>
     <string name="widget_coins_balance">⏳ %1$d Coins</string>
     <string name="widget_tap_to_open">Tap to open! 🎮</string>
+    <string name="widget_pool_breakdown">Base %1$dm %2$s = %3$dm</string>
+    <string name="widget_app_usage_cap">%1$d/%2$dm · %3$dm left</string>
+    <string name="widget_app_pool_usage">%1$dm used · %2$dm left</string>
     
     <!-- Overlay Strings -->
     <string name="overlay_label">Locking</string>
@@ -110,6 +113,7 @@
     <string name="accessibility_service_desc">Allows automated toggling of the Wi-Fi switch during bedtime</string>
     <string name="pin_required_toast">Parent PIN required! 🔒</string>
     <string name="app_blocked_toast">%1$s is blocked on this tablet</string>
+    <string name="app_limit_toast">Daily limit for \'%1$s\' (%2$d min) reached</string>
     <string name="category_limit_toast">Time limit for \'%1$s\' reached for today</string>
     <string name="toast_app_closed_by_parent">App was closed by parent</string>
     <string name="toast_screen_locked_by_parent">Screen was locked by parent</string>
@@ -260,4 +264,45 @@
     <string name="wizard_notification_desc">Captures incoming chat messages from WhatsApp, Signal, Telegram, and Messages directly over local Wi-Fi.</string>
     <string name="wizard_notification_btn_enable">Enable Access</string>
     <string name="wizard_notification_btn_enabled">✓ Enabled</string>
+
+    <!-- Shared Pool Chart & Kid Dashboard Strings -->
+    <string name="dashboard_shared_pool_title">⏱️ Today\'s Screen Time</string>
+    <string name="chart_left_label">Left</string>
+    <string name="chart_limit_reached">Time\'s up!</string>
+    <string name="chart_pool_breakdown">Base %1$dm %2$s Time Bank = %3$dm</string>
+    <string name="chart_pool_base_only">Daily Pool: %1$dm</string>
+    <string name="chart_remaining_legend">Remaining (%1$dm)</string>
+    <string name="chart_app_used_short">%1$dm</string>
+    <string name="chart_app_cap_progress">%1$dm / %2$dm max</string>
+    <string name="chart_app_pool_progress">%1$dm used (shared pool)</string>
+    <string name="chart_app_cap_reached">App limit reached</string>
+    <string name="chart_app_left_badge">%1$dm left</string>
+    <string name="dashboard_empty_title">All Ready!</string>
+    <string name="dashboard_empty_desc">No daily app limits are active right now. Your parents can set limits anytime from the Parent App.</string>
+
+    <!-- Time Bank Visual Impact Card Strings -->
+    <string name="time_bank_today_plus">+%1$dm Time Bank</string>
+    <string name="time_bank_today_minus">%1$dm Time Bank</string>
+    <string name="time_bank_today_zero">0m today</string>
+    <string name="time_bank_formula">Base %1$dm %2$s %3$dm = %4$dm Available</string>
+    <string name="time_bank_recent_title">Recent Updates</string>
+    <string name="time_bank_no_history">No Time Bank changes yet today.</string>
+    <string name="time_bank_default_bonus">Bonus</string>
+    <string name="time_bank_default_deduct">Deduction</string>
+    <string name="time_bank_test_bonus">Test Bonus</string>
+    <string name="time_bank_test_deduct">Test Deduction</string>
+
+    <!-- Parent Menu & Clean Kid Home Strings -->
+    <string name="parent_menu_title">Parent &amp; Setup Menu</string>
+    <string name="parent_menu_subtitle">Protected settings, pairing &amp; diagnostics</string>
+    <string name="parent_menu_btn_desc">Parent Menu</string>
+    <string name="parent_menu_setup_section">Setup &amp; Permissions</string>
+    <string name="parent_menu_pairing_section">Device Pairing &amp; Volume</string>
+    <string name="parent_menu_updates_section">App Updates &amp; Service</string>
+    <string name="parent_menu_dev_tools">Developer &amp; Testing Tools</string>
+    <string name="perm_critical_banner">⚠️ Setup incomplete: %1$s missing</string>
+    <string name="perm_critical_fix_btn">Fix</string>
+    <string name="perm_name_a11y">Accessibility</string>
+    <string name="perm_name_overlay">Overlay</string>
+    <string name="perm_name_usage">Usage Access</string>
 </resources>

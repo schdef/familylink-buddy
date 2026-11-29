@@ -70,7 +70,7 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
                           fillColor: const Color(0xFF0F172A),
                         ),
                         validator: (val) {
-                          if (val == null || val.trim().isEmpty) return 'Bitte einen Titel eingeben';
+                          if (val == null || val.trim().isEmpty) return context.strings.enterTitleValidator;
                           return null;
                         },
                         onChanged: (val) => title = val,
@@ -89,7 +89,7 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
                         ),
                         validator: (val) {
                           if (val == null || int.tryParse(val) == null || int.parse(val) <= 0) {
-                            return 'Bitte eine gültige Zahl eingeben';
+                            return context.strings.validNumberValidator;
                           }
                           return null;
                         },
@@ -99,10 +99,10 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text('Mit Timer (Minuten):', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 14)),
+                          Text(context.strings.withTimerMinutes, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 14)),
                           Switch(
                             value: hasDuration,
-                            activeColor: const Color(0xFF6366F1),
+                            activeThumbColor: const Color(0xFF6366F1),
                             onChanged: (val) {
                               setDialogState(() {
                                 hasDuration = val;
@@ -127,7 +127,7 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
                           ),
                           validator: (val) {
                             if (val == null || int.tryParse(val) == null || int.parse(val) <= 0) {
-                              return 'Bitte eine gültige Minutenzahl eingeben';
+                              return context.strings.enterMinutesValidator;
                             }
                             return null;
                           },
@@ -135,7 +135,7 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
                         ),
                       ],
                       const SizedBox(height: 16),
-                      const Text('Symbol wählen:', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13)),
+                      Text(context.strings.selectIcon, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13)),
                       const SizedBox(height: 8),
                       Wrap(
                         spacing: 8,
@@ -150,7 +150,7 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
                             child: Container(
                               padding: const EdgeInsets.all(8),
                               decoration: BoxDecoration(
-                                color: isSelected ? const Color(0xFF6366F1).withOpacity(0.2) : Colors.transparent,
+                                color: isSelected ? const Color(0xFF6366F1).withValues(alpha: 0.2) : Colors.transparent,
                                 border: Border.all(color: isSelected ? const Color(0xFF6366F1) : Colors.transparent, width: 2),
                                 borderRadius: BorderRadius.circular(12),
                               ),
@@ -217,7 +217,7 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
                       TextFormField(
                         style: const TextStyle(color: Colors.white),
                         decoration: InputDecoration(
-                          labelText: 'Titel (z.B. 1 Std. Minecraft)',
+                          labelText: context.strings.rewardTitleLabel,
                           labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
                           enabledBorder: OutlineInputBorder(borderSide: const BorderSide(color: Color(0xFF334155)), borderRadius: BorderRadius.circular(12)),
                           focusedBorder: OutlineInputBorder(borderSide: const BorderSide(color: Color(0xFF6366F1)), borderRadius: BorderRadius.circular(12)),
@@ -225,7 +225,7 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
                           fillColor: const Color(0xFF0F172A),
                         ),
                         validator: (val) {
-                          if (val == null || val.trim().isEmpty) return 'Bitte einen Titel eingeben';
+                          if (val == null || val.trim().isEmpty) return context.strings.enterTitleValidator;
                           return null;
                         },
                         onChanged: (val) => title = val,
@@ -244,14 +244,14 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
                         ),
                         validator: (val) {
                           if (val == null || int.tryParse(val) == null || int.parse(val) <= 0) {
-                            return 'Bitte eine gültige Zahl eingeben';
+                            return context.strings.validNumberValidator;
                           }
                           return null;
                         },
                         onChanged: (val) => cost = int.tryParse(val) ?? 50,
                       ),
                       const SizedBox(height: 16),
-                      const Text('Symbol wählen:', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13)),
+                      Text(context.strings.selectIcon, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13)),
                       const SizedBox(height: 8),
                       Wrap(
                         spacing: 8,
@@ -266,7 +266,7 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
                             child: Container(
                               padding: const EdgeInsets.all(8),
                               decoration: BoxDecoration(
-                                color: isSelected ? const Color(0xFF6366F1).withOpacity(0.2) : Colors.transparent,
+                                color: isSelected ? const Color(0xFF6366F1).withValues(alpha: 0.2) : Colors.transparent,
                                 border: Border.all(color: isSelected ? const Color(0xFF6366F1) : Colors.transparent, width: 2),
                                 borderRadius: BorderRadius.circular(12),
                               ),
@@ -319,14 +319,15 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
           indicatorColor: const Color(0xFF6366F1),
           labelColor: Colors.white,
           unselectedLabelColor: const Color(0xFF94A3B8),
-          tabs: const [
-            Tab(text: 'Aufgaben 🌟', icon: Icon(Icons.star_outline)),
-            Tab(text: 'Belohnungen 🎁', icon: Icon(Icons.card_giftcard)),
+          tabs: [
+            Tab(text: context.strings.tasksTab, icon: const Icon(Icons.star_outline)),
+            Tab(text: context.strings.rewardsTab, icon: const Icon(Icons.card_giftcard)),
           ],
         ),
       ),
       body: Consumer<TimeBankRepository>(
         builder: (context, repo, child) {
+          final strings = context.strings;
           return TabBarView(
             controller: _tabController,
             children: [
@@ -338,7 +339,7 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
                         children: [
                           const Icon(Icons.star_border, color: Color(0xFF475569), size: 64),
                           const SizedBox(height: 16),
-                          const Text('Noch keine Aufgaben erstellt.', style: TextStyle(color: Color(0xFF94A3B8))),
+                          Text(strings.noTasksYet, style: const TextStyle(color: Color(0xFF94A3B8))),
                           const SizedBox(height: 16),
                           ElevatedButton.icon(
                             style: ElevatedButton.styleFrom(
@@ -346,7 +347,7 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
                               foregroundColor: Colors.white,
                             ),
                             icon: const Icon(Icons.add),
-                            label: const Text('Aufgabe hinzufügen'),
+                            label: Text(strings.addTaskButton),
                             onPressed: _showAddTaskDialog,
                           ),
                         ],
@@ -365,7 +366,9 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
                             leading: Text(task.emoji, style: const TextStyle(fontSize: 28)),
                             title: Text(task.title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                             subtitle: Text(
-                              task.hasDuration ? 'Timer: ${task.durationMinutes} Min | +${task.reward} Coins' : 'Direkt | +${task.reward} Coins',
+                              task.hasDuration
+                                  ? strings.timerTaskSubtitle(task.durationMinutes, task.reward)
+                                  : strings.instantTaskSubtitle(task.reward),
                               style: const TextStyle(color: Color(0xFF94A3B8)),
                             ),
                             trailing: IconButton(
@@ -387,7 +390,7 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
                         children: [
                           const Icon(Icons.card_giftcard, color: Color(0xFF475569), size: 64),
                           const SizedBox(height: 16),
-                          const Text('Noch keine Belohnungen erstellt.', style: TextStyle(color: Color(0xFF94A3B8))),
+                          Text(strings.noRewardsYet, style: const TextStyle(color: Color(0xFF94A3B8))),
                           const SizedBox(height: 16),
                           ElevatedButton.icon(
                             style: ElevatedButton.styleFrom(
@@ -395,7 +398,7 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
                               foregroundColor: Colors.white,
                             ),
                             icon: const Icon(Icons.add),
-                            label: const Text('Belohnung hinzufügen'),
+                            label: Text(strings.addRewardButton),
                             onPressed: _showAddRewardDialog,
                           ),
                         ],
@@ -413,7 +416,10 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
                           child: ListTile(
                             leading: Text(reward.emoji, style: const TextStyle(fontSize: 28)),
                             title: Text(reward.title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                            subtitle: Text('Kosten: ${reward.cost} Coins ⏳', style: const TextStyle(color: Color(0xFFEF4444), fontWeight: FontWeight.w600)),
+                            subtitle: Text(
+                              strings.costCoins(reward.cost),
+                              style: const TextStyle(color: Color(0xFFEF4444), fontWeight: FontWeight.w600),
+                            ),
                             trailing: IconButton(
                               icon: const Icon(Icons.delete_outline, color: Color(0xFFEF4444)),
                               onPressed: () async {

@@ -117,6 +117,7 @@ class AppCategoryRule {
   final int dailyLimitMinutes;
   final int bonusMinutes;
   final int usedMinutes;
+  final Map<String, int> perAppLimitsMinutes;
   final String? iconName;
   final int? colorHex;
 
@@ -127,23 +128,49 @@ class AppCategoryRule {
     this.dailyLimitMinutes = 60,
     this.bonusMinutes = 0,
     this.usedMinutes = 0,
+    this.perAppLimitsMinutes = const {},
     this.iconName,
     this.colorHex,
   });
 
-  int get totalAllowedMinutes => dailyLimitMinutes + bonusMinutes;
+  int get totalAllowedMinutes =>
+      (dailyLimitMinutes + bonusMinutes).clamp(0, 1440 * 7);
+
+  int effectiveTotalAllowedMinutes(int globalTimeBankDeltaMinutes) =>
+      (dailyLimitMinutes + bonusMinutes + globalTimeBankDeltaMinutes)
+          .clamp(0, 1440 * 7);
 
   int get remainingMinutes {
     final remaining = totalAllowedMinutes - usedMinutes;
     return remaining < 0 ? 0 : remaining;
   }
 
+  int effectiveRemainingMinutes(int globalTimeBankDeltaMinutes) {
+    final remaining =
+        effectiveTotalAllowedMinutes(globalTimeBankDeltaMinutes) - usedMinutes;
+    return remaining < 0 ? 0 : remaining;
+  }
+
   bool get isLimitReached =>
       totalAllowedMinutes > 0 && usedMinutes >= totalAllowedMinutes;
+
+  bool effectiveIsLimitReached(int globalTimeBankDeltaMinutes) {
+    final allowed = effectiveTotalAllowedMinutes(globalTimeBankDeltaMinutes);
+    return usedMinutes >= allowed && (allowed > 0 || globalTimeBankDeltaMinutes < 0 || bonusMinutes < 0);
+  }
 
   double get usageProgress {
     if (totalAllowedMinutes <= 0) return 0.0;
     final progress = usedMinutes / totalAllowedMinutes;
+    if (progress < 0.0) return 0.0;
+    if (progress > 1.0) return 1.0;
+    return progress;
+  }
+
+  double effectiveUsageProgress(int globalTimeBankDeltaMinutes) {
+    final allowed = effectiveTotalAllowedMinutes(globalTimeBankDeltaMinutes);
+    if (allowed <= 0) return usedMinutes > 0 ? 1.0 : 0.0;
+    final progress = usedMinutes / allowed;
     if (progress < 0.0) return 0.0;
     if (progress > 1.0) return 1.0;
     return progress;
@@ -169,25 +196,46 @@ class AppCategoryRule {
         'id': id,
         'name': name,
         'packageNames': packageNames,
+        'packages': packageNames,
         'dailyLimitMinutes': dailyLimitMinutes,
+        'dailyMinutes': dailyLimitMinutes,
         'bonusMinutes': bonusMinutes,
         'usedMinutes': usedMinutes,
+        'perAppLimitsMinutes': perAppLimitsMinutes,
         if (iconName != null) 'iconName': iconName,
+        if (iconName != null) 'icon': iconName,
         if (colorHex != null) 'colorHex': colorHex,
       };
 
   factory AppCategoryRule.fromJson(Map<String, dynamic> json) {
+    final rawPerApp = json['perAppLimitsMinutes'];
+    final perAppLimits = <String, int>{};
+    if (rawPerApp is Map) {
+      rawPerApp.forEach((key, value) {
+        final pkg = key.toString();
+        final mins = value is num
+            ? value.toInt()
+            : int.tryParse(value?.toString() ?? '');
+        if (pkg.isNotEmpty && mins != null && mins > 0) {
+          perAppLimits[pkg] = mins;
+        }
+      });
+    }
+
+    final rawPackages =
+        (json['packageNames'] ?? json['packages']) as List<dynamic>?;
+    final rawDailyLimit =
+        (json['dailyLimitMinutes'] ?? json['dailyMinutes']) as num?;
+
     return AppCategoryRule(
       id: (json['id'] ?? '').toString(),
       name: (json['name'] ?? '').toString(),
-      packageNames: (json['packageNames'] as List<dynamic>?)
-              ?.map((e) => e.toString())
-              .toList() ??
-          const [],
-      dailyLimitMinutes: (json['dailyLimitMinutes'] as num?)?.toInt() ?? 60,
+      packageNames: rawPackages?.map((e) => e.toString()).toList() ?? const [],
+      dailyLimitMinutes: rawDailyLimit?.toInt() ?? 60,
       bonusMinutes: (json['bonusMinutes'] as num?)?.toInt() ?? 0,
       usedMinutes: (json['usedMinutes'] as num?)?.toInt() ?? 0,
-      iconName: json['iconName'] as String?,
+      perAppLimitsMinutes: perAppLimits,
+      iconName: (json['iconName'] ?? json['icon']) as String?,
       colorHex: (json['colorHex'] as num?)?.toInt(),
     );
   }
@@ -199,6 +247,7 @@ class AppCategoryRule {
     int? dailyLimitMinutes,
     int? bonusMinutes,
     int? usedMinutes,
+    Map<String, int>? perAppLimitsMinutes,
     String? iconName,
     int? colorHex,
   }) {
@@ -209,6 +258,7 @@ class AppCategoryRule {
       dailyLimitMinutes: dailyLimitMinutes ?? this.dailyLimitMinutes,
       bonusMinutes: bonusMinutes ?? this.bonusMinutes,
       usedMinutes: usedMinutes ?? this.usedMinutes,
+      perAppLimitsMinutes: perAppLimitsMinutes ?? this.perAppLimitsMinutes,
       iconName: iconName ?? this.iconName,
       colorHex: colorHex ?? this.colorHex,
     );
@@ -225,6 +275,7 @@ class AppCategoryRule {
           dailyLimitMinutes == other.dailyLimitMinutes &&
           bonusMinutes == other.bonusMinutes &&
           usedMinutes == other.usedMinutes &&
+          mapEquals(perAppLimitsMinutes, other.perAppLimitsMinutes) &&
           iconName == other.iconName &&
           colorHex == other.colorHex;
 
@@ -236,12 +287,15 @@ class AppCategoryRule {
       dailyLimitMinutes.hashCode ^
       bonusMinutes.hashCode ^
       usedMinutes.hashCode ^
+      Object.hashAll(
+        perAppLimitsMinutes.entries.map((e) => Object.hash(e.key, e.value)),
+      ) ^
       (iconName?.hashCode ?? 0) ^
       (colorHex?.hashCode ?? 0);
 
   @override
   String toString() =>
-      'AppCategoryRule(id: $id, name: $name, limit: $dailyLimitMinutes, used: $usedMinutes, bonus: $bonusMinutes, apps: ${packageNames.length})';
+      'AppCategoryRule(id: $id, name: $name, limit: $dailyLimitMinutes, used: $usedMinutes, bonus: $bonusMinutes, apps: ${packageNames.length}, perAppLimits: ${perAppLimitsMinutes.length})';
 }
 
 @immutable
@@ -250,6 +304,7 @@ class AppLimitsState {
   final List<AppCategoryRule> categories;
   final List<InstalledAppInfo> installedApps;
   final Map<String, int> appUsages;
+  final int globalTimeBankDeltaMinutes;
   final DateTime? lastUpdated;
 
   const AppLimitsState({
@@ -257,6 +312,7 @@ class AppLimitsState {
     this.categories = const [],
     this.installedApps = const [],
     this.appUsages = const {},
+    this.globalTimeBankDeltaMinutes = 0,
     this.lastUpdated,
   });
 
@@ -270,6 +326,16 @@ class AppLimitsState {
       }
     }
     return null;
+  }
+
+  /// Resolves a human-readable category name for [categoryId], falling back to [categoryId].
+  String resolveCategoryName(String categoryId) {
+    for (final cat in categories) {
+      if (cat.id == categoryId && cat.name.isNotEmpty) {
+        return cat.name;
+      }
+    }
+    return categoryId;
   }
 
   InstalledAppInfo? getAppInfo(String packageName) {
@@ -301,6 +367,7 @@ class AppLimitsState {
         'categories': categories.map((c) => c.toJson()).toList(),
         'installedApps': installedApps.map((a) => a.toJson()).toList(),
         'appUsages': appUsages,
+        'globalTimeBankDeltaMinutes': globalTimeBankDeltaMinutes,
         if (lastUpdated != null) 'lastUpdated': lastUpdated!.toIso8601String(),
       };
 
@@ -327,6 +394,9 @@ class AppLimitsState {
         ) ??
         const {};
 
+    final globalDelta =
+        (json['globalTimeBankDeltaMinutes'] as num?)?.toInt() ?? 0;
+
     DateTime? updated;
     if (json['lastUpdated'] != null) {
       if (json['lastUpdated'] is int) {
@@ -342,6 +412,7 @@ class AppLimitsState {
       categories: categoriesList,
       installedApps: installedList,
       appUsages: usages,
+      globalTimeBankDeltaMinutes: globalDelta,
       lastUpdated: updated,
     );
   }
@@ -351,6 +422,7 @@ class AppLimitsState {
     List<AppCategoryRule>? categories,
     List<InstalledAppInfo>? installedApps,
     Map<String, int>? appUsages,
+    int? globalTimeBankDeltaMinutes,
     DateTime? lastUpdated,
   }) {
     return AppLimitsState(
@@ -358,6 +430,8 @@ class AppLimitsState {
       categories: categories ?? this.categories,
       installedApps: installedApps ?? this.installedApps,
       appUsages: appUsages ?? this.appUsages,
+      globalTimeBankDeltaMinutes:
+          globalTimeBankDeltaMinutes ?? this.globalTimeBankDeltaMinutes,
       lastUpdated: lastUpdated ?? this.lastUpdated,
     );
   }
@@ -370,12 +444,16 @@ class AppLimitsState {
           listEquals(blacklistedPackages, other.blacklistedPackages) &&
           listEquals(categories, other.categories) &&
           listEquals(installedApps, other.installedApps) &&
-          mapEquals(appUsages, other.appUsages);
+          mapEquals(appUsages, other.appUsages) &&
+          globalTimeBankDeltaMinutes == other.globalTimeBankDeltaMinutes;
 
   @override
   int get hashCode =>
       Object.hashAll(blacklistedPackages) ^
       Object.hashAll(categories) ^
       Object.hashAll(installedApps) ^
-      Object.hashAll(appUsages.entries);
+      Object.hashAll(
+        appUsages.entries.map((e) => Object.hash(e.key, e.value)),
+      ) ^
+      globalTimeBankDeltaMinutes.hashCode;
 }

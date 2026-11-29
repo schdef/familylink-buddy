@@ -132,11 +132,53 @@ void main() {
 
     test('copyWith updates fields properly', () {
       const rule = AppCategoryRule(id: 'cat-1', name: 'Test', dailyLimitMinutes: 60);
-      final updated = rule.copyWith(name: 'Updated', bonusMinutes: 15);
+      final updated = rule.copyWith(
+        name: 'Updated',
+        bonusMinutes: 15,
+        perAppLimitsMinutes: const {'com.roblox.client': 20},
+      );
       expect(updated.id, 'cat-1');
       expect(updated.name, 'Updated');
       expect(updated.bonusMinutes, 15);
       expect(updated.dailyLimitMinutes, 60);
+      expect(updated.perAppLimitsMinutes, {'com.roblox.client': 20});
+    });
+
+    test('toJson and fromJson round-trip with perAppLimitsMinutes and negative bonusMinutes', () {
+      const rule = AppCategoryRule(
+        id: 'cat-games',
+        name: 'Spiele',
+        packageNames: ['com.roblox.client', 'com.mojang.minecraftpe'],
+        dailyLimitMinutes: 60,
+        bonusMinutes: -15,
+        usedMinutes: 20,
+        perAppLimitsMinutes: {'com.roblox.client': 15},
+      );
+
+      expect(rule.totalAllowedMinutes, 45);
+      expect(rule.remainingMinutes, 25);
+
+      final json = rule.toJson();
+      expect(json['perAppLimitsMinutes'], {'com.roblox.client': 15});
+      expect(json['bonusMinutes'], -15);
+
+      final restored = AppCategoryRule.fromJson(json);
+      expect(restored, equals(rule));
+      expect(restored.perAppLimitsMinutes, {'com.roblox.client': 15});
+      expect(restored.bonusMinutes, -15);
+    });
+
+    test('totalAllowedMinutes clamps at 0 when negative bonus exceeds dailyLimitMinutes', () {
+      const rule = AppCategoryRule(
+        id: 'cat-clamped',
+        name: 'Games',
+        dailyLimitMinutes: 30,
+        bonusMinutes: -45,
+        usedMinutes: 10,
+      );
+
+      expect(rule.totalAllowedMinutes, 0);
+      expect(rule.remainingMinutes, 0);
     });
   });
 
@@ -1000,6 +1042,402 @@ void main() {
       await tester.pump();
 
       expect(repo.pollingTimer, isNull);
+    });
+  });
+
+  group('Per-App Max Caps & Signed Category Adjustments Tests', () {
+    test('fetchRules parses perAppUsageSeconds, globalTimeBankDeltaMinutes, perAppLimitsMinutes, and negative bonusMinutes', () async {
+      final mockClient = MockClient((request) async {
+        if (request.url.path == '/get_app_rules') {
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'rules': {
+                'blacklistedPackages': [],
+                'categories': [
+                  {
+                    'id': 'cat-games',
+                    'name': 'Spiele',
+                    'packageNames': ['com.roblox.client', 'com.mojang.minecraftpe'],
+                    'dailyLimitMinutes': 60,
+                    'perAppLimitsMinutes': {'com.roblox.client': 15},
+                  },
+                ],
+              },
+              'bonusMinutes': {'cat-games': -15},
+              'categoryUsageSeconds': {'cat-games': 1200},
+              'perAppUsageSeconds': {
+                'com.roblox.client': 480, // 8 min
+                'com.mojang.minecraftpe': 720, // 12 min
+              },
+              'globalTimeBankDeltaMinutes': -10,
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'status': 'ok'}), 200);
+      });
+
+      final repo = AppLimitsRepository(httpClient: mockClient);
+      final ok = await repo.fetchRules(
+        testDevice.fcmToken,
+        localIpAddress: '192.168.1.120',
+      );
+
+      expect(ok, isTrue);
+      expect(repo.state.appUsages['com.roblox.client'], 8);
+      expect(repo.state.appUsages['com.mojang.minecraftpe'], 12);
+      expect(repo.globalTimeBankDeltaMinutes, -10);
+
+      final games = repo.state.categories.firstWhere((c) => c.id == 'cat-games');
+      expect(games.bonusMinutes, -15);
+      expect(games.usedMinutes, 20);
+      expect(games.totalAllowedMinutes, 45);
+      expect(games.perAppLimitsMinutes, {'com.roblox.client': 15});
+    });
+
+    test('adjustBonusMinutes sends negative delta to /add_bonus_minutes and updates state', () async {
+      Map<String, dynamic>? capturedBody;
+      final mockClient = MockClient((request) async {
+        if (request.url.path == '/add_bonus_minutes') {
+          capturedBody = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(jsonEncode({'status': 'ok'}), 200);
+        }
+        return http.Response(jsonEncode({'status': 'ok'}), 200);
+      });
+
+      final repo = AppLimitsRepository(httpClient: mockClient);
+      final ok = await repo.adjustBonusMinutes(
+        testDevice.fcmToken,
+        'cat-games',
+        -15,
+        localIpAddress: '192.168.1.120',
+      );
+
+      expect(ok, isTrue);
+      expect(capturedBody, {'categoryId': 'cat-games', 'minutes': -15});
+      final games = repo.state.categories.firstWhere((c) => c.id == 'cat-games');
+      expect(games.bonusMinutes, -15);
+      expect(games.totalAllowedMinutes, 45);
+    });
+
+    testWidgets('Tab 2: displays per-app cap badge, negative bonus badge, and -15 Min reduce button', (tester) async {
+      final mockClient = MockClient((request) async {
+        return http.Response(jsonEncode({'status': 'ok'}), 200);
+      });
+
+      final repo = AppLimitsRepository(httpClient: mockClient);
+      repo.state = repo.state.copyWith(
+        appUsages: const {
+          'com.roblox.client': 8,
+          'com.mojang.minecraftpe': 12,
+        },
+        categories: const [
+          AppCategoryRule(
+            id: 'cat-games',
+            name: 'Spiele',
+            packageNames: ['com.roblox.client', 'com.mojang.minecraftpe'],
+            dailyLimitMinutes: 60,
+            usedMinutes: 20,
+            bonusMinutes: 0,
+            perAppLimitsMinutes: {'com.roblox.client': 15},
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        buildTestScreen(
+          appLimitsRepo: repo,
+          localIpAddress: '192.168.1.100',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('tab_categories')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Roblox • 8 / 15 Min. max'), findsOneWidget);
+      expect(find.text('Minecraft • 12 Min.'), findsOneWidget);
+
+      final reduceBtn = find.byKey(const ValueKey('btn_reduce_15_cat-games'));
+      expect(reduceBtn, findsOneWidget);
+
+      await tester.tap(reduceBtn);
+      await tester.pumpAndSettle();
+
+      final games = repo.state.categories.firstWhere((c) => c.id == 'cat-games');
+      expect(games.bonusMinutes, -15);
+      expect(find.byKey(const ValueKey('badge_bonus_cat-games')), findsOneWidget);
+      expect(find.text('-15m'), findsOneWidget);
+      expect(find.text('15 Min. bei „Spiele“ abgezogen.'), findsOneWidget);
+    });
+
+    testWidgets('Category editor modal sets per-app max cap on checked app', (tester) async {
+      final mockClient = MockClient((request) async {
+        return http.Response(jsonEncode({'status': 'ok'}), 200);
+      });
+
+      final repo = AppLimitsRepository(httpClient: mockClient);
+      repo.state = repo.state.copyWith(
+        categories: const [],
+        installedApps: const [
+          InstalledAppInfo(packageName: 'com.roblox.client', appName: 'Roblox'),
+          InstalledAppInfo(packageName: 'com.mojang.minecraftpe', appName: 'Minecraft'),
+        ],
+      );
+
+      await tester.pumpWidget(
+        buildTestScreen(
+          appLimitsRepo: repo,
+          localIpAddress: '192.168.1.100',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('tab_categories')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('btn_new_category')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Gesamt-Zeitpool:'), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('input_category_name')),
+        'Games Pool',
+      );
+      await tester.pumpAndSettle();
+
+      // Check Roblox
+      await tester.tap(find.byKey(const ValueKey('cat_app_check_com.roblox.client')));
+      await tester.pumpAndSettle();
+
+      // Select 15 Min. max cap for Roblox
+      final capDropdown = find.byKey(const ValueKey('dropdown_per_app_cap_com.roblox.client'));
+      expect(capDropdown, findsOneWidget);
+      await tester.ensureVisible(capDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(capDropdown);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('15 Min. max').last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('btn_save_category')));
+      await tester.pumpAndSettle();
+
+      final saved = repo.state.categories.firstWhere((c) => c.name == 'Games Pool');
+      expect(saved.packageNames, contains('com.roblox.client'));
+      expect(saved.perAppLimitsMinutes['com.roblox.client'], 15);
+    });
+
+    test('AppCategoryRule parses Android packages/dailyMinutes/icon keys and emits dual keys in toJson', () {
+      final androidRule = AppCategoryRule.fromJson({
+        'id': 'cat-games',
+        'name': 'Games',
+        'packages': ['com.cuttherope', 'com.billiard'],
+        'dailyMinutes': 30,
+        'perAppLimitsMinutes': {'com.cuttherope': 15},
+        'icon': 'gamepad',
+      });
+
+      expect(androidRule.packageNames, ['com.cuttherope', 'com.billiard']);
+      expect(androidRule.dailyLimitMinutes, 30);
+      expect(androidRule.iconName, 'gamepad');
+      expect(androidRule.perAppLimitsMinutes, {'com.cuttherope': 15});
+
+      final json = androidRule.toJson();
+      expect(json['packages'], ['com.cuttherope', 'com.billiard']);
+      expect(json['packageNames'], ['com.cuttherope', 'com.billiard']);
+      expect(json['dailyMinutes'], 30);
+      expect(json['dailyLimitMinutes'], 30);
+      expect(json['icon'], 'gamepad');
+      expect(json['iconName'], 'gamepad');
+    });
+
+    test('AppCategoryRule effective limit helpers factor in globalTimeBankDeltaMinutes and clamp >= 0', () {
+      const rule = AppCategoryRule(
+        id: 'cat-1',
+        name: 'Games',
+        dailyLimitMinutes: 30,
+        bonusMinutes: 10,
+        usedMinutes: 25,
+      );
+
+      expect(rule.effectiveTotalAllowedMinutes(15), 55);
+      expect(rule.effectiveRemainingMinutes(15), 30);
+      expect(rule.effectiveIsLimitReached(15), isFalse);
+
+      expect(rule.effectiveTotalAllowedMinutes(-20), 20);
+      expect(rule.effectiveRemainingMinutes(-20), 0);
+      expect(rule.effectiveIsLimitReached(-20), isTrue);
+
+      expect(rule.effectiveTotalAllowedMinutes(-60), 0);
+      expect(rule.effectiveRemainingMinutes(-60), 0);
+    });
+
+    test('adjustBonusMinutes ignores 0 delta and saveRules includes bonusMinutes map', () async {
+      Map<String, dynamic>? savedPayload;
+      final mockClient = MockClient((request) async {
+        if (request.url.path == '/set_app_rules') {
+          savedPayload = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(jsonEncode({'status': 'success'}), 200);
+        }
+        return http.Response(jsonEncode({'status': 'success'}), 200);
+      });
+
+      final repo = AppLimitsRepository(httpClient: mockClient);
+      final zeroResult = await repo.adjustBonusMinutes(
+        testDevice.fcmToken,
+        'cat-games',
+        0,
+        localIpAddress: '192.168.1.120',
+      );
+      expect(zeroResult, isFalse);
+
+      repo.state = repo.state.copyWith(
+        categories: const [
+          AppCategoryRule(
+            id: 'cat-games',
+            name: 'Games',
+            packageNames: ['com.roblox.client'],
+            dailyLimitMinutes: 30,
+            bonusMinutes: 15,
+          ),
+        ],
+      );
+      final saveOk = await repo.saveRules(
+        testDevice.fcmToken,
+        localIpAddress: '192.168.1.120',
+      );
+      expect(saveOk, isTrue);
+      expect(savedPayload?['bonusMinutes'], {'cat-games': 15});
+    });
+
+    testWidgets('Tab 2: displays globalTimeBankDeltaMinutes banner, badge, and expandable >6 apps', (tester) async {
+      final mockClient = MockClient((_) async => http.Response('{}', 200));
+      final repo = AppLimitsRepository(httpClient: mockClient);
+      final apps = List.generate(
+        8,
+        (i) => InstalledAppInfo(packageName: 'com.app.$i', appName: 'App $i'),
+      );
+      repo.state = AppLimitsState(
+        installedApps: apps,
+        globalTimeBankDeltaMinutes: 15,
+        categories: [
+          AppCategoryRule(
+            id: 'cat-pool',
+            name: 'Shared Pool',
+            packageNames: apps.map((a) => a.packageName).toList(),
+            dailyLimitMinutes: 30,
+            usedMinutes: 20,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        buildTestScreen(appLimitsRepo: repo, localIpAddress: '192.168.1.100'),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('tab_categories')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('banner_global_time_bank_delta')), findsOneWidget);
+      expect(find.byKey(const ValueKey('badge_global_tb_cat-pool')), findsOneWidget);
+      expect(find.text('+15m Zeitkonto'), findsOneWidget);
+      // 30 base + 15 global Time Bank = 45 total, 20 used => 25 remaining
+      expect(find.text('25 Min. verbleibend'), findsOneWidget);
+      expect(find.text('20 von 45 Min. heute genutzt'), findsOneWidget);
+
+      // Initially only 6 apps shown, App 6 hidden behind expand chip
+      expect(find.text('App 6'), findsNothing);
+      final expandBtn = find.byKey(const ValueKey('btn_toggle_expand_cat-pool'));
+      expect(expandBtn, findsOneWidget);
+      await tester.ensureVisible(expandBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(expandBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('App 6'), findsOneWidget);
+      expect(find.text('App 7'), findsOneWidget);
+    });
+
+    testWidgets('Category editor validates custom pool limit, supports custom per-app cap, and warns if cap > pool', (tester) async {
+      final mockClient = MockClient((_) async => http.Response('{}', 200));
+      final repo = AppLimitsRepository(httpClient: mockClient);
+      repo.state = repo.state.copyWith(
+        categories: const [],
+        installedApps: const [
+          InstalledAppInfo(packageName: 'com.roblox.client', appName: 'Roblox'),
+        ],
+      );
+
+      await tester.pumpWidget(
+        buildTestScreen(appLimitsRepo: repo, localIpAddress: '192.168.1.100'),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('tab_categories')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('btn_new_category')));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('input_category_name')),
+        'Custom Pool',
+      );
+
+      // Invalid pool limit (0) shows inline validation error and blocks save
+      await tester.enterText(
+        find.byKey(const ValueKey('input_pool_limit_minutes')),
+        '0',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('btn_save_category')));
+      await tester.pumpAndSettle();
+      expect(find.text('1 bis 1440 Min. eingeben'), findsOneWidget);
+      expect(repo.state.categories.any((c) => c.name == 'Custom Pool'), isFalse);
+
+      // Enter valid custom pool limit 25 min
+      await tester.enterText(
+        find.byKey(const ValueKey('input_pool_limit_minutes')),
+        '25',
+      );
+      await tester.pumpAndSettle();
+
+      // Check Roblox and pick Custom... per-app cap = 35 (> 25 triggers warning)
+      await tester.tap(find.byKey(const ValueKey('cat_app_check_com.roblox.client')));
+      await tester.pumpAndSettle();
+
+      final capDropdown = find.byKey(const ValueKey('dropdown_per_app_cap_com.roblox.client'));
+      await tester.ensureVisible(capDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(capDropdown);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Eigene Zeit...').last);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('input_custom_per_app_cap')),
+        '35',
+      );
+      await tester.tap(find.byKey(const ValueKey('btn_confirm_custom_per_app_cap')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Hinweis: App-Limit (35 Min.) liegt über dem Pool (25 Min.); effektiv max. 25 Min.'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('btn_save_category')));
+      await tester.pumpAndSettle();
+
+      final saved = repo.state.categories.firstWhere((c) => c.name == 'Custom Pool');
+      expect(saved.dailyLimitMinutes, 25);
+      expect(saved.perAppLimitsMinutes['com.roblox.client'], 35);
     });
   });
 }

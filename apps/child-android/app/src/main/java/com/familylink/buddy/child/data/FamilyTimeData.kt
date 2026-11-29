@@ -1,10 +1,12 @@
 package com.familylink.buddy.child.data
 
 data class FamilyTimeData(
-    val totalRemainingMinutes: Int = 60,
-    val totalLimitMinutes: Int = 120,
+    val totalRemainingMinutes: Int = 0,
+    val totalLimitMinutes: Int = 0,
     val lastUpdatedMillis: Long = System.currentTimeMillis(),
-    val appUsages: List<AppUsage> = emptyList()
+    val appUsages: List<AppUsage> = emptyList(),
+    val timeBankDeltaMinutes: Int = 0,
+    val baseLimitMinutes: Int = 0
 ) {
     val safeRemainingMinutes: Int get() = totalRemainingMinutes.coerceAtLeast(0)
 }

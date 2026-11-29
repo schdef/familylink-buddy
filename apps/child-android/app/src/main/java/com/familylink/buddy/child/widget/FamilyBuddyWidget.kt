@@ -25,6 +25,7 @@ import androidx.compose.runtime.collectAsState
 
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
+import com.familylink.buddy.child.data.TimeBankHelper
 import com.familylink.buddy.child.data.TimeBankState
 import com.familylink.buddy.child.MainActivity
 import com.familylink.buddy.child.service.CommsActivity
@@ -60,6 +61,7 @@ class FamilyBuddyWidget : GlanceAppWidget() {
                 .fillMaxSize()
                 .background(ColorProvider(Color(0xFF0F1016)))
                 .padding(12.dp)
+                .clickable(actionStartActivity<MainActivity>())
         ) {
             // Header
             Row(
@@ -108,13 +110,36 @@ class FamilyBuddyWidget : GlanceAppWidget() {
 
             // Large remaining time text
             Text(
-                text = context.getString(R.string.widget_min_left, remainingMinutes),
+                text = if (limitMinutes > 0) {
+                    context.getString(R.string.widget_min_left, remainingMinutes)
+                } else {
+                    context.getString(R.string.widget_no_limits)
+                },
                 style = TextStyle(
                     color = ColorProvider(Color(0xFFF8FAFC)),
-                    fontSize = 24.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.Bold
                 )
             )
+
+            if (data.baseLimitMinutes > 0 && data.timeBankDeltaMinutes != 0) {
+                val sign = if (data.timeBankDeltaMinutes > 0) "+" else "-"
+                val deltaColor = if (data.timeBankDeltaMinutes > 0) Color(0xFF10B981) else Color(0xFFEF4444)
+                Spacer(modifier = GlanceModifier.height(2.dp))
+                Text(
+                    text = context.getString(
+                        R.string.widget_pool_breakdown,
+                        data.baseLimitMinutes,
+                        "$sign${kotlin.math.abs(data.timeBankDeltaMinutes)}m",
+                        limitMinutes
+                    ),
+                    style = TextStyle(
+                        color = ColorProvider(deltaColor),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                )
+            }
 
             Spacer(modifier = GlanceModifier.height(8.dp))
 
@@ -172,7 +197,8 @@ class FamilyBuddyWidget : GlanceAppWidget() {
                 }
             }
 
-            if (timeBankState.isChildVisible) {
+            val todayDelta = timeBankState.effectiveTodayDelta(TimeBankHelper.currentDateString())
+            if (timeBankState.shouldShowToChild) {
                 Spacer(modifier = GlanceModifier.height(10.dp))
                 Row(
                     modifier = GlanceModifier
@@ -186,10 +212,23 @@ class FamilyBuddyWidget : GlanceAppWidget() {
                         text = context.getString(R.string.widget_coins_balance, timeBankState.balance),
                         style = TextStyle(
                             color = ColorProvider(Color(0xFFFFD700)),
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
                     )
+                    if (todayDelta != 0) {
+                        Spacer(modifier = GlanceModifier.width(8.dp))
+                        val deltaStr = if (todayDelta > 0) "+${todayDelta}m" else "${todayDelta}m"
+                        val deltaColor = if (todayDelta > 0) Color(0xFF10B981) else Color(0xFFEF4444)
+                        Text(
+                            text = deltaStr,
+                            style = TextStyle(
+                                color = ColorProvider(deltaColor),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                    }
                     Spacer(modifier = GlanceModifier.defaultWeight())
                     Text(
                         text = context.getString(R.string.widget_tap_to_open),
@@ -217,7 +256,7 @@ class FamilyBuddyWidget : GlanceAppWidget() {
             deviceRemainingPercent
         } else {
             if (app.limitMinutes > 0) {
-                ((app.limitMinutes - app.usedMinutes).toFloat() / app.limitMinutes.toFloat()).coerceIn(0f, 1f)
+                (actualRemaining.toFloat() / app.limitMinutes.toFloat()).coerceIn(0f, 1f)
             } else 0f
         }
 
@@ -243,9 +282,9 @@ class FamilyBuddyWidget : GlanceAppWidget() {
                 Spacer(modifier = GlanceModifier.defaultWeight())
                 Text(
                     text = if (isUnlimited) {
-                        context.getString(R.string.widget_app_unlimited, actualRemaining)
+                        context.getString(R.string.widget_app_pool_usage, app.usedMinutes, actualRemaining)
                     } else {
-                        context.getString(R.string.widget_app_remaining, actualRemaining)
+                        context.getString(R.string.widget_app_usage_cap, app.usedMinutes, app.limitMinutes, actualRemaining)
                     },
                     style = TextStyle(
                         color = ColorProvider(progressColor),

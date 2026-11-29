@@ -28,6 +28,7 @@ class _TimeBankSettingsScreenState extends State<TimeBankSettingsScreen> {
       ),
       body: Consumer<TimeBankRepository>(
         builder: (context, repo, child) {
+          final strings = context.strings;
           return ListView(
             padding: const EdgeInsets.all(24),
             children: [
@@ -35,18 +36,20 @@ class _TimeBankSettingsScreenState extends State<TimeBankSettingsScreen> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF6366F1).withOpacity(0.1),
+                  color: const Color(0xFF6366F1).withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0xFF6366F1).withOpacity(0.3)),
+                  border: Border.all(
+                    color: const Color(0xFF6366F1).withValues(alpha: 0.3),
+                  ),
                 ),
-                child: const Row(
+                child: Row(
                   children: [
-                    Icon(Icons.info_outline, color: Color(0xFF6366F1)),
-                    SizedBox(width: 12),
+                    const Icon(Icons.info_outline, color: Color(0xFF6366F1)),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        'Richten Sie hier das Belohnungssystem ein. Das Kind verdient Coins für Aufgaben und kann diese gegen Belohnungen eintauschen.',
-                        style: TextStyle(color: Colors.white, fontSize: 14),
+                        strings.timeBankSettingsInfo,
+                        style: const TextStyle(color: Colors.white, fontSize: 14),
                       ),
                     ),
                   ],
@@ -66,23 +69,34 @@ class _TimeBankSettingsScreenState extends State<TimeBankSettingsScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text(
-                            'Zeitkonto aktivieren',
-                            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                          Expanded(
+                            child: Text(
+                              strings.enableTimeBank,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
+                            ),
                           ),
                           Switch(
+                            key: const ValueKey('switch_time_bank_enabled'),
                             value: repo.isEnabled,
-                            activeColor: const Color(0xFF6366F1),
+                            activeThumbColor: const Color(0xFF6366F1),
                             onChanged: (val) async {
-                              await repo.setTimeBankEnabled(widget.device.fcmToken, val);
+                              await repo.setTimeBankEnabled(
+                                widget.device.fcmToken,
+                                val,
+                                localIpAddress: widget.device.localIpAddress,
+                              );
                             },
                           ),
                         ],
                       ),
                       const SizedBox(height: 8),
-                      const Text(
-                        'Schaltet das Münzsystem und das Eintragen von Transaktionen/Aufgaben frei.',
-                        style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+                      Text(
+                        strings.enableTimeBankDesc,
+                        style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
                       ),
                     ],
                   ),
@@ -102,23 +116,34 @@ class _TimeBankSettingsScreenState extends State<TimeBankSettingsScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text(
-                            'Für Kind sichtbar',
-                            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                          Expanded(
+                            child: Text(
+                              strings.visibleToChildTitle,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
+                            ),
                           ),
                           Switch(
+                            key: const ValueKey('switch_time_bank_child_visible'),
                             value: repo.isChildVisible,
-                            activeColor: const Color(0xFF6366F1),
+                            activeThumbColor: const Color(0xFF6366F1),
                             onChanged: (val) async {
-                              await repo.setChildVisible(widget.device.fcmToken, val);
+                              await repo.setChildVisible(
+                                widget.device.fcmToken,
+                                val,
+                                localIpAddress: widget.device.localIpAddress,
+                              );
                             },
                           ),
                         ],
                       ),
                       const SizedBox(height: 8),
-                      const Text(
-                        'Wenn diese Option aktiviert ist, kann das Kind sein Guthaben, Aufgaben und den Shop in der eigenen App einsehen. Wenn sie deaktiviert ist, bleibt das Feature für das Kind komplett unsichtbar.',
-                        style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+                      Text(
+                        strings.visibleToChildDesc,
+                        style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
                       ),
                     ],
                   ),

@@ -18,16 +18,20 @@ class FamilyTimeRepository(private val context: Context) {
 
     val familyTimeData: Flow<FamilyTimeData> = context.dataStore.data
         .map { preferences ->
-            val remaining = preferences[KEY_REMAINING_MINUTES] ?: 60
-            val limit = preferences[KEY_LIMIT_MINUTES] ?: 120
+            val remaining = preferences[KEY_REMAINING_MINUTES] ?: 0
+            val limit = preferences[KEY_LIMIT_MINUTES] ?: 0
             val lastUpdated = preferences[KEY_LAST_UPDATED] ?: System.currentTimeMillis()
             val usagesString = preferences[KEY_APP_USAGES] ?: ""
+            val timeBankDelta = preferences[KEY_TIME_BANK_DELTA_MINUTES] ?: 0
+            val baseLimit = preferences[KEY_BASE_LIMIT_MINUTES] ?: limit
 
             FamilyTimeData(
                 totalRemainingMinutes = remaining,
                 totalLimitMinutes = limit,
                 lastUpdatedMillis = lastUpdated,
-                appUsages = deserializeAppUsages(usagesString)
+                appUsages = deserializeAppUsages(usagesString),
+                timeBankDeltaMinutes = timeBankDelta,
+                baseLimitMinutes = baseLimit
             )
         }
 
@@ -48,10 +52,17 @@ class FamilyTimeRepository(private val context: Context) {
     val timeBankState: Flow<TimeBankState> = context.dataStore.data
         .map { preferences ->
             TimeBankState(
-                isEnabled = preferences[KEY_TIME_BANK_ENABLED] ?: false,
-                isChildVisible = preferences[KEY_TIME_BANK_CHILD_VISIBLE] ?: false,
-                balance = preferences[KEY_TIME_BANK_BALANCE] ?: 0
+                isEnabled = preferences[KEY_TIME_BANK_ENABLED] ?: true,
+                isChildVisible = preferences[KEY_TIME_BANK_CHILD_VISIBLE] ?: true,
+                balance = (preferences[KEY_TIME_BANK_BALANCE] ?: 0).coerceAtLeast(0),
+                todayDeltaMinutes = preferences[KEY_TIME_BANK_TODAY_DELTA] ?: 0,
+                deltaDate = preferences[KEY_TIME_BANK_DELTA_DATE] ?: ""
             )
+        }
+
+    val timeBankTransactions: Flow<List<TimeBankTransaction>> = context.dataStore.data
+        .map { preferences ->
+            TimeBankTransaction.deserializeList(preferences[KEY_TIME_BANK_TRANSACTIONS] ?: "")
         }
 
     val bedtimeSchedule: Flow<BedtimeSchedule> = context.dataStore.data
@@ -131,8 +142,55 @@ class FamilyTimeRepository(private val context: Context) {
         context.dataStore.edit { preferences ->
             preferences[KEY_TIME_BANK_ENABLED] = state.isEnabled
             preferences[KEY_TIME_BANK_CHILD_VISIBLE] = state.isChildVisible
-            preferences[KEY_TIME_BANK_BALANCE] = state.balance
+            preferences[KEY_TIME_BANK_BALANCE] = state.balance.coerceAtLeast(0)
+            preferences[KEY_TIME_BANK_TODAY_DELTA] = state.todayDeltaMinutes
+            preferences[KEY_TIME_BANK_DELTA_DATE] = state.deltaDate
         }
+    }
+
+    suspend fun clearTimeBankTransactions() {
+        context.dataStore.edit { preferences ->
+            preferences.remove(KEY_TIME_BANK_TRANSACTIONS)
+        }
+    }
+
+    suspend fun recordTimeBankAdjustment(
+        amount: Int,
+        description: String,
+        emoji: String,
+        todayDate: String = TimeBankHelper.currentDateString(),
+        categoryId: String? = null
+    ): Pair<TimeBankState, List<TimeBankTransaction>> {
+        var resultState = TimeBankState()
+        var resultTransactions = emptyList<TimeBankTransaction>()
+        context.dataStore.edit { preferences ->
+            val currentState = TimeBankState(
+                isEnabled = preferences[KEY_TIME_BANK_ENABLED] ?: true,
+                isChildVisible = preferences[KEY_TIME_BANK_CHILD_VISIBLE] ?: true,
+                balance = (preferences[KEY_TIME_BANK_BALANCE] ?: 0).coerceAtLeast(0),
+                todayDeltaMinutes = preferences[KEY_TIME_BANK_TODAY_DELTA] ?: 0,
+                deltaDate = preferences[KEY_TIME_BANK_DELTA_DATE] ?: ""
+            )
+            val currentTransactions = TimeBankTransaction.deserializeList(
+                preferences[KEY_TIME_BANK_TRANSACTIONS] ?: ""
+            )
+            val (updatedState, updatedTransactions) = TimeBankHelper.applyAdjustment(
+                currentState = currentState,
+                currentTransactions = currentTransactions,
+                amount = amount,
+                description = description,
+                emoji = emoji,
+                todayDate = todayDate,
+                categoryId = categoryId
+            )
+            preferences[KEY_TIME_BANK_BALANCE] = updatedState.balance
+            preferences[KEY_TIME_BANK_TODAY_DELTA] = updatedState.todayDeltaMinutes
+            preferences[KEY_TIME_BANK_DELTA_DATE] = updatedState.deltaDate
+            preferences[KEY_TIME_BANK_TRANSACTIONS] = TimeBankTransaction.serializeList(updatedTransactions)
+            resultState = updatedState
+            resultTransactions = updatedTransactions
+        }
+        return resultState to resultTransactions
     }
 
     suspend fun updateFamilyTimeData(data: FamilyTimeData) {
@@ -141,6 +199,79 @@ class FamilyTimeRepository(private val context: Context) {
             preferences[KEY_LIMIT_MINUTES] = data.totalLimitMinutes
             preferences[KEY_LAST_UPDATED] = data.lastUpdatedMillis
             preferences[KEY_APP_USAGES] = serializeAppUsages(data.appUsages)
+            preferences[KEY_TIME_BANK_DELTA_MINUTES] = data.timeBankDeltaMinutes
+            preferences[KEY_BASE_LIMIT_MINUTES] = data.baseLimitMinutes
+        }
+    }
+
+    /**
+     * Synchronizes [FamilyTimeData] in DataStore from the live [AppLimitsManager] categories,
+     * per-app usages, and Time Bank delta. When no categories are configured yet:
+     * - if [clearWhenEmpty] is true (e.g. parent saved empty rules via `/set_app_rules`), clears stored limits/apps;
+     * - otherwise, if [fallbackDeltaAmount] != 0, applies the adjustment directly to the stored pool.
+     */
+    suspend fun syncFamilyTimeFromAppLimits(
+        appLimitsManager: AppLimitsManager,
+        fallbackDeltaAmount: Int = 0,
+        clearWhenEmpty: Boolean = false
+    ): FamilyTimeData {
+        appLimitsManager.checkMidnightReset()
+        val rules = appLimitsManager.getRules()
+        val current = familyTimeData.first()
+
+        if (rules.categories.isEmpty()) {
+            if (clearWhenEmpty) {
+                val cleared = FamilyTimeData(
+                    totalRemainingMinutes = 0,
+                    totalLimitMinutes = 0,
+                    lastUpdatedMillis = System.currentTimeMillis(),
+                    appUsages = emptyList(),
+                    timeBankDeltaMinutes = 0,
+                    baseLimitMinutes = 0
+                )
+                updateFamilyTimeData(cleared)
+                return cleared
+            }
+            if (fallbackDeltaAmount == 0) {
+                return current
+            }
+            val today = TimeBankHelper.currentDateString()
+            val tbState = timeBankState.first()
+            val todayDelta = tbState.effectiveTodayDelta(today)
+            val updated = current.copy(
+                timeBankDeltaMinutes = todayDelta,
+                totalLimitMinutes = (current.baseLimitMinutes + todayDelta).coerceAtLeast(0),
+                totalRemainingMinutes = (current.totalRemainingMinutes + fallbackDeltaAmount).coerceAtLeast(0),
+                lastUpdatedMillis = System.currentTimeMillis()
+            )
+            updateFamilyTimeData(updated)
+            return updated
+        }
+
+        val synced = computeSyncedFamilyTimeData(
+            appLimitsManager = appLimitsManager,
+            existingAppUsages = current.appUsages,
+            resolveLabel = { pkg, existing -> resolvePackageLabel(pkg, existing) }
+        )
+        updateFamilyTimeData(synced)
+        return synced
+    }
+
+    private fun resolvePackageLabel(pkg: String, existing: List<AppUsage>): String {
+        existing.firstOrNull { it.packageName == pkg && it.appName.isNotBlank() && it.appName != pkg }?.let {
+            return it.appName
+        }
+        return try {
+            val pm = context.packageManager
+            val appInfo = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                pm.getApplicationInfo(pkg, android.content.pm.PackageManager.ApplicationInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getApplicationInfo(pkg, 0)
+            }
+            pm.getApplicationLabel(appInfo).toString().takeIf { it.isNotBlank() } ?: pkg
+        } catch (e: Exception) {
+            pkg
         }
     }
 
@@ -231,6 +362,8 @@ class FamilyTimeRepository(private val context: Context) {
         private val KEY_LIMIT_MINUTES = intPreferencesKey("limit_minutes")
         private val KEY_LAST_UPDATED = longPreferencesKey("last_updated")
         private val KEY_APP_USAGES = stringPreferencesKey("app_usages")
+        private val KEY_TIME_BANK_DELTA_MINUTES = intPreferencesKey("time_bank_delta_minutes")
+        private val KEY_BASE_LIMIT_MINUTES = intPreferencesKey("base_limit_minutes")
         // Volume state
         private val KEY_VOLUME_MEDIA = intPreferencesKey("volume_media")
         private val KEY_VOLUME_RINGTONE = intPreferencesKey("volume_ringtone")
@@ -244,6 +377,9 @@ class FamilyTimeRepository(private val context: Context) {
         private val KEY_TIME_BANK_ENABLED = booleanPreferencesKey("time_bank_enabled")
         private val KEY_TIME_BANK_CHILD_VISIBLE = booleanPreferencesKey("time_bank_child_visible")
         private val KEY_TIME_BANK_BALANCE = intPreferencesKey("time_bank_balance")
+        private val KEY_TIME_BANK_TODAY_DELTA = intPreferencesKey("time_bank_today_delta")
+        private val KEY_TIME_BANK_DELTA_DATE = stringPreferencesKey("time_bank_delta_date")
+        private val KEY_TIME_BANK_TRANSACTIONS = stringPreferencesKey("time_bank_transactions")
         // Bedtime schedule
         private val KEY_BEDTIME_ENABLED = booleanPreferencesKey("bedtime_enabled")
         private val KEY_BEDTIME_HOUR = intPreferencesKey("bedtime_hour")
@@ -254,6 +390,71 @@ class FamilyTimeRepository(private val context: Context) {
         private val KEY_BEDTIME_CURRENTLY_BLOCKED = booleanPreferencesKey("bedtime_currently_blocked")
         private val KEY_PARENT_PIN = stringPreferencesKey("parent_pin")
         private val KEY_SETUP_COMPLETED = booleanPreferencesKey("setup_completed")
+
+        fun computeSyncedFamilyTimeData(
+            appLimitsManager: AppLimitsManager,
+            existingAppUsages: List<AppUsage> = emptyList(),
+            clearWhenEmpty: Boolean = false,
+            fallbackData: FamilyTimeData? = null,
+            resolveLabel: (String, List<AppUsage>) -> String = { pkg, existing ->
+                existing.firstOrNull { it.packageName == pkg && it.appName.isNotBlank() && it.appName != pkg }?.appName ?: pkg
+            }
+        ): FamilyTimeData {
+            appLimitsManager.checkMidnightReset()
+            val rules = appLimitsManager.getRules()
+            if (rules.categories.isEmpty()) {
+                if (clearWhenEmpty || fallbackData == null) {
+                    return FamilyTimeData(
+                        totalRemainingMinutes = 0,
+                        totalLimitMinutes = 0,
+                        lastUpdatedMillis = System.currentTimeMillis(),
+                        appUsages = emptyList(),
+                        timeBankDeltaMinutes = 0,
+                        baseLimitMinutes = 0
+                    )
+                }
+                return fallbackData
+            }
+
+            val baseLimit = rules.categories.sumOf { it.dailyMinutes }
+            val effectiveLimit = rules.categories.sumOf { appLimitsManager.getEffectiveCategoryLimitMinutes(it) }
+            val totalRemaining = rules.categories.sumOf { cat ->
+                val catEff = appLimitsManager.getEffectiveCategoryLimitMinutes(cat)
+                val catUsedMin = (appLimitsManager.getCategoryUsageSeconds(cat.id) / 60L).toInt()
+                (catEff - catUsedMin).coerceAtLeast(0)
+            }
+            val deltaMinutes = effectiveLimit - baseLimit
+
+            val appUsages = mutableListOf<AppUsage>()
+            val seenPackages = mutableSetOf<String>()
+            for (cat in rules.categories) {
+                val catEff = appLimitsManager.getEffectiveCategoryLimitMinutes(cat)
+                for (pkg in cat.packages) {
+                    if (!seenPackages.add(pkg)) continue
+                    val usedMin = (appLimitsManager.getPackageUsageSeconds(pkg) / 60L).toInt()
+                    val perAppCap = cat.perAppLimitsMinutes[pkg]
+                    val limitMin = if (perAppCap != null && perAppCap > 0) perAppCap else catEff
+                    val label = resolveLabel(pkg, existingAppUsages)
+                    appUsages.add(
+                        AppUsage(
+                            packageName = pkg,
+                            appName = label,
+                            usedMinutes = usedMin,
+                            limitMinutes = limitMin
+                        )
+                    )
+                }
+            }
+
+            return FamilyTimeData(
+                totalRemainingMinutes = totalRemaining,
+                totalLimitMinutes = effectiveLimit,
+                lastUpdatedMillis = System.currentTimeMillis(),
+                appUsages = appUsages,
+                timeBankDeltaMinutes = deltaMinutes,
+                baseLimitMinutes = baseLimit
+            )
+        }
 
         fun serializeAppUsages(usages: List<AppUsage>): String {
             val array = org.json.JSONArray()

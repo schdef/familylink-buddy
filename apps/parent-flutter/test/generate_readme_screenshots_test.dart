@@ -29,9 +29,27 @@ import 'package:parent_app/screenshot/screenshot_screen.dart';
 import 'package:parent_app/volume/volume_control_screen.dart';
 import 'package:parent_app/volume/volume_repository.dart';
 
+String _resolveMaterialFontsDir() {
+  final candidates = <String>[
+    if ((Platform.environment['FLUTTER_ROOT'] ?? '').isNotEmpty)
+      '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts',
+    '${Platform.environment['HOME'] ?? ''}/flutter/bin/cache/artifacts/material_fonts',
+    '/home/stefanheintz/flutter/bin/cache/artifacts/material_fonts',
+  ];
+  var dir = File(Platform.resolvedExecutable).parent;
+  for (var i = 0; i < 6; i++) {
+    candidates.add('${dir.path}/bin/cache/artifacts/material_fonts');
+    if (dir.parent.path == dir.path) break;
+    dir = dir.parent;
+  }
+  for (final path in candidates) {
+    if (Directory(path).existsSync()) return path;
+  }
+  return candidates[1];
+}
+
 Future<void> loadRealFonts() async {
-  final home = Platform.environment['HOME'] ?? '';
-  final fontDir = '$home/flutter/bin/cache/artifacts/material_fonts';
+  final fontDir = _resolveMaterialFontsDir();
 
   final robotoLoader = FontLoader('Roboto');
   robotoLoader.addFont(File('$fontDir/Roboto-Regular.ttf').readAsBytes().then((b) => ByteData.view(b.buffer)));

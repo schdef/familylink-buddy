@@ -25,6 +25,8 @@ import com.familylink.buddy.child.data.AntiTamperDetector
 import com.familylink.buddy.child.data.ChatMessageRecord
 import com.familylink.buddy.child.data.CommunicationDatabaseHelper
 import com.familylink.buddy.child.data.FamilyTimeRepository
+import com.familylink.buddy.child.widget.FamilyBuddyWidget
+import androidx.glance.appwidget.updateAll
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -168,7 +170,8 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                 pkg == com.familylink.buddy.child.data.InstalledAppsManager.GOOGLE_SEARCH_PACKAGE) {
                 val interception = checkAndInterceptPackage(pkg)
                 if (interception is AppInterceptionResult.BlockedBlacklist ||
-                    interception is AppInterceptionResult.BlockedCategoryLimit) {
+                    interception is AppInterceptionResult.BlockedCategoryLimit ||
+                    interception is AppInterceptionResult.BlockedAppLimit) {
                     return
                 }
             }
@@ -337,6 +340,11 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                 performGlobalAction(GLOBAL_ACTION_HOME)
                 showInterceptionToast(getString(R.string.app_blocked_toast, appLabel))
             }
+            is AppInterceptionResult.BlockedAppLimit -> {
+                Log.w(TAG, "Blocking app-limited app: $pkg ($appLabel) - Cap: ${result.appLimitMinutes}m")
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                showInterceptionToast(getString(R.string.app_limit_toast, result.appName, result.appLimitMinutes))
+            }
             is AppInterceptionResult.BlockedCategoryLimit -> {
                 Log.w(TAG, "Blocking category-limited app: $pkg ($appLabel) - Category: ${result.categoryName}")
                 performGlobalAction(GLOBAL_ACTION_HOME)
@@ -397,20 +405,47 @@ class WifiAccessibilityHelperService : AccessibilityService() {
         val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
         val isInteractive = powerManager?.isInteractive ?: true
         val manager = AppLimitsManager.getInstance(this)
+        val activeCatBeforeTick = manager.activeCategoryId
 
         val result = manager.onTick(isInteractive)
-        if (result is AppInterceptionResult.BlockedCategoryLimit) {
-            Log.i(TAG, "Limit reached during active foreground usage for category ${result.categoryName}")
-            performGlobalAction(GLOBAL_ACTION_HOME)
-            showInterceptionToast(getString(R.string.category_limit_toast, result.categoryName))
+        val hitLimit = result is AppInterceptionResult.BlockedAppLimit ||
+            result is AppInterceptionResult.BlockedCategoryLimit
+
+        when (result) {
+            is AppInterceptionResult.BlockedAppLimit -> {
+                Log.i(TAG, "Per-app limit reached during active foreground usage for ${result.appName} (${result.appLimitMinutes}m)")
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                showInterceptionToast(getString(R.string.app_limit_toast, result.appName, result.appLimitMinutes))
+            }
+            is AppInterceptionResult.BlockedCategoryLimit -> {
+                Log.i(TAG, "Limit reached during active foreground usage for category ${result.categoryName}")
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                showInterceptionToast(getString(R.string.category_limit_toast, result.categoryName))
+            }
+            else -> {}
         }
 
-        if (tickerCounter % 30 == 0L) {
+        if (hitLimit || tickerCounter % 30 == 0L) {
             try {
                 val prefs = getSharedPreferences(AppLimitsManager.PREFS_NAME, Context.MODE_PRIVATE)
                 manager.saveToPreferences(prefs)
             } catch (e: Exception) {
                 Log.e(TAG, "Error during periodic limits persistence", e)
+            }
+        }
+
+        val catToSync = manager.activeCategoryId ?: activeCatBeforeTick
+        val crossedMinuteBoundary = catToSync != null &&
+            isInteractive &&
+            (manager.getCategoryUsageSeconds(catToSync) % 60L == 0L)
+        if (hitLimit || crossedMinuteBoundary) {
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    FamilyTimeRepository(applicationContext).syncFamilyTimeFromAppLimits(manager)
+                    FamilyBuddyWidget().updateAll(applicationContext)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error syncing FamilyTimeRepository / widget on tick", e)
+                }
             }
         }
     }
@@ -563,6 +598,19 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                 manager.saveToPreferences(prefs)
             } catch (e: Exception) {
                 Log.e(TAG, "Error saving bonus minutes to preferences", e)
+            }
+
+            checkAndInterceptForeground(context)
+        }
+
+        fun adjustGlobalTimeBankDelta(context: Context, deltaMinutes: Int) {
+            val manager = AppLimitsManager.getInstance(context)
+            manager.adjustGlobalTimeBankDelta(deltaMinutes)
+            try {
+                val prefs = context.getSharedPreferences(AppLimitsManager.PREFS_NAME, Context.MODE_PRIVATE)
+                manager.saveToPreferences(prefs)
+            } catch (e: Exception) {
+                Log.e(TAG, "Error saving global Time Bank delta to preferences", e)
             }
 
             checkAndInterceptForeground(context)

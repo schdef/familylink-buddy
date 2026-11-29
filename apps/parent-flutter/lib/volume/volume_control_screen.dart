@@ -12,6 +12,7 @@ import '../pairing/device_list_screen.dart';
 import '../bedtime/bedtime_schedule_screen.dart';
 import '../screenshot/screenshot_screen.dart';
 import '../app_limits/app_limits_screen.dart';
+import '../time_bank/time_bank_screen.dart';
 import '../comms/calls_screen.dart';
 import '../comms/chats_screen.dart';
 import '../updater/p2p_updater_service.dart';
@@ -1139,6 +1140,44 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
                         style: OutlinedButton.styleFrom(
                           foregroundColor: const Color(0xFFEF4444),
                           side: const BorderSide(color: Color(0xFFEF4444), width: 1.5),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    const SizedBox(height: 12),
+
+                    // Time Bank Quick Access
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        key: const ValueKey('action_time_bank_button'),
+                        onPressed: () {
+                          final effectiveIp = (repo.localIpAddress != null &&
+                                  repo.localIpAddress!.isNotEmpty)
+                              ? repo.localIpAddress
+                              : _currentDevice.localIpAddress;
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => TimeBankScreen(
+                                device: _currentDevice.copyWith(
+                                  localIpAddress: effectiveIp,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.hourglass_top_rounded, size: 20),
+                        label: Text(strings.timeBankTitle),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF1E293B),
+                          foregroundColor: const Color(0xFFA5B4FC),
+                          side: BorderSide(
+                            color: const Color(0xFF6366F1).withValues(alpha: 0.45),
+                          ),
                           padding: const EdgeInsets.symmetric(vertical: 14),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),

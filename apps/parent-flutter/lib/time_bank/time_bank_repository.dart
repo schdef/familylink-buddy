@@ -1,5 +1,11 @@
+import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
+import '../pairing/device_rediscovery_coordinator.dart';
+import '../pairing/pairing_repository.dart';
 
 class TransactionModel {
   final String id;
@@ -9,6 +15,7 @@ class TransactionModel {
   final String description;
   final String emoji;
   final String date;
+  final String? categoryId;
 
   TransactionModel({
     required this.id,
@@ -18,7 +25,22 @@ class TransactionModel {
     required this.description,
     required this.emoji,
     required this.date,
+    this.categoryId,
   });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'timestamp': timestamp.millisecondsSinceEpoch,
+        'type': type,
+        'amount': amount,
+        'description': description,
+        'emoji': emoji,
+        'date': date,
+        'categoryId': ?categoryId,
+      };
+
+  factory TransactionModel.fromJson(Map<String, dynamic> json) =>
+      TransactionModel.fromFirestore(json);
 
   factory TransactionModel.fromFirestore(dynamic doc) {
     final Map<String, dynamic> data = doc is Map<String, dynamic>
@@ -50,6 +72,7 @@ class TransactionModel {
       description: data['description'] as String? ?? '',
       emoji: data['emoji'] as String? ?? '⏳',
       date: data['date'] as String? ?? '',
+      categoryId: data['categoryId'] as String?,
     );
   }
 }
@@ -197,7 +220,15 @@ class ClaimModel {
 }
 
 class TimeBankRepository extends ChangeNotifier {
+  final http.Client? _httpClient;
+  final SharedPreferences? _prefs;
+  DeviceRediscoveryCoordinator? _rediscoveryCoordinator;
+  DeviceRediscoveryCoordinator? _attachedCoordinator;
+  DeviceIpUpdatedCallback? _ipUpdatedListener;
+  PairingRepository? _pairingRepository;
+
   int _balance = 0;
+  int _todayDeltaMinutes = 0;
   bool _isEnabled = true;
   bool _isChildVisible = true;
   final List<TransactionModel> _transactions = [];
@@ -205,43 +236,455 @@ class TimeBankRepository extends ChangeNotifier {
   final List<RewardModel> _rewards = [];
   final List<ClaimModel> _claims = [];
 
+  Timer? _pollingTimer;
+  bool _isDisposed = false;
+  bool _isRediscovering = false;
+  String? _localIpAddress;
+  String? _discoveredIpAddress;
+  String? _activeChildToken;
+  String? _deviceId;
+
+  TimeBankRepository({
+    http.Client? httpClient,
+    SharedPreferences? prefs,
+    DeviceRediscoveryCoordinator? rediscoveryCoordinator,
+    PairingRepository? pairingRepository,
+  })  : _httpClient = httpClient,
+        _prefs = prefs,
+        _rediscoveryCoordinator = rediscoveryCoordinator,
+        _pairingRepository = pairingRepository;
+
   int get balance => _balance;
+  int get todayDeltaMinutes => _todayDeltaMinutes;
   bool get isEnabled => _isEnabled;
   bool get isChildVisible => _isChildVisible;
   List<TransactionModel> get transactions => List.unmodifiable(_transactions);
   List<TaskModel> get tasks => List.unmodifiable(_tasks);
   List<RewardModel> get rewards => List.unmodifiable(_rewards);
   List<ClaimModel> get claims => List.unmodifiable(_claims);
+  String? get localIpAddress => _discoveredIpAddress ?? _localIpAddress;
 
-  void subscribeToDevice(String childToken) {
-    // Local-First: State is maintained locally
+  @visibleForTesting
+  Timer? get pollingTimer => _pollingTimer;
+
+  set localIpAddress(String? ip) {
+    _localIpAddress = ip;
+    _discoveredIpAddress = ip;
+    notifyListeners();
+  }
+
+  void setDiscoveryDependencies({
+    DeviceRediscoveryCoordinator? rediscoveryCoordinator,
+    PairingRepository? pairingRepository,
+    String? deviceId,
+  }) {
+    if (rediscoveryCoordinator != null) {
+      _rediscoveryCoordinator = rediscoveryCoordinator;
+    }
+    if (pairingRepository != null) {
+      _pairingRepository = pairingRepository;
+    }
+    if (deviceId != null) {
+      _deviceId = deviceId;
+    }
+    _attachCoordinatorListener();
+  }
+
+  void _attachCoordinatorListener() {
+    final target =
+        _rediscoveryCoordinator ?? DeviceRediscoveryCoordinator.instance;
+    if (_attachedCoordinator == target && _ipUpdatedListener != null) {
+      return;
+    }
+    if (_attachedCoordinator != null && _ipUpdatedListener != null) {
+      _attachedCoordinator!.removeOnIpUpdatedListener(_ipUpdatedListener!);
+    }
+    _ipUpdatedListener = (String devId, String newIp, int port) {
+      if (_isDisposed) return;
+      final matches = (_deviceId != null && _deviceId == devId) ||
+          (_activeChildToken != null && _activeChildToken == devId);
+      if (matches && newIp.isNotEmpty && _discoveredIpAddress != newIp) {
+        _discoveredIpAddress = newIp;
+        _localIpAddress = newIp;
+        notifyListeners();
+      }
+    };
+    target.addOnIpUpdatedListener(_ipUpdatedListener!);
+    _attachedCoordinator = target;
+  }
+
+  static String stateKey(String childToken) => 'key_time_bank_state_$childToken';
+
+  Future<SharedPreferences?> _getPrefs() async {
+    if (_prefs != null) return _prefs;
+    try {
+      return await SharedPreferences.getInstance();
+    } catch (e) {
+      debugPrint('TimeBankRepository: error getting SharedPreferences: $e');
+      return null;
+    }
+  }
+
+  Future<void> _loadCache(String childToken) async {
+    try {
+      final prefs = await _getPrefs();
+      if (prefs == null) return;
+
+      final raw = prefs.getString(stateKey(childToken));
+      if (raw == null || raw.isEmpty) return;
+
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        _applyStatePayload(decoded);
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint('TimeBankRepository: _loadCache error: $e');
+    }
+  }
+
+  Future<void> _saveCache(String childToken) async {
+    try {
+      final prefs = await _getPrefs();
+      if (prefs == null) return;
+
+      final payload = jsonEncode({
+        'balance': _balance,
+        'todayDeltaMinutes': _todayDeltaMinutes,
+        'isEnabled': _isEnabled,
+        'isChildVisible': _isChildVisible,
+        'transactions': _transactions.map((t) => t.toJson()).toList(),
+      });
+      await prefs.setString(stateKey(childToken), payload);
+    } catch (e) {
+      debugPrint('TimeBankRepository: _saveCache error: $e');
+    }
+  }
+
+  void _applyStatePayload(Map<String, dynamic> data) {
+    if (data.containsKey('isEnabled')) {
+      _isEnabled = data['isEnabled'] as bool? ?? _isEnabled;
+    }
+    if (data.containsKey('isChildVisible')) {
+      _isChildVisible = data['isChildVisible'] as bool? ?? _isChildVisible;
+    }
+    if (data.containsKey('balance')) {
+      final parsedBalance = (data['balance'] as num?)?.toInt() ?? _balance;
+      _balance = parsedBalance < 0 ? 0 : parsedBalance;
+    }
+    if (data.containsKey('todayDeltaMinutes')) {
+      _todayDeltaMinutes =
+          (data['todayDeltaMinutes'] as num?)?.toInt() ?? _todayDeltaMinutes;
+    }
+    final rawTxs = data['transactions'];
+    if (rawTxs is List) {
+      _transactions
+        ..clear()
+        ..addAll(
+          rawTxs.whereType<Map>().map(
+                (e) => TransactionModel.fromFirestore(
+                  Map<String, dynamic>.from(e),
+                ),
+              ),
+        );
+    }
+    final rawTasks = data['tasks'];
+    if (rawTasks is List) {
+      _tasks
+        ..clear()
+        ..addAll(
+          rawTasks.whereType<Map>().map(
+                (e) => TaskModel.fromFirestore(Map<String, dynamic>.from(e)),
+              ),
+        );
+    }
+    final rawRewards = data['rewards'];
+    if (rawRewards is List) {
+      _rewards
+        ..clear()
+        ..addAll(
+          rawRewards.whereType<Map>().map(
+                (e) => RewardModel.fromFirestore(Map<String, dynamic>.from(e)),
+              ),
+        );
+    }
+    final rawClaims = data['claims'];
+    if (rawClaims is List) {
+      _claims
+        ..clear()
+        ..addAll(
+          rawClaims.whereType<Map>().map(
+                (e) => ClaimModel.fromFirestore(Map<String, dynamic>.from(e)),
+              ),
+        );
+    }
+  }
+
+  String _resolveHost(String? localIpAddress, String childToken) {
+    if (_discoveredIpAddress != null &&
+        _discoveredIpAddress!.isNotEmpty &&
+        (_activeChildToken == null || _activeChildToken == childToken)) {
+      return _discoveredIpAddress!;
+    }
+    if (localIpAddress != null && localIpAddress.isNotEmpty) {
+      return localIpAddress;
+    }
+    if (_localIpAddress != null && _localIpAddress!.isNotEmpty) {
+      return _localIpAddress!;
+    }
+    if (childToken == 'emulator') {
+      return '10.0.2.2';
+    }
+    if (childToken.contains('.')) {
+      return childToken;
+    }
+    return '10.0.2.2';
+  }
+
+  Future<void> _handleConnectionFailure(
+      String childToken, String failedHost) async {
+    if (_isDisposed || _isRediscovering) return;
+    _isRediscovering = true;
+    try {
+      final coordinator =
+          _rediscoveryCoordinator ?? DeviceRediscoveryCoordinator.instance;
+      final newIp = await coordinator.rediscoverOnUnreachable(
+        deviceId: _deviceId,
+        token: childToken,
+        failedIp: failedHost,
+        hasExplicitConfig:
+            _rediscoveryCoordinator != null || _pairingRepository != null,
+        client: _httpClient,
+        pairingRepository: _pairingRepository,
+      );
+      if (newIp != null && newIp.isNotEmpty && !_isDisposed) {
+        _discoveredIpAddress = newIp;
+        _localIpAddress = newIp;
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint('TimeBankRepository: rediscovery error: $e');
+    } finally {
+      _isRediscovering = false;
+    }
+  }
+
+  Future<void> subscribeToDevice(
+    String childToken, {
+    String? localIpAddress,
+    String? deviceId,
+    DeviceRediscoveryCoordinator? rediscoveryCoordinator,
+    PairingRepository? pairingRepository,
+  }) async {
+    if (_activeChildToken != childToken) {
+      _discoveredIpAddress = null;
+    }
+    _activeChildToken = childToken;
+    if (localIpAddress != null && localIpAddress.isNotEmpty) {
+      _localIpAddress = localIpAddress;
+    }
+    if (deviceId != null) {
+      _deviceId = deviceId;
+    }
+    if (rediscoveryCoordinator != null) {
+      _rediscoveryCoordinator = rediscoveryCoordinator;
+    }
+    if (pairingRepository != null) {
+      _pairingRepository = pairingRepository;
+    }
+    _attachCoordinatorListener();
+
+    await _loadCache(childToken);
+    unawaited(fetchState(childToken, localIpAddress: localIpAddress));
+
+    _pollingTimer?.cancel();
+    _pollingTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => fetchState(
+        childToken,
+        localIpAddress: _discoveredIpAddress ?? localIpAddress,
+      ),
+    );
+  }
+
+  void stopPolling() {
+    _pollingTimer?.cancel();
+    _pollingTimer = null;
   }
 
   void unsubscribe() {
+    stopPolling();
     _balance = 0;
+    _todayDeltaMinutes = 0;
     _transactions.clear();
     _tasks.clear();
     _rewards.clear();
     _claims.clear();
   }
 
-  Future<void> awardCoins(String childToken, int amount, String description, String emoji) async {
-    _balance += amount;
+  @override
+  void dispose() {
+    _isDisposed = true;
+    stopPolling();
+    if (_attachedCoordinator != null && _ipUpdatedListener != null) {
+      _attachedCoordinator!.removeOnIpUpdatedListener(_ipUpdatedListener!);
+    }
+    super.dispose();
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_isDisposed) {
+      super.notifyListeners();
+    }
+  }
+
+  Future<bool> fetchState(
+    String childToken, {
+    String? localIpAddress,
+  }) async {
+    final host = _resolveHost(localIpAddress, childToken);
+    try {
+      final url = Uri.parse('http://$host:8085/time_bank/state');
+      final client = _httpClient;
+      final response = client != null
+          ? await client
+              .get(url, headers: {'X-Buddy-Token': childToken})
+              .timeout(const Duration(seconds: 3))
+          : await http
+              .get(url, headers: {'X-Buddy-Token': childToken})
+              .timeout(const Duration(seconds: 3));
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+        if (decoded is Map<String, dynamic>) {
+          final statePayload = decoded['state'] is Map<String, dynamic>
+              ? decoded['state'] as Map<String, dynamic>
+              : decoded;
+          _applyStatePayload(statePayload);
+          notifyListeners();
+          await _saveCache(childToken);
+          return true;
+        }
+      }
+    } catch (e) {
+      debugPrint('TimeBankRepository: fetchState error: $e');
+      unawaited(_handleConnectionFailure(childToken, host));
+    }
+    return false;
+  }
+
+  Future<bool> awardCoins(
+    String childToken,
+    int amount,
+    String description,
+    String emoji, {
+    String? categoryId,
+    String? localIpAddress,
+  }) {
+    return adjustTimeCoins(
+      childToken,
+      amount,
+      description,
+      emoji,
+      categoryId: categoryId,
+      localIpAddress: localIpAddress,
+    );
+  }
+
+  Future<bool> adjustTimeCoins(
+    String childToken,
+    int amount,
+    String description,
+    String emoji, {
+    String? categoryId,
+    String? localIpAddress,
+  }) async {
+    if (amount == 0) return false;
+    final nextBalance = _balance + amount;
+    _balance = nextBalance < 0 ? 0 : nextBalance;
+    _todayDeltaMinutes += amount;
     final now = DateTime.now();
     final tx = TransactionModel(
       id: const Uuid().v4(),
       timestamp: now,
-      type: 'MANUAL_AWARD',
+      type: amount >= 0 ? 'MANUAL_AWARD' : 'MANUAL_DEDUCT',
       amount: amount,
       description: description,
       emoji: emoji,
       date: now.toIso8601String().split('T')[0],
+      categoryId: categoryId,
     );
     _transactions.insert(0, tx);
     notifyListeners();
+    await _saveCache(childToken);
+
+    final host = _resolveHost(localIpAddress, childToken);
+    try {
+      final url = Uri.parse('http://$host:8085/time_bank/adjust');
+      final payload = jsonEncode({
+        'amount': amount,
+        'description': description,
+        'emoji': emoji,
+        'categoryId': ?categoryId,
+      });
+
+      final client = _httpClient;
+      final response = client != null
+          ? await client
+              .post(
+                url,
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-Buddy-Token': childToken,
+                },
+                body: payload,
+              )
+              .timeout(const Duration(seconds: 3))
+          : await http
+              .post(
+                url,
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-Buddy-Token': childToken,
+                },
+                body: payload,
+              )
+              .timeout(const Duration(seconds: 3));
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        try {
+          final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+          if (decoded is Map<String, dynamic>) {
+            final statePayload = decoded['state'] is Map<String, dynamic>
+                ? decoded['state'] as Map<String, dynamic>
+                : decoded;
+            if (statePayload.containsKey('balance') ||
+                statePayload.containsKey('todayDeltaMinutes') ||
+                statePayload.containsKey('transactions')) {
+              _applyStatePayload(statePayload);
+              notifyListeners();
+            }
+          }
+        } catch (_) {}
+        await _saveCache(childToken);
+        return true;
+      }
+    } catch (e) {
+      debugPrint('TimeBankRepository: adjustTimeCoins error: $e');
+      unawaited(_handleConnectionFailure(childToken, host));
+    }
+    return false;
   }
 
-  Future<void> createTask(String childToken, String title, String emoji, int reward, bool hasDuration, int durationMinutes) async {
+  Future<void> createTask(
+    String childToken,
+    String title,
+    String emoji,
+    int reward,
+    bool hasDuration,
+    int durationMinutes,
+  ) async {
     final task = TaskModel(
       id: const Uuid().v4(),
       title: title,
@@ -261,7 +704,12 @@ class TimeBankRepository extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> createReward(String childToken, String title, String emoji, int cost) async {
+  Future<void> createReward(
+    String childToken,
+    String title,
+    String emoji,
+    int cost,
+  ) async {
     final reward = RewardModel(
       id: const Uuid().v4(),
       title: title,
@@ -297,13 +745,69 @@ class TimeBankRepository extends ChangeNotifier {
     }
   }
 
-  Future<void> setTimeBankEnabled(String childToken, bool enabled) async {
-    _isEnabled = enabled;
-    notifyListeners();
+  Future<bool> _syncSettings(
+    String childToken, {
+    String? localIpAddress,
+  }) async {
+    await _saveCache(childToken);
+    final host = _resolveHost(localIpAddress, childToken);
+    try {
+      final url = Uri.parse('http://$host:8085/time_bank/settings');
+      final payload = jsonEncode({
+        'isEnabled': _isEnabled,
+        'isChildVisible': _isChildVisible,
+      });
+
+      final client = _httpClient;
+      final response = client != null
+          ? await client
+              .post(
+                url,
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-Buddy-Token': childToken,
+                },
+                body: payload,
+              )
+              .timeout(const Duration(seconds: 3))
+          : await http
+              .post(
+                url,
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-Buddy-Token': childToken,
+                },
+                body: payload,
+              )
+              .timeout(const Duration(seconds: 3));
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return true;
+      }
+    } catch (e) {
+      debugPrint('TimeBankRepository: settings sync error: $e');
+      unawaited(_handleConnectionFailure(childToken, host));
+    }
+    return false;
   }
 
-  Future<void> setChildVisible(String childToken, bool visible) async {
+  Future<bool> setTimeBankEnabled(
+    String childToken,
+    bool enabled, {
+    String? localIpAddress,
+  }) {
+    _isEnabled = enabled;
+    notifyListeners();
+    return _syncSettings(childToken, localIpAddress: localIpAddress);
+  }
+
+  Future<bool> setChildVisible(
+    String childToken,
+    bool visible, {
+    String? localIpAddress,
+  }) {
     _isChildVisible = visible;
     notifyListeners();
+    return _syncSettings(childToken, localIpAddress: localIpAddress);
   }
 }

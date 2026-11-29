@@ -1,0 +1,695 @@
+package com.familylink.buddy.child.ui
+
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.familylink.buddy.child.R
+import com.familylink.buddy.child.data.TimeBankState
+import com.familylink.buddy.child.data.TimeBankTransaction
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+
+val SLICE_PALETTE = listOf(
+    Color(0xFF38BDF8), // Sky Blue
+    Color(0xFFA855F7), // Purple
+    Color(0xFFF59E0B), // Amber
+    Color(0xFFEC4899), // Pink
+    Color(0xFF6366F1), // Indigo
+    Color(0xFFFB923C), // Orange
+    Color(0xFF2DD4BF)  // Cyan
+)
+
+val REMAINING_SLICE_COLOR = Color(0xFF10B981)
+val DEPLETED_RING_COLOR = Color(0xFFEF4444)
+
+data class SharedPoolSlice(
+    val packageName: String,
+    val appName: String,
+    val usedMinutes: Int,
+    val appCapMinutes: Int,
+    val color: Color
+)
+
+@Composable
+fun SharedPoolPieChartCard(
+    poolTitle: String,
+    baseMinutes: Int,
+    timeBankDeltaMinutes: Int,
+    effectiveTotalMinutes: Int,
+    remainingMinutes: Int,
+    slices: List<SharedPoolSlice>,
+    modifier: Modifier = Modifier
+) {
+    val safeEffective = effectiveTotalMinutes.coerceAtLeast(0)
+    val safeRemaining = remainingMinutes.coerceAtLeast(0)
+    val centerNumberColor = when {
+        safeRemaining <= 0 -> DEPLETED_RING_COLOR
+        safeRemaining <= 5 -> Color(0xFFF59E0B)
+        else -> Color(0xFF66FCF1)
+    }
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF161F28)),
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = Color(0xFF45A29E).copy(alpha = 0.25f)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Card Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = poolTitle,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+
+                if (timeBankDeltaMinutes != 0) {
+                    val isPositive = timeBankDeltaMinutes > 0
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isPositive) {
+                            Color(0xFF10B981).copy(alpha = 0.2f)
+                        } else {
+                            Color(0xFFEF4444).copy(alpha = 0.2f)
+                        }
+                    ) {
+                        Text(
+                            text = if (isPositive) "+${timeBankDeltaMinutes}m" else "${timeBankDeltaMinutes}m",
+                            color = if (isPositive) Color(0xFF34D399) else Color(0xFFF87171),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // Donut Chart with Center Callout
+            Box(
+                modifier = Modifier.size(196.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokeWidth = 26.dp.toPx()
+                    val diameter = size.minDimension - strokeWidth
+                    val topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
+                    val arcSize = Size(diameter, diameter)
+
+                    // Background track
+                    drawArc(
+                        color = Color(0xFF1E293B),
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokeWidth)
+                    )
+
+                    val activeSlices = slices.filter { it.usedMinutes > 0 }
+                    val totalSliceUnits = (activeSlices.sumOf { it.usedMinutes } + safeRemaining).toFloat()
+
+                    if (safeEffective <= 0 || (safeRemaining <= 0 && activeSlices.isEmpty())) {
+                        drawArc(
+                            color = DEPLETED_RING_COLOR,
+                            startAngle = -90f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = strokeWidth)
+                        )
+                    } else if (totalSliceUnits > 0f) {
+                        val segmentCount = activeSlices.size + (if (safeRemaining > 0) 1 else 0)
+                        val gapAngle = if (segmentCount > 1) 2.5f else 0f
+                        val usableDegrees = 360f - (gapAngle * segmentCount)
+                        var currentStart = -90f
+
+                        activeSlices.forEach { slice ->
+                            val sweep = (slice.usedMinutes.toFloat() / totalSliceUnits) * usableDegrees
+                            if (sweep > 0.5f) {
+                                drawArc(
+                                    color = slice.color,
+                                    startAngle = currentStart,
+                                    sweepAngle = sweep,
+                                    useCenter = false,
+                                    topLeft = topLeft,
+                                    size = arcSize,
+                                    style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+                                )
+                            }
+                            currentStart += sweep + gapAngle
+                        }
+
+                        if (safeRemaining > 0) {
+                            val remSweep = (safeRemaining.toFloat() / totalSliceUnits) * usableDegrees
+                            if (remSweep > 0.5f) {
+                                drawArc(
+                                    color = REMAINING_SLICE_COLOR,
+                                    startAngle = currentStart,
+                                    sweepAngle = remSweep,
+                                    useCenter = false,
+                                    topLeft = topLeft,
+                                    size = arcSize,
+                                    style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Bold Center Callout
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 24.dp)
+                ) {
+                    Text(
+                        text = "${safeRemaining}m",
+                        fontSize = 34.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = centerNumberColor
+                    )
+                    Text(
+                        text = if (safeRemaining > 0) {
+                            stringResource(R.string.chart_left_label)
+                        } else {
+                            stringResource(R.string.chart_limit_reached)
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (safeRemaining > 0) Color(0xFFC5C6C7) else DEPLETED_RING_COLOR,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Base + Time Bank = Effective Total Subtitle
+            val breakdownText = if (timeBankDeltaMinutes != 0) {
+                val deltaFormatted = if (timeBankDeltaMinutes > 0) {
+                    "+ ${timeBankDeltaMinutes}m"
+                } else {
+                    "- ${abs(timeBankDeltaMinutes)}m"
+                }
+                stringResource(R.string.chart_pool_breakdown, baseMinutes, deltaFormatted, safeEffective)
+            } else {
+                stringResource(R.string.chart_pool_base_only, safeEffective)
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xFF0B0C10).copy(alpha = 0.7f)
+            ) {
+                Text(
+                    text = breakdownText,
+                    fontSize = 12.sp,
+                    color = Color(0xFFCBD5E1),
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Legend Chips
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                slices.filter { it.usedMinutes > 0 }.forEach { slice ->
+                    LegendChip(
+                        color = slice.color,
+                        label = "${slice.appName} (${slice.usedMinutes}m)"
+                    )
+                }
+                LegendChip(
+                    color = REMAINING_SLICE_COLOR,
+                    label = stringResource(R.string.chart_remaining_legend, safeRemaining)
+                )
+            }
+
+            // Per-App Progress Cards
+            if (slices.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(16.dp))
+                HorizontalDivider(color = Color(0xFF1E293B))
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    slices.forEach { slice ->
+                        AppSliceProgressCard(
+                            slice = slice,
+                            poolRemainingMinutes = safeRemaining,
+                            poolEffectiveMinutes = safeEffective
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LegendChip(color: Color, label: String) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color(0xFF1F2833))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            color = Color(0xFFE2E8F0),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun AppSliceProgressCard(
+    slice: SharedPoolSlice,
+    poolRemainingMinutes: Int,
+    poolEffectiveMinutes: Int
+) {
+    val hasIndividualCap = slice.appCapMinutes > 0
+    val isAppCapReached = hasIndividualCap && slice.usedMinutes >= slice.appCapMinutes
+    val isPoolExhausted = poolRemainingMinutes <= 0
+    val effectiveLeft = if (hasIndividualCap) {
+        minOf((slice.appCapMinutes - slice.usedMinutes).coerceAtLeast(0), poolRemainingMinutes)
+    } else {
+        poolRemainingMinutes
+    }
+
+    val progressFraction = when {
+        hasIndividualCap && slice.appCapMinutes > 0 ->
+            (slice.usedMinutes.toFloat() / slice.appCapMinutes.toFloat()).coerceIn(0f, 1f)
+        poolEffectiveMinutes > 0 ->
+            (slice.usedMinutes.toFloat() / poolEffectiveMinutes.toFloat()).coerceIn(0f, 1f)
+        else -> 0f
+    }
+
+    val barColor = if (isAppCapReached || isPoolExhausted) DEPLETED_RING_COLOR else slice.color
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0xFF1F2833)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(barColor)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = slice.appName,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isAppCapReached || isPoolExhausted) {
+                        DEPLETED_RING_COLOR.copy(alpha = 0.2f)
+                    } else {
+                        Color(0xFF10B981).copy(alpha = 0.15f)
+                    }
+                ) {
+                    Text(
+                        text = when {
+                            isAppCapReached -> stringResource(R.string.chart_app_cap_reached)
+                            isPoolExhausted -> stringResource(R.string.chart_limit_reached)
+                            else -> stringResource(R.string.chart_app_left_badge, effectiveLeft)
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isAppCapReached || isPoolExhausted) Color(0xFFF87171) else Color(0xFF34D399),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Text(
+                text = if (hasIndividualCap) {
+                    stringResource(R.string.chart_app_cap_progress, slice.usedMinutes, slice.appCapMinutes)
+                } else {
+                    stringResource(R.string.chart_app_pool_progress, slice.usedMinutes)
+                },
+                fontSize = 12.sp,
+                color = Color(0xFF94A3B8)
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color(0xFF0F172A))
+            ) {
+                if (progressFraction > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progressFraction)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(barColor)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun EmptyLimitsReadyCard(modifier: Modifier = Modifier) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF161F28)),
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = Color(0xFF45A29E).copy(alpha = 0.25f)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(text = "✨", fontSize = 36.sp)
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = stringResource(R.string.dashboard_empty_title),
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF66FCF1)
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.dashboard_empty_desc),
+                fontSize = 13.sp,
+                color = Color(0xFFC5C6C7),
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+fun TimeBankImpactCard(
+    timeBankState: TimeBankState,
+    todayDeltaMinutes: Int,
+    baseLimitMinutes: Int,
+    effectiveLimitMinutes: Int,
+    transactions: List<TimeBankTransaction>,
+    onCoinTap: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var coinRotation by remember { mutableStateOf(0f) }
+    val rotationAnim by animateFloatAsState(
+        targetValue = coinRotation,
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "coinRotation"
+    )
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF161F28)),
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = Color(0xFFF59E0B).copy(alpha = 0.25f)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.time_bank_card_title),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+
+                val deltaBg = when {
+                    todayDeltaMinutes > 0 -> Color(0xFF10B981).copy(alpha = 0.2f)
+                    todayDeltaMinutes < 0 -> Color(0xFFEF4444).copy(alpha = 0.2f)
+                    else -> Color(0xFF334155).copy(alpha = 0.5f)
+                }
+                val deltaFg = when {
+                    todayDeltaMinutes > 0 -> Color(0xFF34D399)
+                    todayDeltaMinutes < 0 -> Color(0xFFF87171)
+                    else -> Color(0xFF94A3B8)
+                }
+                val deltaLabel = when {
+                    todayDeltaMinutes > 0 -> stringResource(R.string.time_bank_today_plus, todayDeltaMinutes)
+                    todayDeltaMinutes < 0 -> stringResource(R.string.time_bank_today_minus, todayDeltaMinutes)
+                    else -> stringResource(R.string.time_bank_today_zero)
+                }
+
+                Surface(shape = RoundedCornerShape(12.dp), color = deltaBg) {
+                    Text(
+                        text = deltaLabel,
+                        color = deltaFg,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Spin-on-tap Time Coin Balance Circle
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .rotate(rotationAnim)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(Color(0xFFF59E0B), Color(0xFFD97706))
+                            ),
+                            shape = CircleShape
+                        )
+                        .clickable {
+                            coinRotation += 360f
+                            onCoinTap()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "${timeBankState.balance}",
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = stringResource(R.string.time_bank_coins_label),
+                            fontSize = 10.sp,
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(14.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    if (baseLimitMinutes > 0) {
+                        val sign = if (todayDeltaMinutes >= 0) "+" else "-"
+                        Text(
+                            text = stringResource(
+                                R.string.time_bank_formula,
+                                baseLimitMinutes,
+                                sign,
+                                abs(todayDeltaMinutes),
+                                effectiveLimitMinutes
+                            ),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFE2E8F0)
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.time_bank_welcome),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFE2E8F0)
+                        )
+                    }
+
+                    if (timeBankState.balance in 1..5) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.time_bank_low_coins, timeBankState.balance),
+                            color = Color(0xFFF87171),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+            HorizontalDivider(color = Color(0xFF1E293B))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = stringResource(R.string.time_bank_recent_title),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF66FCF1)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            val recent = transactions.take(5)
+            if (recent.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.time_bank_no_history),
+                    fontSize = 12.sp,
+                    color = Color(0xFF94A3B8)
+                )
+            } else {
+                val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+                val defaultBonus = stringResource(R.string.time_bank_default_bonus)
+                val defaultDeduct = stringResource(R.string.time_bank_default_deduct)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    recent.forEach { tx ->
+                        val isPositive = tx.amount >= 0
+                        val timeText = if (tx.timestamp > 0L) timeFmt.format(Date(tx.timestamp)) else tx.date
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF1F2833))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(text = tx.emoji.ifBlank { if (isPositive) "⏳" else "⚠️" }, fontSize = 18.sp)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        text = tx.description.ifBlank { if (isPositive) defaultBonus else defaultDeduct },
+                                        fontSize = 13.sp,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (timeText.isNotBlank()) {
+                                        Text(
+                                            text = if (tx.date.isNotBlank() && tx.timestamp > 0L) "${tx.date} · $timeText" else timeText,
+                                            fontSize = 10.sp,
+                                            color = Color(0xFF94A3B8)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isPositive) "↑ +${tx.amount}m" else "↓ ${tx.amount}m",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isPositive) Color(0xFF34D399) else Color(0xFFF87171)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
