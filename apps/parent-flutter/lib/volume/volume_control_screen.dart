@@ -15,6 +15,7 @@ import '../app_limits/app_limits_screen.dart';
 import '../time_bank/time_bank_screen.dart';
 import '../comms/calls_screen.dart';
 import '../comms/chats_screen.dart';
+import '../alarm_clock/alarm_clock_screen.dart';
 import '../updater/p2p_updater_service.dart';
 import '../updater/updater_service.dart';
 import '../l10n/app_strings.dart';
@@ -557,20 +558,24 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
             ),
             const SizedBox(width: 10),
 
-            // 4. WLAN-Update
+            // 4. Kid Alarm Clock
             Expanded(
               child: _buildQuickActionCard(
-                icon: Icons.wifi_protected_setup_rounded,
-                label: strings.quickActionUpdate,
-                accentColor: const Color(0xFF10B981),
+                key: const ValueKey('action_alarm_clock_button'),
+                icon: Icons.alarm_rounded,
+                label: strings.quickActionAlarmClock,
+                accentColor: const Color(0xFFF97316),
                 onTap: () {
                   final effectiveIp = (repo.localIpAddress != null && repo.localIpAddress!.isNotEmpty)
                       ? repo.localIpAddress
                       : _currentDevice.localIpAddress;
-                  UpdaterService.showUpdateDialog(
-                    context,
-                    childIp: effectiveIp,
-                    onOpenManualP2p: () => _showP2PUpdateDialog(context, effectiveIp),
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => AlarmClockScreen(
+                        device: _currentDevice,
+                        localIpAddress: effectiveIp,
+                      ),
+                    ),
                   );
                 },
               ),
@@ -622,6 +627,29 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
                         localIpAddress: effectiveIp,
                       ),
                     ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            // 7. WLAN-Update (full-width)
+            Expanded(
+              child: _buildQuickActionCard(
+                icon: Icons.wifi_protected_setup_rounded,
+                label: strings.quickActionUpdate,
+                accentColor: const Color(0xFF10B981),
+                onTap: () {
+                  final effectiveIp = (repo.localIpAddress != null && repo.localIpAddress!.isNotEmpty)
+                      ? repo.localIpAddress
+                      : _currentDevice.localIpAddress;
+                  UpdaterService.showUpdateDialog(
+                    context,
+                    childIp: effectiveIp,
+                    onOpenManualP2p: () => _showP2PUpdateDialog(context, effectiveIp),
                   );
                 },
               ),

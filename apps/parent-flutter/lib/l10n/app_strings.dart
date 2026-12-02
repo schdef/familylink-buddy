@@ -196,6 +196,7 @@ abstract class AppStrings {
   String get quickActionUpdate;
   String get quickActionCalls;
   String get quickActionChats;
+  String get quickActionAlarmClock;
   String get mediaVolume;
   String get ringtoneVolume;
   String get alarmVolume;
@@ -594,6 +595,36 @@ abstract class AppStrings {
   String get noMessagesInChat;
   String get today;
   String get yesterday;
+
+  // ===========================================================================
+  // 11. KID ALARM CLOCK
+  // ===========================================================================
+  String get alarmClockTitle;
+  String get alarmSaved;
+  String get alarmSaveFailed;
+  String get alarmEnabledStatus;
+  String get alarmDisabledStatus;
+  String get alarmRingingStatus;
+  String get alarmEnabledDesc;
+  String get alarmDisabledDesc;
+  String get alarmRingingDesc;
+  String get stopAlarmNow;
+  String get alarmStopped;
+  String get alarmStopFailed;
+  String get enableAlarmClock;
+  String get enableAlarmClockDesc;
+  String get alarmTimeSection;
+  String get tapToChangeTime;
+  String get setAlarmTime;
+  String get alarmRepeatSection;
+  String get alarmOnce;
+  String get alarmLabelSection;
+  String get alarmLabelHint;
+  String get alarmVibrate;
+  String get alarmVibrateDesc;
+  String get alarmSnoozeSection;
+  String snoozeMinutesLabel(int minutes);
+  String nextAlarmAt(String time);
 }
 
 /// English localization implementation (Default).
@@ -776,6 +807,8 @@ class AppStringsEn extends AppStrings {
   String get quickActionCalls => 'Call History';
   @override
   String get quickActionChats => 'Chat Messages';
+  @override
+  String get quickActionAlarmClock => 'Kid Alarm';
   @override
   String get mediaVolume => 'Media volume';
   @override
@@ -1516,6 +1549,60 @@ class AppStringsEn extends AppStrings {
   String get today => 'Today';
   @override
   String get yesterday => 'Yesterday';
+
+  // 11. Kid Alarm Clock
+  @override
+  String get alarmClockTitle => 'Kid Alarm Clock';
+  @override
+  String get alarmSaved => 'Alarm settings saved!';
+  @override
+  String get alarmSaveFailed => 'Failed to save alarm settings.';
+  @override
+  String get alarmEnabledStatus => 'Alarm Active';
+  @override
+  String get alarmDisabledStatus => 'Alarm Disabled';
+  @override
+  String get alarmRingingStatus => 'Alarm Ringing Now!';
+  @override
+  String get alarmEnabledDesc => 'The child tablet will ring at the scheduled time.';
+  @override
+  String get alarmDisabledDesc => 'No alarm is currently scheduled on the tablet.';
+  @override
+  String get alarmRingingDesc => 'The alarm is currently ringing on the child tablet.';
+  @override
+  String get stopAlarmNow => 'Stop Alarm Now';
+  @override
+  String get alarmStopped => 'Alarm stopped.';
+  @override
+  String get alarmStopFailed => 'Failed to stop alarm.';
+  @override
+  String get enableAlarmClock => 'Enable Alarm Clock';
+  @override
+  String get enableAlarmClockDesc => 'Automatically wake up your child at the chosen time';
+  @override
+  String get alarmTimeSection => 'Wake-up Time';
+  @override
+  String get tapToChangeTime => 'Tap to change';
+  @override
+  String get setAlarmTime => 'Set alarm time';
+  @override
+  String get alarmRepeatSection => 'Repeat';
+  @override
+  String get alarmOnce => 'Once';
+  @override
+  String get alarmLabelSection => 'Alarm Label';
+  @override
+  String get alarmLabelHint => 'e.g. Wake up for school!';
+  @override
+  String get alarmVibrate => 'Vibrate';
+  @override
+  String get alarmVibrateDesc => 'Vibrate tablet while alarm rings';
+  @override
+  String get alarmSnoozeSection => 'Snooze Duration';
+  @override
+  String snoozeMinutesLabel(int minutes) => '$minutes min';
+  @override
+  String nextAlarmAt(String time) => 'Next alarm: $time';
 }
 
 /// German localization implementation.
@@ -1698,6 +1785,8 @@ class AppStringsDe extends AppStrings {
   String get quickActionCalls => 'Anrufverlauf';
   @override
   String get quickActionChats => 'Chat-Nachrichten';
+  @override
+  String get quickActionAlarmClock => 'Kinder-Wecker';
   @override
   String get mediaVolume => 'Medien-Lautstärke';
   @override
@@ -2439,4 +2528,58 @@ class AppStringsDe extends AppStrings {
   String get today => 'Heute';
   @override
   String get yesterday => 'Gestern';
+
+  // 11. Kid Alarm Clock
+  @override
+  String get alarmClockTitle => 'Kinder-Wecker';
+  @override
+  String get alarmSaved => 'Wecker-Einstellungen gespeichert!';
+  @override
+  String get alarmSaveFailed => 'Speichern der Wecker-Einstellungen fehlgeschlagen.';
+  @override
+  String get alarmEnabledStatus => 'Wecker aktiv';
+  @override
+  String get alarmDisabledStatus => 'Wecker deaktiviert';
+  @override
+  String get alarmRingingStatus => 'Wecker klingelt gerade!';
+  @override
+  String get alarmEnabledDesc => 'Das Kinder-Tablet klingelt zur eingestellten Zeit.';
+  @override
+  String get alarmDisabledDesc => 'Auf dem Tablet ist derzeit kein Wecker aktiv.';
+  @override
+  String get alarmRingingDesc => 'Der Wecker klingelt gerade auf dem Kinder-Tablet.';
+  @override
+  String get stopAlarmNow => 'Wecker jetzt stoppen';
+  @override
+  String get alarmStopped => 'Wecker gestoppt.';
+  @override
+  String get alarmStopFailed => 'Wecker konnte nicht gestoppt werden.';
+  @override
+  String get enableAlarmClock => 'Wecker aktivieren';
+  @override
+  String get enableAlarmClockDesc => 'Kind automatisch zur gewählten Uhrzeit wecken';
+  @override
+  String get alarmTimeSection => 'Weckzeit';
+  @override
+  String get tapToChangeTime => 'Tippen zum Ändern';
+  @override
+  String get setAlarmTime => 'Weckzeit festlegen';
+  @override
+  String get alarmRepeatSection => 'Wiederholung';
+  @override
+  String get alarmOnce => 'Einmalig';
+  @override
+  String get alarmLabelSection => 'Wecker-Bezeichnung';
+  @override
+  String get alarmLabelHint => 'z. B. Aufstehen für die Schule!';
+  @override
+  String get alarmVibrate => 'Vibrieren';
+  @override
+  String get alarmVibrateDesc => 'Tablet während des Klingelns vibrieren lassen';
+  @override
+  String get alarmSnoozeSection => 'Schlummerdauer';
+  @override
+  String snoozeMinutesLabel(int minutes) => '$minutes Min.';
+  @override
+  String nextAlarmAt(String time) => 'Nächster Wecker: $time';
 }

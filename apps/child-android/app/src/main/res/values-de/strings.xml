@@ -305,4 +305,23 @@
     <string name="perm_name_a11y">Bedienungshilfe</string>
     <string name="perm_name_overlay">Einblendung</string>
     <string name="perm_name_usage">Nutzungsdaten</string>
+
+    <!-- Kid Alarm Clock Strings -->
+    <string name="kid_alarm_channel_name">Kinder-Wecker</string>
+    <string name="kid_alarm_channel_desc">Spielt den von den Eltern eingestellten Wecker ab.</string>
+    <string name="kid_alarm_default_label">Aufwachen!</string>
+    <string name="kid_alarm_notification_title">⏰ Wecker</string>
+    <string name="kid_alarm_btn_snooze">Schlummern (%1$d Min.)</string>
+    <string name="kid_alarm_btn_dismiss">Ausschalten</string>
+    <string name="kid_alarm_card_title">⏰ Wecker</string>
+    <string name="kid_alarm_once">Einmalig</string>
+    <string name="kid_alarm_every_day">Jeden Tag</string>
+    <string name="kid_alarm_school_days">Schultage</string>
+    <string name="kid_alarm_day_mon">Mo</string>
+    <string name="kid_alarm_day_tue">Di</string>
+    <string name="kid_alarm_day_wed">Mi</string>
+    <string name="kid_alarm_day_thu">Do</string>
+    <string name="kid_alarm_day_fri">Fr</string>
+    <string name="kid_alarm_day_sat">Sa</string>
+    <string name="kid_alarm_day_sun">So</string>
 </resources>

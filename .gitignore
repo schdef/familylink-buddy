@@ -44,6 +44,9 @@ GoogleService-Info.plist
 # Secrets, keys, and local environment configs
 local.properties
 **/local.properties
+keystore/
+key.properties
+**/key.properties
 *.jks
 *.keystore
 *.key

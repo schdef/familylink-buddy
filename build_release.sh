@@ -58,9 +58,33 @@ elif [ -d "/Applications/Android Studio.app/Contents/jbr/Contents/Home" ]; then
     export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 fi
 
+# Detect ANDROID_HOME / ANDROID_SDK_ROOT
+if [ -z "$ANDROID_HOME" ]; then
+    if [ -d "$HOME/Android/Sdk" ]; then
+        export ANDROID_HOME="$HOME/Android/Sdk"
+    elif [ -d "/home/stefanheintz/Android/Sdk" ]; then
+        export ANDROID_HOME="/home/stefanheintz/Android/Sdk"
+    fi
+fi
+if [ -n "$ANDROID_HOME" ] && [ -z "$ANDROID_SDK_ROOT" ]; then
+    export ANDROID_SDK_ROOT="$ANDROID_HOME"
+fi
+
 # Detect Flutter
-if ! command -v flutter &> /dev/null && [ -d "$HOME/flutter/bin" ]; then
-    export PATH="$HOME/flutter/bin:$PATH"
+if ! command -v flutter &> /dev/null; then
+    if [ -d "$HOME/flutter/bin" ]; then
+        export PATH="$HOME/flutter/bin:$PATH"
+    elif [ -d "/home/stefanheintz/flutter/bin" ]; then
+        export PATH="/home/stefanheintz/flutter/bin:$PATH"
+    fi
+fi
+
+# Release signing detection
+if [ -f "$ROOT_DIR/keystore/key.properties" ] || [ -n "$RELEASE_STORE_FILE" ]; then
+    export REQUIRE_RELEASE_SIGNING=true
+    echo "🔐 Release signing keystore detected (strict release signing enabled)"
+else
+    echo "⚠️ WARNING: No release keystore found (keystore/key.properties or RELEASE_STORE_FILE); builds will fall back to debug signing!"
 fi
 
 mkdir -p "$ROOT_DIR/build"
@@ -125,10 +149,41 @@ if [ "$BUILD_WEB" = true ]; then
     echo ""
 fi
 
-# 4. Print Output Summary
+# 4. Verify APK Signatures & Print Output Summary
 CHILD_APK="$ROOT_DIR/build/child-app-release.apk"
 PARENT_APK="$ROOT_DIR/build/parent-app-release.apk"
 WEB_DIR="$ROOT_DIR/build/parent-app-web"
+
+APKSIGNER_BIN=""
+if command -v apksigner &> /dev/null; then
+    APKSIGNER_BIN="apksigner"
+elif [ -n "$ANDROID_HOME" ] && [ -d "$ANDROID_HOME/build-tools" ]; then
+    APKSIGNER_BIN=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | sort | tail -n 1)
+fi
+
+CHILD_SHA256=""
+PARENT_SHA256=""
+
+print_apk_signature() {
+    local label="$1"
+    local apk_path="$2"
+    if [ -z "$APKSIGNER_BIN" ] || [ ! -f "$apk_path" ]; then
+        return
+    fi
+    local cert_info
+    cert_info=$("$APKSIGNER_BIN" verify --print-certs "$apk_path" 2>/dev/null || true)
+    local dn
+    dn=$(echo "$cert_info" | grep -m 1 "Signer #1 certificate DN:" | sed 's/.*Signer #1 certificate DN: //')
+    local sha256
+    sha256=$(echo "$cert_info" | grep -m 1 "Signer #1 certificate SHA-256 digest:" | sed 's/.*Signer #1 certificate SHA-256 digest: //')
+    echo "   🔑 $label Signer DN: ${dn:-unknown}"
+    echo "   🔑 $label SHA-256:   ${sha256:-unknown}"
+    if [ "$label" = "Child" ]; then
+        CHILD_SHA256="$sha256"
+    else
+        PARENT_SHA256="$sha256"
+    fi
+}
 
 echo "==========================================="
 echo "🎉 Compilation Complete! Artifact Summary:"
@@ -136,6 +191,7 @@ echo "==========================================="
 if [ "$BUILD_CHILD" = true ]; then
     if [ -f "$CHILD_APK" ]; then
         echo "📱 Child App Release APK: $CHILD_APK ($(du -sh "$CHILD_APK" | cut -f1))"
+        print_apk_signature "Child" "$CHILD_APK"
     else
         echo "⚠️ Child App APK not found at expected path: $CHILD_APK"
     fi
@@ -144,6 +200,7 @@ fi
 if [ "$BUILD_PARENT" = true ]; then
     if [ -f "$PARENT_APK" ]; then
         echo "👨‍👩‍👧‍👦 Parent App Release APK: $PARENT_APK ($(du -sh "$PARENT_APK" | cut -f1))"
+        print_apk_signature "Parent" "$PARENT_APK"
     else
         echo "⚠️ Parent App APK not found at expected path: $PARENT_APK"
     fi
@@ -157,3 +214,10 @@ if [ "$BUILD_WEB" = true ]; then
     fi
 fi
 echo "==========================================="
+
+if [ "$BUILD_CHILD" = true ] && [ "$BUILD_PARENT" = true ]; then
+    if [ -n "$CHILD_SHA256" ] && [ -n "$PARENT_SHA256" ] && [ "$CHILD_SHA256" != "$PARENT_SHA256" ]; then
+        echo "❌ ERROR: Child and Parent APK signing certificates do NOT match!"
+        exit 1
+    fi
+fi

@@ -5,6 +5,8 @@
     <!-- Foreground service permissions -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     
     <!-- Notification permission for Android 13+ -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -148,6 +150,35 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="com.familylink.buddy.child.ACTION_TRIGGER_BEDTIME" />
                 <action android:name="com.familylink.buddy.child.ACTION_TRIGGER_WAKEUP" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Kid Alarm Clock Activity, Service & Receiver -->
+        <activity
+            android:name=".service.KidAlarmActivity"
+            android:exported="false"
+            android:showOnLockScreen="true"
+            android:turnScreenOn="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+
+        <service
+            android:name=".service.KidAlarmService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <receiver
+            android:name=".service.AlarmClockReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="com.familylink.buddy.child.ACTION_TRIGGER_KID_ALARM" />
+                <action android:name="com.familylink.buddy.child.ACTION_SNOOZE_KID_ALARM" />
+                <action android:name="com.familylink.buddy.child.ACTION_DISMISS_KID_ALARM" />
             </intent-filter>
         </receiver>
 

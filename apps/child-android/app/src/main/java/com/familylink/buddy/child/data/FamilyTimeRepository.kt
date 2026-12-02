@@ -84,6 +84,25 @@ class FamilyTimeRepository(private val context: Context) {
             )
         }
 
+    val alarmClockConfig: Flow<AlarmClockConfig> = context.dataStore.data
+        .map { preferences ->
+            val rawDaysStr = preferences[KEY_ALARM_ACTIVE_DAYS]
+            val activeDays = when {
+                rawDaysStr == null -> listOf(1, 2, 3, 4, 5)
+                rawDaysStr.isBlank() -> emptyList()
+                else -> rawDaysStr.split(",").mapNotNull { it.trim().toIntOrNull() }
+            }
+            AlarmClockConfig(
+                isEnabled = preferences[KEY_ALARM_ENABLED] ?: false,
+                hour = preferences[KEY_ALARM_HOUR] ?: 7,
+                minute = preferences[KEY_ALARM_MINUTE] ?: 0,
+                activeDays = activeDays,
+                label = preferences[KEY_ALARM_LABEL] ?: "",
+                vibrate = preferences[KEY_ALARM_VIBRATE] ?: true,
+                snoozeMinutes = preferences[KEY_ALARM_SNOOZE_MINUTES] ?: 5
+            ).sanitized()
+        }
+
     val parentPin: Flow<String?> = context.dataStore.data
         .map { preferences -> preferences[KEY_PARENT_PIN] }
 
@@ -137,6 +156,25 @@ class FamilyTimeRepository(private val context: Context) {
             preferences[KEY_WAKEUP_MINUTE] = schedule.wakeupMinute
             preferences[KEY_BEDTIME_ACTIVE_DAYS] = schedule.activeDays.joinToString(",")
             preferences[KEY_BEDTIME_CURRENTLY_BLOCKED] = schedule.isCurrentlyBlocked
+        }
+    }
+
+    fun getAlarmClockConfigSync(): AlarmClockConfig {
+        return runBlocking {
+            alarmClockConfig.first()
+        }
+    }
+
+    suspend fun updateAlarmClockConfig(config: AlarmClockConfig) {
+        val sanitized = config.sanitized()
+        context.dataStore.edit { preferences ->
+            preferences[KEY_ALARM_ENABLED] = sanitized.isEnabled
+            preferences[KEY_ALARM_HOUR] = sanitized.hour
+            preferences[KEY_ALARM_MINUTE] = sanitized.minute
+            preferences[KEY_ALARM_ACTIVE_DAYS] = sanitized.activeDays.joinToString(",")
+            preferences[KEY_ALARM_LABEL] = sanitized.label
+            preferences[KEY_ALARM_VIBRATE] = sanitized.vibrate
+            preferences[KEY_ALARM_SNOOZE_MINUTES] = sanitized.snoozeMinutes
         }
     }
 
@@ -390,6 +428,14 @@ class FamilyTimeRepository(private val context: Context) {
         private val KEY_WAKEUP_MINUTE = intPreferencesKey("bedtime_wakeup_minute")
         private val KEY_BEDTIME_ACTIVE_DAYS = stringPreferencesKey("bedtime_active_days")
         private val KEY_BEDTIME_CURRENTLY_BLOCKED = booleanPreferencesKey("bedtime_currently_blocked")
+        // Kid Alarm Clock
+        private val KEY_ALARM_ENABLED = booleanPreferencesKey("alarm_clock_enabled")
+        private val KEY_ALARM_HOUR = intPreferencesKey("alarm_clock_hour")
+        private val KEY_ALARM_MINUTE = intPreferencesKey("alarm_clock_minute")
+        private val KEY_ALARM_ACTIVE_DAYS = stringPreferencesKey("alarm_clock_active_days")
+        private val KEY_ALARM_LABEL = stringPreferencesKey("alarm_clock_label")
+        private val KEY_ALARM_VIBRATE = booleanPreferencesKey("alarm_clock_vibrate")
+        private val KEY_ALARM_SNOOZE_MINUTES = intPreferencesKey("alarm_clock_snooze_minutes")
         private val KEY_PARENT_PIN = stringPreferencesKey("parent_pin")
         private val KEY_SETUP_COMPLETED = booleanPreferencesKey("setup_completed")
 

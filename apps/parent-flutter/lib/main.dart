@@ -9,6 +9,7 @@ import 'bedtime/bedtime_repository.dart';
 import 'screenshot/screenshot_repository.dart';
 import 'app_limits/app_limits_repository.dart';
 import 'comms/comms_repository.dart';
+import 'alarm_clock/alarm_clock_repository.dart';
 import 'l10n/app_strings.dart';
 
 void main() async {
@@ -24,6 +25,7 @@ void main() async {
         ChangeNotifierProvider(create: (_) => ScreenshotRepository()),
         ChangeNotifierProvider(create: (_) => AppLimitsRepository()),
         ChangeNotifierProvider(create: (_) => CommsRepository()),
+        ChangeNotifierProvider(create: (_) => AlarmClockRepository()),
       ],
       child: const FamilyLinkBuddyParentApp(),
     ),

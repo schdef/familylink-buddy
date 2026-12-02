@@ -15,6 +15,7 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.glance.appwidget.updateAll
 import com.familylink.buddy.child.BuildConfig
+import com.familylink.buddy.child.data.AlarmClockConfig
 import com.familylink.buddy.child.data.AppLimitsManager
 import com.familylink.buddy.child.data.AppRules
 import com.familylink.buddy.child.data.AudioPlaybackManager
@@ -221,6 +222,101 @@ class LocalHttpServer(
 
             return Pair(block, turnOn)
         }
+
+        fun parseSetAlarmRequest(
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String>,
+            existing: AlarmClockConfig = AlarmClockConfig()
+        ): AlarmClockConfig {
+            val isEnabled = when {
+                bodyJson?.has("isEnabled") == true && !bodyJson.isNull("isEnabled") ->
+                    bodyJson.optBoolean("isEnabled", existing.isEnabled)
+                bodyJson?.has("enabled") == true && !bodyJson.isNull("enabled") ->
+                    bodyJson.optBoolean("enabled", existing.isEnabled)
+                queryParams.containsKey("isEnabled") ->
+                    queryParams["isEnabled"].equals("true", ignoreCase = true) || queryParams["isEnabled"] == "1"
+                queryParams.containsKey("enabled") ->
+                    queryParams["enabled"].equals("true", ignoreCase = true) || queryParams["enabled"] == "1"
+                else -> existing.isEnabled
+            }
+
+            val hour = when {
+                bodyJson?.has("hour") == true && !bodyJson.isNull("hour") ->
+                    bodyJson.optInt("hour", existing.hour)
+                else -> queryParams["hour"]?.toIntOrNull() ?: existing.hour
+            }
+
+            val minute = when {
+                bodyJson?.has("minute") == true && !bodyJson.isNull("minute") ->
+                    bodyJson.optInt("minute", existing.minute)
+                else -> queryParams["minute"]?.toIntOrNull() ?: existing.minute
+            }
+
+            val activeDays = when {
+                bodyJson?.has("activeDays") == true && !bodyJson.isNull("activeDays") -> {
+                    val arr = bodyJson.optJSONArray("activeDays")
+                    if (arr != null) {
+                        (0 until arr.length()).mapNotNull { idx ->
+                            arr.optInt(idx, -1).takeIf { it in 1..7 }
+                        }
+                    } else {
+                        val str = bodyJson.optString("activeDays", "")
+                        if (str.isBlank()) emptyList()
+                        else str.split(",").mapNotNull { it.trim().toIntOrNull() }
+                    }
+                }
+                queryParams.containsKey("activeDays") -> {
+                    val str = queryParams["activeDays"].orEmpty()
+                    if (str.isBlank()) emptyList()
+                    else str.split(",").mapNotNull { it.trim().toIntOrNull() }
+                }
+                else -> existing.activeDays
+            }
+
+            val label = when {
+                bodyJson?.has("label") == true && !bodyJson.isNull("label") ->
+                    bodyJson.optString("label", "")
+                queryParams.containsKey("label") ->
+                    queryParams["label"].orEmpty()
+                else -> existing.label
+            }
+
+            val vibrate = parseBooleanParam(
+                bodyJson = bodyJson,
+                queryParams = queryParams,
+                keys = listOf("vibrate"),
+                defaultValue = existing.vibrate
+            )
+
+            val snoozeMinutes = when {
+                bodyJson?.has("snoozeMinutes") == true && !bodyJson.isNull("snoozeMinutes") ->
+                    bodyJson.optInt("snoozeMinutes", existing.snoozeMinutes)
+                else -> queryParams["snoozeMinutes"]?.toIntOrNull() ?: existing.snoozeMinutes
+            }
+
+            return AlarmClockConfig(
+                isEnabled = isEnabled,
+                hour = hour,
+                minute = minute,
+                activeDays = activeDays,
+                label = label,
+                vibrate = vibrate,
+                snoozeMinutes = snoozeMinutes
+            ).sanitized()
+        }
+
+        fun parseToggleAlarmRequest(
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String>,
+            currentEnabled: Boolean
+        ): Boolean {
+            return parseBooleanParam(
+                bodyJson = bodyJson,
+                queryParams = queryParams,
+                keys = listOf("enabled", "isEnabled"),
+                defaultValue = !currentEnabled
+            )
+        }
     }
 
     private var serverSocket: ServerSocket? = null
@@ -396,6 +492,26 @@ class LocalHttpServer(
                 handleSetSchedule(writer, queryParams, bodyJson)
             } else if (path == "/get_schedule") {
                 handleGetSchedule(writer)
+            } else if (path == "/get_alarm") {
+                handleGetAlarm(writer)
+            } else if (path == "/set_alarm") {
+                val bodyString = readBodyString(rawInput, contentLength)
+                val bodyJson = try {
+                    if (bodyString.isNotBlank()) JSONObject(bodyString) else null
+                } catch (e: Exception) {
+                    null
+                }
+                handleSetAlarm(writer, queryParams, bodyJson)
+            } else if (path == "/toggle_alarm") {
+                val bodyString = readBodyString(rawInput, contentLength)
+                val bodyJson = try {
+                    if (bodyString.isNotBlank()) JSONObject(bodyString) else null
+                } catch (e: Exception) {
+                    null
+                }
+                handleToggleAlarm(writer, queryParams, bodyJson)
+            } else if (path == "/stop_alarm") {
+                handleStopAlarm(writer)
             } else if (path == "/toggle_wifi") {
                 val bodyString = readBodyString(rawInput, contentLength)
                 val bodyJson = try {
@@ -944,6 +1060,80 @@ class LocalHttpServer(
         sendHttpResponse(writer, 200, "OK", responseJson.toString())
     }
 
+    private fun handleGetAlarm(writer: PrintWriter) {
+        val config = repository.getAlarmClockConfigSync()
+        val nextMillis = if (config.isEnabled) config.getNextTriggerMillis() else -1L
+        val responseJson = JSONObject().apply {
+            put("status", "success")
+            put(
+                "alarm",
+                config.copy(isRinging = KidAlarmService.isCurrentlyRinging).toJsonObject(nextMillis)
+            )
+        }
+        sendHttpResponse(writer, 200, "OK", responseJson.toString())
+    }
+
+    private fun handleSetAlarm(
+        writer: PrintWriter,
+        queryParams: Map<String, String>,
+        bodyJson: JSONObject?
+    ) {
+        val existing = repository.getAlarmClockConfigSync()
+        val incoming = parseSetAlarmRequest(bodyJson, queryParams, existing)
+        runBlocking {
+            repository.updateAlarmClockConfig(incoming)
+        }
+        val nextMillis = AlarmClockReceiver.scheduleOrCancel(context, incoming)
+        val responseJson = JSONObject().apply {
+            put("status", "success")
+            put(
+                "alarm",
+                incoming.copy(isRinging = KidAlarmService.isCurrentlyRinging).toJsonObject(nextMillis)
+            )
+        }
+        sendHttpResponse(writer, 200, "OK", responseJson.toString())
+    }
+
+    private fun handleToggleAlarm(
+        writer: PrintWriter,
+        queryParams: Map<String, String>,
+        bodyJson: JSONObject?
+    ) {
+        val existing = repository.getAlarmClockConfigSync()
+        val newEnabled = parseToggleAlarmRequest(bodyJson, queryParams, existing.isEnabled)
+        val updated = existing.copy(isEnabled = newEnabled)
+        runBlocking {
+            repository.updateAlarmClockConfig(updated)
+        }
+        val nextMillis = AlarmClockReceiver.scheduleOrCancel(context, updated)
+        val responseJson = JSONObject().apply {
+            put("status", "success")
+            put(
+                "alarm",
+                updated.copy(isRinging = KidAlarmService.isCurrentlyRinging).toJsonObject(nextMillis)
+            )
+        }
+        sendHttpResponse(writer, 200, "OK", responseJson.toString())
+    }
+
+    private fun handleStopAlarm(writer: PrintWriter) {
+        if (KidAlarmService.isCurrentlyRinging) {
+            try {
+                context.startService(KidAlarmService.createDismissIntent(context))
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed stopping KidAlarmService over LAN", e)
+            }
+        }
+        AlarmClockReceiver.cancelSnooze(context)
+        val config = repository.getAlarmClockConfigSync()
+        val nextMillis = if (config.isEnabled) config.getNextTriggerMillis() else -1L
+        val responseJson = JSONObject().apply {
+            put("status", "success")
+            put("alarm", config.copy(isRinging = false).toJsonObject(nextMillis))
+        }
+        sendHttpResponse(writer, 200, "OK", responseJson.toString())
+    }
+
     private fun handleToggleWifi(
         writer: PrintWriter,
         queryParams: Map<String, String>,
@@ -1453,6 +1643,7 @@ class LocalHttpServer(
         val deviceName = getDeviceName()
         val isMusicActive = AudioPlaybackManager.isMusicActive(context)
         val schedule = repository.getBedtimeScheduleSync()
+        val alarm = repository.getAlarmClockConfigSync()
         val responseJson = JSONObject().apply {
             put("status", "online")
             put("deviceId", deviceId)
@@ -1467,6 +1658,10 @@ class LocalHttpServer(
             }
             put("bedtimeEnabled", schedule.isEnabled)
             put("isBedtimeBlocked", schedule.isCurrentlyBlocked)
+            put("alarmEnabled", alarm.isEnabled)
+            put("alarmHour", alarm.hour)
+            put("alarmMinute", alarm.minute)
+            put("alarmRinging", KidAlarmService.isCurrentlyRinging)
         }
         sendHttpResponse(writer, 200, "OK", responseJson.toString())
     }

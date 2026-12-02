@@ -305,4 +305,23 @@
     <string name="perm_name_a11y">Accessibility</string>
     <string name="perm_name_overlay">Overlay</string>
     <string name="perm_name_usage">Usage Access</string>
+
+    <!-- Kid Alarm Clock Strings -->
+    <string name="kid_alarm_channel_name">Kid Alarm Clock</string>
+    <string name="kid_alarm_channel_desc">Plays the alarm clock configured by your parents.</string>
+    <string name="kid_alarm_default_label">Wake Up!</string>
+    <string name="kid_alarm_notification_title">⏰ Alarm Clock</string>
+    <string name="kid_alarm_btn_snooze">Snooze (%1$d min)</string>
+    <string name="kid_alarm_btn_dismiss">Dismiss</string>
+    <string name="kid_alarm_card_title">⏰ Alarm Clock</string>
+    <string name="kid_alarm_once">Once</string>
+    <string name="kid_alarm_every_day">Every day</string>
+    <string name="kid_alarm_school_days">School days</string>
+    <string name="kid_alarm_day_mon">Mon</string>
+    <string name="kid_alarm_day_tue">Tue</string>
+    <string name="kid_alarm_day_wed">Wed</string>
+    <string name="kid_alarm_day_thu">Thu</string>
+    <string name="kid_alarm_day_fri">Fri</string>
+    <string name="kid_alarm_day_sat">Sat</string>
+    <string name="kid_alarm_day_sun">Sun</string>
 </resources>

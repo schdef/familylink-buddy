@@ -45,6 +45,8 @@ import com.familylink.buddy.child.ui.ParentPinDialog
 import com.familylink.buddy.child.ui.ParentPinDialogMode
 import com.familylink.buddy.child.service.WifiAccessibilityHelperService
 import com.familylink.buddy.child.service.BedtimeScheduleReceiver
+import com.familylink.buddy.child.service.AlarmClockReceiver
+import com.familylink.buddy.child.data.AlarmClockConfig
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 
@@ -212,6 +214,12 @@ class MainActivity : ComponentActivity() {
             BedtimeScheduleReceiver.scheduleNextAlarms(applicationContext, schedule)
         }
 
+        // Ensure kid alarm clock is scheduled if enabled
+        lifecycleScopeLaunch {
+            val alarmConfig = repository.alarmClockConfig.first()
+            AlarmClockReceiver.scheduleOrCancel(applicationContext, alarmConfig)
+        }
+
         // Sync initial real state if AppLimitsManager already has categories configured
         lifecycleScopeLaunch {
             val manager = AppLimitsManager.getInstance(applicationContext)
@@ -344,6 +352,7 @@ class MainActivity : ComponentActivity() {
                     val volumeState by repository.volumeState.collectAsState(initial = VolumeState())
                     val timeBankState by repository.timeBankState.collectAsState(initial = TimeBankState())
                     val timeBankTransactions by repository.timeBankTransactions.collectAsState(initial = emptyList())
+                    val alarmConfig by repository.alarmClockConfig.collectAsState(initial = AlarmClockConfig())
 
                     val showConfetti = remember { mutableStateOf(false) }
                     val particles = remember { mutableStateListOf<Particle>() }
@@ -714,6 +723,12 @@ class MainActivity : ComponentActivity() {
                                     Spacer(modifier = Modifier.height(14.dp))
                                 }
 
+                                // Read-Only Kid Alarm Clock Card (tamper-proof: parent-managed only)
+                                if (alarmConfig.isEnabled) {
+                                    KidAlarmStatusCard(alarmConfig = alarmConfig)
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                }
+
                                 // Walkie-Talkie Comms Card (Clean & Kid-Friendly)
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
@@ -950,6 +965,75 @@ class MainActivity : ComponentActivity() {
             true
         } catch (e: PackageManager.NameNotFoundException) {
             false
+        }
+    }
+}
+
+@Composable
+private fun KidAlarmStatusCard(alarmConfig: AlarmClockConfig) {
+    val repeatSummary = when {
+        alarmConfig.activeDays.isEmpty() -> stringResource(R.string.kid_alarm_once)
+        alarmConfig.activeDays == listOf(1, 2, 3, 4, 5, 6, 7) -> stringResource(R.string.kid_alarm_every_day)
+        alarmConfig.activeDays == listOf(1, 2, 3, 4, 5) -> stringResource(R.string.kid_alarm_school_days)
+        else -> alarmConfig.activeDays.mapNotNull { day ->
+            when (day) {
+                1 -> stringResource(R.string.kid_alarm_day_mon)
+                2 -> stringResource(R.string.kid_alarm_day_tue)
+                3 -> stringResource(R.string.kid_alarm_day_wed)
+                4 -> stringResource(R.string.kid_alarm_day_thu)
+                5 -> stringResource(R.string.kid_alarm_day_fri)
+                6 -> stringResource(R.string.kid_alarm_day_sat)
+                7 -> stringResource(R.string.kid_alarm_day_sun)
+                else -> null
+            }
+        }.joinToString(", ")
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.kid_alarm_card_title),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = repeatSummary,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+                if (alarmConfig.label.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = alarmConfig.label,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = alarmConfig.formattedTime(),
+                fontSize = 28.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary
+            )
         }
     }
 }
