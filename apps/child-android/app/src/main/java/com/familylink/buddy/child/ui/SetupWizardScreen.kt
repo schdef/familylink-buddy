@@ -110,6 +110,12 @@ fun SetupWizardScreen(
             NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
         )
     }
+    var canScheduleExactAlarms by remember {
+        mutableStateOf(SetupGuideHelper.canScheduleExactAlarms(context))
+    }
+    var canUseFullScreenIntent by remember {
+        mutableStateOf(SetupGuideHelper.canUseFullScreenIntent(context))
+    }
 
     // Refresh states when returning from Android system settings
     DisposableEffect(lifecycleOwner) {
@@ -122,6 +128,8 @@ fun SetupWizardScreen(
                 isCallLogGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED &&
                         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
                 isNotificationListenerActive = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+                canScheduleExactAlarms = SetupGuideHelper.canScheduleExactAlarms(context)
+                canUseFullScreenIntent = SetupGuideHelper.canUseFullScreenIntent(context)
                 if (!SetupStateDetector.isAndroid13OrHigher()) {
                     isRestrictedSettingsUnlocked = true
                 }
@@ -692,6 +700,129 @@ fun SetupWizardScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = if (isNotificationListenerActive) Color.Black else Color.White
                             )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // ==========================================
+            // Alarm Clock Reliability Card
+            // ==========================================
+            val isAlarmReady = canScheduleExactAlarms && canUseFullScreenIntent
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF1F2833))
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(if (isAlarmReady) Color(0xFF10B981) else Color(0xFFF59E0B)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isAlarmReady) "✓" else "⏰",
+                                fontSize = 15.sp
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.wizard_alarm_title),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = if (isAlarmReady) {
+                                    stringResource(R.string.wizard_alarm_active)
+                                } else {
+                                    stringResource(R.string.wizard_alarm_inactive)
+                                },
+                                fontSize = 12.sp,
+                                color = if (isAlarmReady) Color(0xFF10B981) else Color(0xFFF59E0B)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = stringResource(R.string.wizard_alarm_desc),
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                        color = Color(0xFFCBD5E1)
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!canScheduleExactAlarms) {
+                            Button(
+                                onClick = {
+                                    WifiAccessibilityHelperService.unlockAntiTamper()
+                                    SetupGuideHelper.openExactAlarmSettings(context)
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF45A29E))
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.wizard_alarm_btn_exact),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                        if (!canUseFullScreenIntent) {
+                            Button(
+                                onClick = {
+                                    WifiAccessibilityHelperService.unlockAntiTamper()
+                                    SetupGuideHelper.openFullScreenIntentSettings(context)
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF45A29E))
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.wizard_alarm_btn_fullscreen),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                        if (isAlarmReady) {
+                            Button(
+                                onClick = {},
+                                enabled = false,
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF10B981),
+                                    disabledContainerColor = Color(0xFF10B981).copy(alpha = 0.85f),
+                                    disabledContentColor = Color.Black
+                                )
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.wizard_alarm_btn_granted),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.Black
+                                )
+                            }
                         }
                     }
                 }

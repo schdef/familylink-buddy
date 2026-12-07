@@ -92,10 +92,13 @@ data class AlarmClockConfig(
     }
 
     /**
-     * Serializes this configuration and [nextTriggerMillis] into a JSONObject matching the LAN API.
+     * Serializes this configuration, [nextTriggerMillis], and runtime permission flags
+     * into a JSONObject matching the LAN API.
      */
     fun toJsonObject(
-        nextTriggerMillis: Long = if (isEnabled) getNextTriggerMillis() else -1L
+        nextTriggerMillis: Long = if (isEnabled) getNextTriggerMillis() else -1L,
+        canScheduleExactAlarms: Boolean = true,
+        canUseFullScreenIntent: Boolean = true
     ): JSONObject {
         val daysArray = JSONArray()
         activeDays.forEach { daysArray.put(it) }
@@ -109,6 +112,8 @@ data class AlarmClockConfig(
             put("snoozeMinutes", snoozeMinutes)
             put("isRinging", isRinging)
             put("nextTriggerMillis", nextTriggerMillis)
+            put("canScheduleExactAlarms", canScheduleExactAlarms)
+            put("canUseFullScreenIntent", canUseFullScreenIntent)
         }
     }
 
@@ -116,9 +121,15 @@ data class AlarmClockConfig(
      * Serializes this configuration into a JSON string.
      */
     fun toJson(
-        nextTriggerMillis: Long = if (isEnabled) getNextTriggerMillis() else -1L
+        nextTriggerMillis: Long = if (isEnabled) getNextTriggerMillis() else -1L,
+        canScheduleExactAlarms: Boolean = true,
+        canUseFullScreenIntent: Boolean = true
     ): String {
-        return toJsonObject(nextTriggerMillis).toString()
+        return toJsonObject(
+            nextTriggerMillis = nextTriggerMillis,
+            canScheduleExactAlarms = canScheduleExactAlarms,
+            canUseFullScreenIntent = canUseFullScreenIntent
+        ).toString()
     }
 
     companion object {

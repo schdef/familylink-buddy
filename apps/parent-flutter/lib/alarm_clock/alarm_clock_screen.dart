@@ -244,6 +244,10 @@ class _AlarmClockScreenState extends State<AlarmClockScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _buildLiveStatusCard(context, config),
+                  if (!config.canScheduleExactAlarms || !config.canUseFullScreenIntent) ...[
+                    const SizedBox(height: 16),
+                    _buildPermissionWarningCard(context, config),
+                  ],
                   const SizedBox(height: 16),
                   _buildMasterSwitchCard(context, config),
                   const SizedBox(height: 16),
@@ -258,6 +262,64 @@ class _AlarmClockScreenState extends State<AlarmClockScreen> {
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildPermissionWarningCard(BuildContext context, AlarmClockConfig config) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final strings = context.strings;
+
+    final descriptions = <String>[
+      if (!config.canScheduleExactAlarms) strings.alarmExactPermissionMissingDesc,
+      if (!config.canUseFullScreenIntent) strings.alarmFullScreenPermissionMissingDesc,
+    ];
+
+    return Container(
+      key: const Key('alarm_permission_warning_card'),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colorScheme.errorContainer,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colorScheme.error.withValues(alpha: 0.5)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            Icons.warning_amber_rounded,
+            color: colorScheme.onErrorContainer,
+            size: 24,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  strings.alarmPermissionWarningTitle,
+                  style: TextStyle(
+                    color: colorScheme.onErrorContainer,
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                for (int i = 0; i < descriptions.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 6),
+                  Text(
+                    descriptions[i],
+                    style: TextStyle(
+                      color: colorScheme.onErrorContainer,
+                      fontSize: 13,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

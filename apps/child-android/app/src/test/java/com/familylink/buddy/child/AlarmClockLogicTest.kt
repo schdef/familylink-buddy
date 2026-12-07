@@ -311,10 +311,34 @@ class AlarmClockLogicTest {
         assertTrue(AlarmClockReceiver.isRescheduleAction(Intent.ACTION_BOOT_COMPLETED))
         assertTrue(AlarmClockReceiver.isRescheduleAction(AlarmClockReceiver.ACTION_MY_PACKAGE_REPLACED))
         assertTrue(AlarmClockReceiver.isRescheduleAction(AlarmClockReceiver.ACTION_QUICKBOOT_POWERON))
+        assertTrue(
+            AlarmClockReceiver.isRescheduleAction(
+                AlarmClockReceiver.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
+            )
+        )
+        assertTrue(AlarmClockReceiver.isRescheduleAction(AlarmClockReceiver.ACTION_TIME_CHANGED))
+        assertTrue(AlarmClockReceiver.isRescheduleAction(AlarmClockReceiver.ACTION_TIMEZONE_CHANGED))
 
         assertFalse(AlarmClockReceiver.isRescheduleAction(null))
         assertFalse(AlarmClockReceiver.isRescheduleAction(""))
         assertFalse(AlarmClockReceiver.isRescheduleAction(AlarmClockReceiver.ACTION_TRIGGER_KID_ALARM))
         assertFalse(AlarmClockReceiver.isRescheduleAction(AlarmClockReceiver.ACTION_SNOOZE_KID_ALARM))
+    }
+
+    @Test
+    fun testToJsonObjectIncludesPermissionFlags() {
+        val config = AlarmClockConfig(isEnabled = true, hour = 6, minute = 40)
+
+        val defaultObj = config.toJsonObject(nextTriggerMillis = 123456L)
+        assertTrue(defaultObj.getBoolean("canScheduleExactAlarms"))
+        assertTrue(defaultObj.getBoolean("canUseFullScreenIntent"))
+
+        val restrictedObj = config.toJsonObject(
+            nextTriggerMillis = 123456L,
+            canScheduleExactAlarms = false,
+            canUseFullScreenIntent = false
+        )
+        assertFalse(restrictedObj.getBoolean("canScheduleExactAlarms"))
+        assertFalse(restrictedObj.getBoolean("canUseFullScreenIntent"))
     }
 }

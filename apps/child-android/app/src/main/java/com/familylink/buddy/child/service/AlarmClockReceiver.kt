@@ -108,18 +108,25 @@ class AlarmClockReceiver : BroadcastReceiver() {
         const val ACTION_DISMISS_KID_ALARM = "com.familylink.buddy.child.ACTION_DISMISS_KID_ALARM"
         const val ACTION_QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
         const val ACTION_MY_PACKAGE_REPLACED = "android.intent.action.MY_PACKAGE_REPLACED"
+        const val ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED =
+            "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
+        const val ACTION_TIME_CHANGED = "android.intent.action.TIME_SET"
+        const val ACTION_TIMEZONE_CHANGED = "android.intent.action.TIMEZONE_CHANGED"
 
         const val REQUEST_CODE_KID_ALARM = 3001
         const val REQUEST_CODE_KID_ALARM_SNOZE = 3002
 
         /**
-         * Returns true if [action] represents a system boot or app update broadcast
-         * that requires re-registering pending alarms.
+         * Returns true if [action] represents a system boot, app update, exact-alarm permission,
+         * or clock/timezone broadcast that requires re-registering pending alarms.
          */
         fun isRescheduleAction(action: String?): Boolean {
             return action == Intent.ACTION_BOOT_COMPLETED ||
                 action == ACTION_MY_PACKAGE_REPLACED ||
-                action == ACTION_QUICKBOOT_POWERON
+                action == ACTION_QUICKBOOT_POWERON ||
+                action == ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED ||
+                action == ACTION_TIME_CHANGED ||
+                action == ACTION_TIMEZONE_CHANGED
         }
 
         /**
@@ -266,7 +273,11 @@ class AlarmClockReceiver : BroadcastReceiver() {
                     opPendingIntent
                 )
             } catch (sec: SecurityException) {
-                Log.w(TAG, "setAlarmClock denied, falling back to exact/inexact idle alarm", sec)
+                Log.e(
+                    TAG,
+                    "Exact alarm permission denied for setAlarmClock; falling back to Doze-throttled alarm (may delay in sleep mode)",
+                    sec
+                )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
                     alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, opPendingIntent)
                 } else {

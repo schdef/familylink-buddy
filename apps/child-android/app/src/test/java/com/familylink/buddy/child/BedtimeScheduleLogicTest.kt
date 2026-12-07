@@ -318,6 +318,13 @@ class BedtimeScheduleLogicTest {
         assertTrue(BedtimeScheduleReceiver.isRescheduleAction(Intent.ACTION_MY_PACKAGE_REPLACED))
         assertTrue(BedtimeScheduleReceiver.isRescheduleAction(BedtimeScheduleReceiver.ACTION_MY_PACKAGE_REPLACED))
         assertTrue(BedtimeScheduleReceiver.isRescheduleAction(BedtimeScheduleReceiver.ACTION_QUICKBOOT_POWERON))
+        assertTrue(
+            BedtimeScheduleReceiver.isRescheduleAction(
+                BedtimeScheduleReceiver.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
+            )
+        )
+        assertTrue(BedtimeScheduleReceiver.isRescheduleAction(BedtimeScheduleReceiver.ACTION_TIME_CHANGED))
+        assertTrue(BedtimeScheduleReceiver.isRescheduleAction(BedtimeScheduleReceiver.ACTION_TIMEZONE_CHANGED))
 
         assertFalse(BedtimeScheduleReceiver.isRescheduleAction(BedtimeScheduleReceiver.ACTION_TRIGGER_BEDTIME))
         assertFalse(BedtimeScheduleReceiver.isRescheduleAction(BedtimeScheduleReceiver.ACTION_TRIGGER_WAKEUP))

@@ -625,6 +625,9 @@ abstract class AppStrings {
   String get alarmSnoozeSection;
   String snoozeMinutesLabel(int minutes);
   String nextAlarmAt(String time);
+  String get alarmPermissionWarningTitle;
+  String get alarmExactPermissionMissingDesc;
+  String get alarmFullScreenPermissionMissingDesc;
 }
 
 /// English localization implementation (Default).
@@ -1603,6 +1606,14 @@ class AppStringsEn extends AppStrings {
   String snoozeMinutesLabel(int minutes) => '$minutes min';
   @override
   String nextAlarmAt(String time) => 'Next alarm: $time';
+  @override
+  String get alarmPermissionWarningTitle => 'Alarm permission missing on tablet';
+  @override
+  String get alarmExactPermissionMissingDesc =>
+      'Exact alarms are not allowed on the child tablet. The alarm may ring late while the device is asleep. Open the Setup Wizard on the tablet to grant "Alarms & reminders".';
+  @override
+  String get alarmFullScreenPermissionMissingDesc =>
+      'Full-screen alarm display is disabled on the child tablet. Open the Setup Wizard on the tablet to allow full-screen notifications so the alarm wakes the screen.';
 }
 
 /// German localization implementation.
@@ -2582,4 +2593,12 @@ class AppStringsDe extends AppStrings {
   String snoozeMinutesLabel(int minutes) => '$minutes Min.';
   @override
   String nextAlarmAt(String time) => 'Nächster Wecker: $time';
+  @override
+  String get alarmPermissionWarningTitle => 'Wecker-Berechtigung auf dem Tablet fehlt';
+  @override
+  String get alarmExactPermissionMissingDesc =>
+      'Exakte Wecker sind auf dem Kinder-Tablet nicht erlaubt. Der Wecker kann im Ruhemodus verspätet klingeln. Öffne den Einrichtungsassistenten auf dem Tablet und erlaube „Wecker & Erinnerungen“.' ;
+  @override
+  String get alarmFullScreenPermissionMissingDesc =>
+      'Die Vollbild-Weckeranzeige ist auf dem Kinder-Tablet deaktiviert. Öffne den Einrichtungsassistenten auf dem Tablet und erlaube Vollbild-Benachrichtigungen, damit der Bildschirm aufwacht.';
 }

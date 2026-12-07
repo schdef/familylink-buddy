@@ -100,11 +100,18 @@ class BedtimeScheduleReceiver : BroadcastReceiver() {
         const val ACTION_TRIGGER_WAKEUP = "com.familylink.buddy.child.ACTION_TRIGGER_WAKEUP"
         const val ACTION_QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
         const val ACTION_MY_PACKAGE_REPLACED = "android.intent.action.MY_PACKAGE_REPLACED"
+        const val ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED =
+            "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
+        const val ACTION_TIME_CHANGED = "android.intent.action.TIME_SET"
+        const val ACTION_TIMEZONE_CHANGED = "android.intent.action.TIMEZONE_CHANGED"
 
         fun isRescheduleAction(action: String?): Boolean {
             return action == Intent.ACTION_BOOT_COMPLETED ||
                     action == Intent.ACTION_MY_PACKAGE_REPLACED ||
-                    action == ACTION_QUICKBOOT_POWERON
+                    action == ACTION_QUICKBOOT_POWERON ||
+                    action == ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED ||
+                    action == ACTION_TIME_CHANGED ||
+                    action == ACTION_TIMEZONE_CHANGED
         }
 
         const val REQUEST_CODE_BEDTIME = 2001

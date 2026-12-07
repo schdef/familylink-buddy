@@ -1,5 +1,6 @@
 package com.familylink.buddy.child.ui
 
+import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.ClipboardManager
 import android.content.ClipData
@@ -189,6 +190,78 @@ object SetupGuideHelper {
                 Toast.makeText(context, context.getString(R.string.setup_toast_dnd_err), Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    /**
+     * Checks if the app is permitted to schedule exact wakeup alarms.
+     */
+    fun canScheduleExactAlarms(context: Context): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                alarmManager?.canScheduleExactAlarms() == true
+            } else {
+                true
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error checking exact alarm permission", e)
+            false
+        }
+    }
+
+    /**
+     * Checks if the app can show full-screen alarm notifications over the lock screen (Android 14+).
+     */
+    fun canUseFullScreenIntent(context: Context): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                notificationManager?.canUseFullScreenIntent() == true
+            } else {
+                true
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error checking full-screen intent permission", e)
+            false
+        }
+    }
+
+    /**
+     * Opens system Exact Alarm ("Alarms & reminders") permission settings on Android 12+.
+     */
+    fun openExactAlarmSettings(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                context.startActivity(intent)
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to open exact alarm settings, falling back to app details", e)
+            }
+        }
+        openAppDetailsSettings(context)
+    }
+
+    /**
+     * Opens system Full-Screen Intent permission settings on Android 14+.
+     */
+    fun openFullScreenIntentSettings(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                context.startActivity(intent)
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to open full-screen intent settings, falling back to app details", e)
+            }
+        }
+        openAppDetailsSettings(context)
     }
 
     /**

@@ -324,4 +324,13 @@
     <string name="kid_alarm_day_fri">Fri</string>
     <string name="kid_alarm_day_sat">Sat</string>
     <string name="kid_alarm_day_sun">Sun</string>
+
+    <!-- Wizard Alarm Reliability Strings -->
+    <string name="wizard_alarm_title">Alarm Clock Reliability</string>
+    <string name="wizard_alarm_active">Exact wakeup &amp; lock-screen display ready</string>
+    <string name="wizard_alarm_inactive">Permission missing — alarm may be delayed in sleep mode</string>
+    <string name="wizard_alarm_desc">Allows the Kid Alarm Clock to wake the tablet out of deep sleep on the exact minute and display over the lock screen.</string>
+    <string name="wizard_alarm_btn_granted">Ready</string>
+    <string name="wizard_alarm_btn_exact">Allow Exact Alarms</string>
+    <string name="wizard_alarm_btn_fullscreen">Allow Full-Screen</string>
 </resources>

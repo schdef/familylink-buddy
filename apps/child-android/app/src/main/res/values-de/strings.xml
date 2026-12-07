@@ -324,4 +324,13 @@
     <string name="kid_alarm_day_fri">Fr</string>
     <string name="kid_alarm_day_sat">Sa</string>
     <string name="kid_alarm_day_sun">So</string>
+
+    <!-- Wizard Alarm Reliability Strings -->
+    <string name="wizard_alarm_title">Wecker-Zuverlässigkeit</string>
+    <string name="wizard_alarm_active">Exaktes Aufwecken &amp; Sperrbildschirm bereit</string>
+    <string name="wizard_alarm_inactive">Berechtigung fehlt — Wecker kann im Ruhemodus verzögert sein</string>
+    <string name="wizard_alarm_desc">Ermöglicht dem Kinder-Wecker, das Tablet minutengenau aus dem Ruhemodus zu wecken und auf dem Sperrbildschirm anzuzeigen.</string>
+    <string name="wizard_alarm_btn_granted">Bereit</string>
+    <string name="wizard_alarm_btn_exact">Exakte Wecker erlauben</string>
+    <string name="wizard_alarm_btn_fullscreen">Vollbild erlauben</string>
 </resources>

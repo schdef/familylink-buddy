@@ -43,6 +43,8 @@ void main() {
       expect(config.snoozeMinutes, 5);
       expect(config.isRinging, isFalse);
       expect(config.nextTriggerMillis, -1);
+      expect(config.canScheduleExactAlarms, isTrue);
+      expect(config.canUseFullScreenIntent, isTrue);
       expect(config.timeFormatted, '07:00');
       expect(config.isRepeating, isTrue);
       expect(config.isDayActive(1), isTrue);
@@ -570,6 +572,115 @@ void main() {
 
       expect(find.byType(AlarmClockScreen), findsOneWidget);
       expect(find.text('Kid Alarm Clock'), findsOneWidget);
+    });
+  });
+
+  group('Alarm Permission Warning Tests', () {
+    test('fromJson defaults permission flags to true and preserves false values', () {
+      final legacy = AlarmClockConfig.fromJson(const {'isEnabled': true, 'hour': 6, 'minute': 40});
+      expect(legacy.canScheduleExactAlarms, isTrue);
+      expect(legacy.canUseFullScreenIntent, isTrue);
+
+      final restricted = AlarmClockConfig.fromJson(const {
+        'isEnabled': true,
+        'hour': 6,
+        'minute': 40,
+        'canScheduleExactAlarms': false,
+        'canUseFullScreenIntent': false,
+      });
+      expect(restricted.canScheduleExactAlarms, isFalse);
+      expect(restricted.canUseFullScreenIntent, isFalse);
+      expect(restricted.toJson()['canScheduleExactAlarms'], isFalse);
+      expect(restricted.toJson()['canUseFullScreenIntent'], isFalse);
+
+      final restored = restricted.copyWith(canScheduleExactAlarms: true);
+      expect(restored.canScheduleExactAlarms, isTrue);
+      expect(restored.canUseFullScreenIntent, isFalse);
+      expect(restored, isNot(equals(restricted)));
+    });
+
+    testWidgets('hides permission warning card when both permissions are granted', (tester) async {
+      final repo = AlarmClockRepository(
+        httpClient: MockClient((request) async {
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'alarm': const AlarmClockConfig(
+                isEnabled: true,
+                hour: 6,
+                minute: 40,
+                canScheduleExactAlarms: true,
+                canUseFullScreenIntent: true,
+              ).toJson(),
+            }),
+            200,
+          );
+        }),
+      );
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AlarmClockRepository>.value(
+          value: repo,
+          child: MaterialApp(
+            home: AlarmClockScreen(device: testDevice),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('alarm_permission_warning_card')), findsNothing);
+    });
+
+    testWidgets('shows localized permission warning card when permissions are missing (EN & DE)', (tester) async {
+      final repo = AlarmClockRepository(
+        httpClient: MockClient((request) async {
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'alarm': const AlarmClockConfig(
+                isEnabled: true,
+                hour: 6,
+                minute: 40,
+                canScheduleExactAlarms: false,
+                canUseFullScreenIntent: false,
+              ).toJson(),
+            }),
+            200,
+          );
+        }),
+      );
+
+      AppStrings.manualLocale = const Locale('en');
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AlarmClockRepository>.value(
+          value: repo,
+          child: MaterialApp(
+            home: AlarmClockScreen(device: testDevice),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('alarm_permission_warning_card')), findsOneWidget);
+      expect(find.text('Alarm permission missing on tablet'), findsOneWidget);
+      expect(find.textContaining('Exact alarms are not allowed'), findsOneWidget);
+      expect(find.textContaining('Full-screen alarm display is disabled'), findsOneWidget);
+
+      AppStrings.manualLocale = const Locale('de');
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AlarmClockRepository>.value(
+          value: repo,
+          child: MaterialApp(
+            home: AlarmClockScreen(device: testDevice),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('alarm_permission_warning_card')), findsOneWidget);
+      expect(find.text('Wecker-Berechtigung auf dem Tablet fehlt'), findsOneWidget);
+      expect(find.textContaining('Exakte Wecker sind auf dem Kinder-Tablet nicht erlaubt'), findsOneWidget);
+      expect(find.textContaining('Die Vollbild-Weckeranzeige ist auf dem Kinder-Tablet deaktiviert'), findsOneWidget);
     });
   });
 }

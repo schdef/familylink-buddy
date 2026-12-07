@@ -36,6 +36,7 @@ class KidAlarmService : Service() {
     private var mediaPlayer: MediaPlayer? = null
     private var vibrator: Vibrator? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var screenWakeLock: PowerManager.WakeLock? = null
     private val safetyHandler = Handler(Looper.getMainLooper())
     private val autoStopRunnable = Runnable {
         Log.i(TAG, "10-minute safety timeout reached; stopping KidAlarmService")
@@ -141,17 +142,35 @@ class KidAlarmService : Service() {
     }
 
     private fun acquireWakeLock() {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
         try {
-            if (wakeLock?.isHeld == true) return
-            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
-            wakeLock = pm.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK,
-                "FamilyLinkBuddy:KidAlarmServiceLock"
-            ).apply {
-                acquire(11 * 60 * 1000L)
+            if (wakeLock?.isHeld != true) {
+                wakeLock = pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "FamilyLinkBuddy:KidAlarmServiceLock"
+                ).apply {
+                    acquire(11 * 60 * 1000L)
+                }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Could not acquire WakeLock", e)
+            Log.w(TAG, "Could not acquire partial WakeLock", e)
+        }
+
+        // Briefly wake the display alongside setTurnScreenOn/fullScreenIntent when emerging from Deep Doze.
+        try {
+            if (screenWakeLock?.isHeld != true) {
+                @Suppress("DEPRECATION")
+                screenWakeLock = pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                        PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                        PowerManager.ON_AFTER_RELEASE,
+                    "FamilyLinkBuddy:KidAlarmScreenWakeLock"
+                ).apply {
+                    acquire(10_000L)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not acquire screen wakeup WakeLock", e)
         }
     }
 
@@ -323,6 +342,13 @@ class KidAlarmService : Service() {
             }
         } catch (_: Exception) {}
         wakeLock = null
+
+        try {
+            if (screenWakeLock?.isHeld == true) {
+                screenWakeLock?.release()
+            }
+        } catch (_: Exception) {}
+        screenWakeLock = null
 
         sendBroadcast(
             Intent(ACTION_ALARM_STOPPED_BROADCAST).apply {

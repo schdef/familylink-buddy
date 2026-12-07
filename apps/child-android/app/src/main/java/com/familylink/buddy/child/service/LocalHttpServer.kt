@@ -34,6 +34,7 @@ import com.familylink.buddy.child.data.UpdateManager
 import com.familylink.buddy.child.data.VolumeState
 import com.familylink.buddy.child.data.WifiAction
 import com.familylink.buddy.child.data.toJsonArray
+import com.familylink.buddy.child.ui.SetupGuideHelper
 import com.familylink.buddy.child.widget.FamilyBuddyWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1060,15 +1061,20 @@ class LocalHttpServer(
         sendHttpResponse(writer, 200, "OK", responseJson.toString())
     }
 
+    private fun buildAlarmPayload(config: AlarmClockConfig, nextMillis: Long, isRinging: Boolean): JSONObject {
+        return config.copy(isRinging = isRinging).toJsonObject(
+            nextTriggerMillis = nextMillis,
+            canScheduleExactAlarms = SetupGuideHelper.canScheduleExactAlarms(context),
+            canUseFullScreenIntent = SetupGuideHelper.canUseFullScreenIntent(context)
+        )
+    }
+
     private fun handleGetAlarm(writer: PrintWriter) {
         val config = repository.getAlarmClockConfigSync()
         val nextMillis = if (config.isEnabled) config.getNextTriggerMillis() else -1L
         val responseJson = JSONObject().apply {
             put("status", "success")
-            put(
-                "alarm",
-                config.copy(isRinging = KidAlarmService.isCurrentlyRinging).toJsonObject(nextMillis)
-            )
+            put("alarm", buildAlarmPayload(config, nextMillis, KidAlarmService.isCurrentlyRinging))
         }
         sendHttpResponse(writer, 200, "OK", responseJson.toString())
     }
@@ -1086,10 +1092,7 @@ class LocalHttpServer(
         val nextMillis = AlarmClockReceiver.scheduleOrCancel(context, incoming)
         val responseJson = JSONObject().apply {
             put("status", "success")
-            put(
-                "alarm",
-                incoming.copy(isRinging = KidAlarmService.isCurrentlyRinging).toJsonObject(nextMillis)
-            )
+            put("alarm", buildAlarmPayload(incoming, nextMillis, KidAlarmService.isCurrentlyRinging))
         }
         sendHttpResponse(writer, 200, "OK", responseJson.toString())
     }
@@ -1108,10 +1111,7 @@ class LocalHttpServer(
         val nextMillis = AlarmClockReceiver.scheduleOrCancel(context, updated)
         val responseJson = JSONObject().apply {
             put("status", "success")
-            put(
-                "alarm",
-                updated.copy(isRinging = KidAlarmService.isCurrentlyRinging).toJsonObject(nextMillis)
-            )
+            put("alarm", buildAlarmPayload(updated, nextMillis, KidAlarmService.isCurrentlyRinging))
         }
         sendHttpResponse(writer, 200, "OK", responseJson.toString())
     }
@@ -1129,7 +1129,7 @@ class LocalHttpServer(
         val nextMillis = if (config.isEnabled) config.getNextTriggerMillis() else -1L
         val responseJson = JSONObject().apply {
             put("status", "success")
-            put("alarm", config.copy(isRinging = false).toJsonObject(nextMillis))
+            put("alarm", buildAlarmPayload(config, nextMillis, isRinging = false))
         }
         sendHttpResponse(writer, 200, "OK", responseJson.toString())
     }

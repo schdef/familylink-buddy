@@ -13,6 +13,8 @@ class AlarmClockConfig {
   final int snoozeMinutes;
   final bool isRinging;
   final int nextTriggerMillis;
+  final bool canScheduleExactAlarms;
+  final bool canUseFullScreenIntent;
 
   const AlarmClockConfig({
     this.isEnabled = false,
@@ -24,6 +26,8 @@ class AlarmClockConfig {
     this.snoozeMinutes = 5,
     this.isRinging = false,
     this.nextTriggerMillis = -1,
+    this.canScheduleExactAlarms = true,
+    this.canUseFullScreenIntent = true,
   });
 
   /// Formatted wake-up time representation, e.g. "07:00".
@@ -56,6 +60,8 @@ class AlarmClockConfig {
       'snoozeMinutes': snoozeMinutes,
       'isRinging': isRinging,
       'nextTriggerMillis': nextTriggerMillis,
+      'canScheduleExactAlarms': canScheduleExactAlarms,
+      'canUseFullScreenIntent': canUseFullScreenIntent,
     };
   }
 
@@ -83,6 +89,8 @@ class AlarmClockConfig {
       snoozeMinutes: parsedSnooze,
       isRinging: json['isRinging'] as bool? ?? false,
       nextTriggerMillis: (json['nextTriggerMillis'] as num?)?.toInt() ?? -1,
+      canScheduleExactAlarms: json['canScheduleExactAlarms'] as bool? ?? true,
+      canUseFullScreenIntent: json['canUseFullScreenIntent'] as bool? ?? true,
     );
   }
 
@@ -96,6 +104,8 @@ class AlarmClockConfig {
     int? snoozeMinutes,
     bool? isRinging,
     int? nextTriggerMillis,
+    bool? canScheduleExactAlarms,
+    bool? canUseFullScreenIntent,
   }) {
     return AlarmClockConfig(
       isEnabled: isEnabled ?? this.isEnabled,
@@ -107,6 +117,8 @@ class AlarmClockConfig {
       snoozeMinutes: snoozeMinutes ?? this.snoozeMinutes,
       isRinging: isRinging ?? this.isRinging,
       nextTriggerMillis: nextTriggerMillis ?? this.nextTriggerMillis,
+      canScheduleExactAlarms: canScheduleExactAlarms ?? this.canScheduleExactAlarms,
+      canUseFullScreenIntent: canUseFullScreenIntent ?? this.canUseFullScreenIntent,
     );
   }
 
@@ -123,7 +135,9 @@ class AlarmClockConfig {
           vibrate == other.vibrate &&
           snoozeMinutes == other.snoozeMinutes &&
           isRinging == other.isRinging &&
-          nextTriggerMillis == other.nextTriggerMillis;
+          nextTriggerMillis == other.nextTriggerMillis &&
+          canScheduleExactAlarms == other.canScheduleExactAlarms &&
+          canUseFullScreenIntent == other.canUseFullScreenIntent;
 
   @override
   int get hashCode =>
@@ -135,10 +149,12 @@ class AlarmClockConfig {
       vibrate.hashCode ^
       snoozeMinutes.hashCode ^
       isRinging.hashCode ^
-      nextTriggerMillis.hashCode;
+      nextTriggerMillis.hashCode ^
+      canScheduleExactAlarms.hashCode ^
+      canUseFullScreenIntent.hashCode;
 
   @override
   String toString() {
-    return 'AlarmClockConfig(enabled: $isEnabled, time: $timeFormatted, days: $activeDays, label: "$label", vibrate: $vibrate, snooze: $snoozeMinutes, ringing: $isRinging)';
+    return 'AlarmClockConfig(enabled: $isEnabled, time: $timeFormatted, days: $activeDays, label: "$label", vibrate: $vibrate, snooze: $snoozeMinutes, ringing: $isRinging, exact: $canScheduleExactAlarms, fullScreen: $canUseFullScreenIntent)';
   }
 }

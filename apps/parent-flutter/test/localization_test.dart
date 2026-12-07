@@ -244,5 +244,19 @@ void main() {
       expect(find.text('Bedtime & Wi-Fi'), findsOneWidget);
       expect(find.text('Time Bank'), findsOneWidget);
     });
+
+    test('Kid Alarm permission warning strings are localized in EN and DE', () {
+      final en = AppStrings.getStrings('en');
+      final de = AppStrings.getStrings('de');
+
+      expect(en.alarmPermissionWarningTitle, isNotEmpty);
+      expect(en.alarmExactPermissionMissingDesc, contains('Exact alarms'));
+      expect(en.alarmFullScreenPermissionMissingDesc, contains('Full-screen'));
+
+      expect(de.alarmPermissionWarningTitle, isNotEmpty);
+      expect(de.alarmExactPermissionMissingDesc, contains('Exakte Wecker'));
+      expect(de.alarmFullScreenPermissionMissingDesc, contains('Vollbild'));
+      expect(de.alarmPermissionWarningTitle, isNot(equals(en.alarmPermissionWarningTitle)));
+    });
   });
 }
