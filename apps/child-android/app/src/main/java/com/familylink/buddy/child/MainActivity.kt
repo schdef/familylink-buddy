@@ -25,7 +25,9 @@ import com.familylink.buddy.child.data.AccessibilityAutoRecovery
 import com.familylink.buddy.child.data.AppLimitsManager
 import com.familylink.buddy.child.data.AppUsage
 import com.familylink.buddy.child.data.TimeBankHelper
-import com.familylink.buddy.child.data.UpdateManager
+import com.familylink.buddy.child.ui.InAppUpdateDialogs
+import com.familylink.buddy.child.ui.checkForAppUpdates
+import com.familylink.buddy.child.ui.rememberInAppUpdateUiState
 import com.familylink.buddy.child.ui.EmptyLimitsReadyCard
 import com.familylink.buddy.child.ui.ParentMenuScreen
 import com.familylink.buddy.child.ui.SLICE_PALETTE
@@ -58,7 +60,6 @@ import android.content.Context
 import android.media.AudioManager
 import android.content.ClipboardManager
 import android.content.ClipData
-import android.widget.Toast
 import com.familylink.buddy.child.data.VolumeState
 import androidx.compose.ui.graphics.asImageBitmap
 import com.familylink.buddy.child.data.QrCodeGenerator
@@ -80,12 +81,6 @@ import com.familylink.buddy.child.data.BonusTask
 import com.familylink.buddy.child.data.RewardItem
 import com.familylink.buddy.child.data.RewardClaim
 import kotlinx.coroutines.delay
-import java.net.URL
-import java.net.HttpURLConnection
-import java.io.FileOutputStream
-import java.io.File
-import androidx.core.content.FileProvider
-import kotlinx.coroutines.Dispatchers
 
 
 
@@ -243,110 +238,7 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     val scope = rememberCoroutineScope()
-
-                    // In-App Auto-Updater State
-                    var isCheckingUpdate by remember { mutableStateOf(false) }
-                    var showUpdateDialog by remember { mutableStateOf(false) }
-                    var updateDownloadUrl by remember { mutableStateOf("") }
-                    var updateVersionName by remember { mutableStateOf("") }
-                    var downloadProgress by remember { mutableStateOf(-1f) }
-                    var showUpToDateDialog by remember { mutableStateOf(false) }
-                    var updateInfoMessage by remember { mutableStateOf("") }
-
-                    if (showUpdateDialog) {
-                        AlertDialog(
-                            onDismissRequest = { if (downloadProgress < 0f) showUpdateDialog = false },
-                            title = {
-                                Text(
-                                    text = stringResource(R.string.update_dialog_title),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 20.sp,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            },
-                            text = {
-                                Column {
-                                    Text(
-                                        text = stringResource(R.string.update_dialog_desc, updateVersionName),
-                                        fontSize = 14.sp,
-                                        color = Color.White
-                                    )
-                                    if (downloadProgress >= 0f) {
-                                        Spacer(modifier = Modifier.height(16.dp))
-                                        LinearProgressIndicator(
-                                            progress = { downloadProgress },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Text(
-                                            text = stringResource(R.string.update_downloading, (downloadProgress * 100).toInt()),
-                                            fontSize = 12.sp,
-                                            color = MaterialTheme.colorScheme.secondary
-                                        )
-                                    }
-                                }
-                            },
-                            confirmButton = {
-                                Button(
-                                    onClick = {
-                                        if (downloadProgress < 0f) {
-                                            downloadProgress = 0f
-                                            scope.launch {
-                                                val success = UpdateManager.downloadAndInstallApk(this@MainActivity, updateDownloadUrl) { progress ->
-                                                    downloadProgress = progress
-                                                }
-                                                if (!success) {
-                                                    downloadProgress = -1f
-                                                    Toast.makeText(this@MainActivity, getString(R.string.update_error_title), Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                        }
-                                    },
-                                    enabled = downloadProgress < 0f,
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                                ) {
-                                    Text(text = stringResource(R.string.btn_download_install), color = Color.Black)
-                                }
-                            },
-                            dismissButton = {
-                                if (downloadProgress < 0f) {
-                                    TextButton(onClick = { showUpdateDialog = false }) {
-                                        Text(text = stringResource(R.string.btn_cancel), color = Color(0xFFC5C6C7))
-                                    }
-                                }
-                            }
-                        )
-                    }
-
-                    if (showUpToDateDialog) {
-                        AlertDialog(
-                            onDismissRequest = { showUpToDateDialog = false },
-                            title = {
-                                Text(
-                                    text = stringResource(R.string.update_latest_title),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 18.sp,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            },
-                            text = {
-                                Text(
-                                    text = updateInfoMessage,
-                                    fontSize = 14.sp,
-                                    color = Color.White
-                                )
-                            },
-                            confirmButton = {
-                                Button(
-                                    onClick = { showUpToDateDialog = false },
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary)
-                                ) {
-                                    Text(text = stringResource(R.string.btn_close), color = Color.White)
-                                }
-                            }
-                        )
-                    }
+                    val updateUiState = rememberInAppUpdateUiState()
 
                     val familyData by repository.familyTimeData.collectAsState(initial = FamilyTimeData())
                     val volumeState by repository.volumeState.collectAsState(initial = VolumeState())
@@ -456,25 +348,13 @@ class MainActivity : ComponentActivity() {
 
                     val checkForUpdatesAction = {
                         scope.launch {
-                            isCheckingUpdate = true
-                            val release = UpdateManager.checkLatestRelease()
-                            isCheckingUpdate = false
-                            if (release != null) {
-                                if (release.isNewer) {
-                                    updateVersionName = release.tagName
-                                    updateDownloadUrl = release.downloadUrl
-                                    downloadProgress = -1f
-                                    showUpdateDialog = true
-                                } else {
-                                    updateInfoMessage = getString(R.string.update_latest_desc, BuildConfig.VERSION_NAME)
-                                    showUpToDateDialog = true
-                                }
-                            } else {
-                                updateInfoMessage = getString(R.string.update_error_desc)
-                                showUpToDateDialog = true
-                            }
+                            checkForAppUpdates(this@MainActivity, updateUiState)
                         }
                         Unit
+                    }
+
+                    if (!showSetupWizard) {
+                        InAppUpdateDialogs(state = updateUiState)
                     }
 
                     if (showSetupWizard) {
@@ -508,7 +388,7 @@ class MainActivity : ComponentActivity() {
                             hasUsageAccess = hasUsageAccess,
                             hasCameraPermission = hasCameraPermission,
                             serviceRunning = serviceRunning,
-                            isCheckingUpdate = isCheckingUpdate,
+                            isCheckingUpdate = updateUiState.isCheckingUpdate,
                             onToggleService = { running ->
                                 if (running != serviceRunning) {
                                     serviceRunning = running

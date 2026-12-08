@@ -115,13 +115,21 @@ object UpdateManager {
     }
 
     /**
-     * Downloads the APK file from downloadUrl to cacheDir and installs it via PackageInstallerHelper.
+     * Resolves absolute or relative HTTP redirect Location headers against [currentUrl].
      */
-    suspend fun downloadAndInstallApk(
+    internal fun resolveRedirectUrl(currentUrl: String, location: String): String {
+        return URL(URL(currentUrl), location).toString()
+    }
+
+    /**
+     * Downloads the APK file from downloadUrl to cacheDir and installs it via PackageInstallerHelper,
+     * returning a structured [InstallAttemptResult].
+     */
+    suspend fun downloadAndInstallApkWithResult(
         context: Context,
         downloadUrl: String,
         onProgress: (Float) -> Unit = {}
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): InstallAttemptResult = withContext(Dispatchers.IO) {
         val cacheFile = File(context.cacheDir, "update.apk")
         if (cacheFile.exists()) {
             cacheFile.delete()
@@ -152,7 +160,7 @@ object UpdateManager {
                     val location = connection.getHeaderField("Location")
                     connection.disconnect()
                     if (!location.isNullOrBlank()) {
-                        currentUrl = location
+                        currentUrl = resolveRedirectUrl(currentUrl, location)
                         redirectCount++
                         continue
                     }
@@ -161,47 +169,71 @@ object UpdateManager {
             }
 
             if (connection == null || connection.responseCode != HttpURLConnection.HTTP_OK) {
-                Log.e(TAG, "Failed downloading update, HTTP status: ${connection?.responseCode}")
+                val httpCode = connection?.responseCode ?: -1
+                Log.e(TAG, "Failed downloading update, HTTP status: $httpCode")
                 connection?.disconnect()
-                return@withContext false
+                return@withContext InstallAttemptResult(
+                    status = InstallLaunchStatus.FAILED,
+                    errorMessage = "HTTP $httpCode"
+                )
             }
 
             val fileLength = connection.contentLengthLong.let { if (it > 0) it else connection.contentLength.toLong() }
-            val inputStream = connection.inputStream
-            val outputStream = FileOutputStream(cacheFile)
+            var lastReportedPercent = -1
+            try {
+                connection.inputStream.use { inputStream ->
+                    FileOutputStream(cacheFile).use { outputStream ->
+                        val buffer = ByteArray(8192)
+                        var totalBytesRead = 0L
+                        var bytesRead: Int
 
-            val buffer = ByteArray(8192)
-            var totalBytesRead = 0L
-            var bytesRead: Int
-
-            while (inputStream.read(buffer).also { bytesRead = it } != -1) {
-                outputStream.write(buffer, 0, bytesRead)
-                totalBytesRead += bytesRead
-                if (fileLength > 0) {
-                    val progress = (totalBytesRead.toFloat() / fileLength.toFloat()).coerceIn(0f, 1f)
-                    withContext(Dispatchers.Main) {
-                        onProgress(progress)
+                        while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+                            outputStream.write(buffer, 0, bytesRead)
+                            totalBytesRead += bytesRead
+                            if (fileLength > 0) {
+                                val progress = (totalBytesRead.toFloat() / fileLength.toFloat()).coerceIn(0f, 1f)
+                                val percent = (progress * 100).toInt()
+                                if (percent != lastReportedPercent) {
+                                    lastReportedPercent = percent
+                                    withContext(Dispatchers.Main) {
+                                        onProgress(progress)
+                                    }
+                                }
+                            }
+                        }
+                        outputStream.flush()
                     }
+                }
+            } finally {
+                connection.disconnect()
+            }
+
+            if (lastReportedPercent < 100) {
+                withContext(Dispatchers.Main) {
+                    onProgress(1.0f)
                 }
             }
 
-            outputStream.flush()
-            outputStream.close()
-            inputStream.close()
-            connection.disconnect()
-
-            withContext(Dispatchers.Main) {
-                onProgress(1.0f)
-            }
-
             Log.i(TAG, "Downloaded update APK successfully: ${cacheFile.length()} bytes. Triggering installation.")
-            return@withContext PackageInstallerHelper.installApk(context, cacheFile)
+            return@withContext PackageInstallerHelper.installApkWithResult(context, cacheFile)
         } catch (e: Exception) {
             Log.e(TAG, "Exception downloading APK from $downloadUrl", e)
             if (cacheFile.exists()) {
                 cacheFile.delete()
             }
-            return@withContext false
+            return@withContext InstallAttemptResult(
+                status = InstallLaunchStatus.FAILED,
+                errorMessage = e.message
+            )
         }
     }
+
+    /**
+     * Downloads the APK file from downloadUrl to cacheDir and installs it via PackageInstallerHelper.
+     */
+    suspend fun downloadAndInstallApk(
+        context: Context,
+        downloadUrl: String,
+        onProgress: (Float) -> Unit = {}
+    ): Boolean = downloadAndInstallApkWithResult(context, downloadUrl, onProgress).isSuccess
 }

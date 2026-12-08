@@ -589,7 +589,7 @@ void main() {
 
       expect(find.byKey(const ValueKey('app_version_badge')), findsOneWidget);
       expect(find.text('v${UpdaterService.currentVersion}'), findsOneWidget);
-      expect(find.text('v1.1.6'), findsOneWidget);
+      expect(find.text('v1.1.7'), findsOneWidget);
     });
 
     testWidgets('VolumeControlScreen updates active audio card immediately when next song plays', (tester) async {

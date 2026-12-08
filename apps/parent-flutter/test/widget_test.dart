@@ -153,7 +153,7 @@ void main() {
     expect(find.text('Online • LAN (192.168.1.170)'), findsOneWidget);
   });
 
-  testWidgets('DeviceListScreen displays app version 1.1.6 in settings dialog', (WidgetTester tester) async {
+  testWidgets('DeviceListScreen displays app version 1.1.7 in settings dialog', (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
 
     await tester.pumpWidget(
@@ -170,7 +170,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('device_list_app_version')), findsOneWidget);
-    expect(find.textContaining('1.1.6'), findsOneWidget);
+    expect(find.textContaining('1.1.7'), findsOneWidget);
     expect(find.textContaining(UpdaterService.currentVersion), findsOneWidget);
   });
 }

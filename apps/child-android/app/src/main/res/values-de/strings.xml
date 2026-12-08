@@ -125,6 +125,7 @@
     <string name="update_dialog_title">Update Verfügbar 🚀</string>
     <string name="update_dialog_desc">Eine neue Version von FamilyLink Buddy Child (%1$s) ist verfügbar. Bitte installieren Sie das Update, um fortzufahren.</string>
     <string name="update_downloading">Herunterladen: %1$d%%</string>
+    <string name="update_starting_installer">Installer wird gestartet...</string>
     <string name="btn_download_install">Download &amp; Installieren</string>
     <string name="btn_check_updates">🚀 Nach Updates suchen</string>
     <string name="update_checking">Suche nach Updates...</string>
@@ -132,6 +133,14 @@
     <string name="update_latest_desc">Sie nutzen bereits die neueste Version (%1$s).</string>
     <string name="update_error_title">Update-Prüfung fehlgeschlagen</string>
     <string name="update_error_desc">Konnte Update-Server nicht erreichen. Bitte Internetverbindung prüfen.</string>
+    <string name="update_permission_required">Bitte erlaube \"Unbekannte Apps installieren\" für FamilyLink Buddy, um Updates zu installieren.</string>
+    <string name="update_install_cancelled">Die Installation des App-Updates wurde abgebrochen.</string>
+    <string name="update_install_failed">App-Update-Installation fehlgeschlagen: %1$s</string>
+    <string name="update_invalid_apk">Die heruntergeladene Update-Datei ist unvollständig oder ungültig.</string>
+    <string name="update_download_failed">Update konnte nicht heruntergeladen werden. Bitte Internetverbindung prüfen und erneut versuchen.</string>
+    <string name="update_install_notif_channel_name">App-Updates</string>
+    <string name="update_install_notif_title">FamilyLink Buddy Update bereit</string>
+    <string name="update_install_notif_body">Tippen, um das heruntergeladene Update zu bestätigen und zu installieren.</string>
     <string name="btn_close">Schließen</string>
 
     <!-- Permanent Accessibility & ADB Strings -->

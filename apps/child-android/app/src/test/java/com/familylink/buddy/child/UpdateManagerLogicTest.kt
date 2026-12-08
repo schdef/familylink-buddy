@@ -91,4 +91,23 @@ class UpdateManagerLogicTest {
 
         assertEquals(UpdateManager.FALLBACK_DOWNLOAD_URL, downloadUrl)
     }
+
+    @Test
+    fun testResolveRedirectUrlHandlesRelativeAndAbsoluteLocations() {
+        val baseUrl = "https://github.com/schdef/familylink-buddy/releases/latest/download/child-app-release.apk"
+        val relative = UpdateManager.resolveRedirectUrl(baseUrl, "/schdef/familylink-buddy/releases/download/v1.1.7/child-app-release.apk")
+        assertEquals(
+            "https://github.com/schdef/familylink-buddy/releases/download/v1.1.7/child-app-release.apk",
+            relative
+        )
+
+        val absolute = UpdateManager.resolveRedirectUrl(
+            baseUrl,
+            "https://objects.githubusercontent.com/github-production-release-asset/12345/child.apk"
+        )
+        assertEquals(
+            "https://objects.githubusercontent.com/github-production-release-asset/12345/child.apk",
+            absolute
+        )
+    }
 }

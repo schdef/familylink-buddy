@@ -7,9 +7,13 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.familylink.buddy.child.data.AccessibilityAutoRecovery
 import com.familylink.buddy.child.data.FamilyTimeRepository
+import com.familylink.buddy.child.data.PackageInstallerHelper
 import com.familylink.buddy.child.service.LocalHttpServer
 import com.familylink.buddy.child.service.WidgetUpdateService
 
+/**
+ * Handles system boot and package-replacement recovery for background services and accessibility.
+ */
 class BootReceiver : BroadcastReceiver() {
     companion object {
         private const val TAG = "BootReceiver"
@@ -18,13 +22,16 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
         Log.i(TAG, "Received broadcast action: $action")
+        val appContext = context.applicationContext ?: context
 
         if (action == Intent.ACTION_BOOT_COMPLETED ||
             action == "android.intent.action.QUICKBOOT_POWERON" ||
-            action == Intent.ACTION_MY_PACKAGE_REPLACED ||
-            action == "com.familylink.buddy.child.ACTION_INSTALL_STATUS") {
-
-            val appContext = context.applicationContext ?: context
+            action == Intent.ACTION_MY_PACKAGE_REPLACED
+        ) {
+            if (action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+                PackageInstallerHelper.cancelInstallConfirmationNotification(appContext)
+                PackageInstallerHelper.clearAllActiveSessions(appContext)
+            }
 
             // Auto-recover accessibility service if WRITE_SECURE_SETTINGS is granted
             try {
