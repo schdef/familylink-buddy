@@ -298,6 +298,7 @@ abstract class AppStrings {
   String get localFirstDiagnosisHelp;
   String get localFirstDiagnosisSteps;
   String get accessibilityServiceRequired;
+  String get screenshotTimeoutError;
   String get noScreenshotYet;
   String get noScreenshotDesc;
   String get cameraBackLabel;
@@ -1008,6 +1009,8 @@ class AppStringsEn extends AppStrings {
   String get localFirstDiagnosisSteps => '1. Both devices are connected to the same Wi-Fi.\n2. Tablet screen is awake and unlocked.\n3. Accessibility Service is granted in Tablet Settings.';
   @override
   String get accessibilityServiceRequired => 'Screenshot failed: Accessibility service must be enabled on the child device.';
+  @override
+  String get screenshotTimeoutError => 'Screenshot request timed out. Make sure the child tablet is awake, unlocked, and on the same Wi-Fi, then try again.';
   @override
   String get noScreenshotYet => 'No screenshot available yet';
   @override
@@ -1994,6 +1997,8 @@ class AppStringsDe extends AppStrings {
   String get localFirstDiagnosisSteps => '1. Beide Geräte sind im selben WLAN verbunden.\n2. Tablet-Bildschirm ist an und entsperrt.\n3. Bedienungshilfen-Dienst ist in den Tablet-Einstellungen aktiviert.';
   @override
   String get accessibilityServiceRequired => 'Screenshot fehlgeschlagen: Auf dem Kinder-Gerät muss der Bedienungshilfen-Dienst (Accessibility) aktiviert sein.';
+  @override
+  String get screenshotTimeoutError => 'Zeitüberschreitung beim Screenshot. Stelle sicher, dass das Kinder-Tablet wach, entsperrt und im selben WLAN ist, und versuche es erneut.';
   @override
   String get noScreenshotYet => 'Noch kein Screenshot vorhanden';
   @override

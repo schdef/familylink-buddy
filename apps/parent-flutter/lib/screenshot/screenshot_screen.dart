@@ -937,17 +937,14 @@ class _ScreenshotScreenState extends State<ScreenshotScreen> {
                                           ),
                                         );
                                       } else {
-                                        final err = (repo.lastError ?? '').toLowerCase();
+                                        final rawErr = repo.lastError;
                                         final isPermission = repo.hasPermissionError ||
-                                            ScreenshotRepository.isPermissionDenied(repo.lastError);
-                                        final isAccessibilityOrTimeout = err.contains('accessibility') ||
-                                            err.contains('is not connected') ||
-                                            err.contains('timeout');
-                                        final errorMsg = isPermission
-                                            ? '${strings.firestorePermissionDenied}: ${strings.securityRulesUpdateRequired}.'
-                                            : isAccessibilityOrTimeout
-                                                ? strings.accessibilityServiceRequired
-                                                : strings.screenshotNotReceived(repo.lastError ?? strings.unknown);
+                                            ScreenshotRepository.isPermissionDenied(rawErr);
+                                        final errorMsg = _formatScreenshotErrorMessage(
+                                          strings,
+                                          isPermission: isPermission,
+                                          rawError: rawErr,
+                                        );
 
                                         ScaffoldMessenger.of(context).showSnackBar(
                                           SnackBar(
@@ -1286,10 +1283,11 @@ class _ScreenshotScreenState extends State<ScreenshotScreen> {
                         );
                       }
 
-                      final isAccessibilityOrTimeout =
-                          errorStr.toLowerCase().contains('accessibility') ||
-                              errorStr.toLowerCase().contains('is not connected') ||
-                              errorStr.toLowerCase().contains('timeout');
+                      final errorMsg = _formatScreenshotErrorMessage(
+                        strings,
+                        isPermission: false,
+                        rawError: errorStr,
+                      );
 
                       return Container(
                         margin: const EdgeInsets.only(bottom: 20),
@@ -1312,9 +1310,7 @@ class _ScreenshotScreenState extends State<ScreenshotScreen> {
                             const SizedBox(width: 12),
                             Expanded(
                               child: Text(
-                                isAccessibilityOrTimeout
-                                    ? strings.accessibilityServiceRequired
-                                    : strings.screenshotNotReceived(errorStr),
+                                errorMsg,
                                 style: const TextStyle(
                                   color: Color(0xFFFCA5A5),
                                   fontSize: 13,
@@ -1956,5 +1952,23 @@ class _ScreenshotScreenState extends State<ScreenshotScreen> {
         },
       ),
     );
+  }
+
+  /// Classifies a screenshot failure into a localized user-facing message.
+  String _formatScreenshotErrorMessage(
+    AppStrings strings, {
+    required bool isPermission,
+    required String? rawError,
+  }) {
+    if (isPermission) {
+      return '${strings.firestorePermissionDenied}: ${strings.securityRulesUpdateRequired}.';
+    }
+    if (ScreenshotRepository.isAccessibilityError(rawError)) {
+      return strings.accessibilityServiceRequired;
+    }
+    if (ScreenshotRepository.isTimeoutError(rawError)) {
+      return strings.screenshotTimeoutError;
+    }
+    return strings.screenshotNotReceived(rawError ?? strings.unknown);
   }
 }

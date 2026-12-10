@@ -931,9 +931,17 @@ class LocalHttpServer(
             }
             sendHttpResponse(writer, 200, "OK", responseJson.toString())
         } else {
+            val finalError = if (
+                WifiAccessibilityHelperService.instance == null &&
+                SetupGuideHelper.isAccessibilityServiceConfiguredInSettings(context)
+            ) {
+                "Accessibility Service is not connected (enabled in Settings but not running)"
+            } else {
+                errorMessage ?: "Unknown error capturing screenshot"
+            }
             val responseJson = JSONObject().apply {
                 put("status", "error")
-                put("message", errorMessage ?: "Unknown error capturing screenshot")
+                put("message", finalError)
             }
             sendHttpResponse(writer, 500, "Internal Server Error", responseJson.toString())
         }
@@ -1662,6 +1670,8 @@ class LocalHttpServer(
             put("alarmHour", alarm.hour)
             put("alarmMinute", alarm.minute)
             put("alarmRinging", KidAlarmService.isCurrentlyRinging)
+            put("accessibilityConnected", WifiAccessibilityHelperService.instance != null)
+            put("accessibilityConfigured", SetupGuideHelper.isAccessibilityServiceConfiguredInSettings(context))
         }
         sendHttpResponse(writer, 200, "OK", responseJson.toString())
     }

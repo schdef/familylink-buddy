@@ -39,6 +39,9 @@ import com.familylink.buddy.child.widget.FamilyBuddyWidget
 import androidx.glance.appwidget.updateAll
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
@@ -84,35 +87,60 @@ class WifiAccessibilityHelperService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        Log.i(TAG, "WifiAccessibilityHelperService connected")
-        val repository = FamilyTimeRepository(applicationContext)
-        LocalHttpServer.startServer(applicationContext, repository)
-        AccessibilityAutoRecovery.tryAutoEnableAccessibility(applicationContext)
-        AppLimitsManager.getInstance(this)
-        startLimitsTicker()
-        registerUnlockReceiver()
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val schedule = repository.bedtimeSchedule.first()
-                BedtimeScheduleReceiver.evaluateAndReschedule(applicationContext, schedule, repository)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error evaluating bedtime schedule on service connected", e)
+        _isConnectedFlow.value = true
+        try {
+            Log.i(TAG, "WifiAccessibilityHelperService connected")
+            val repository = FamilyTimeRepository(applicationContext)
+            LocalHttpServer.startServer(applicationContext, repository)
+            AccessibilityAutoRecovery.tryAutoEnableAccessibility(applicationContext)
+            AppLimitsManager.getInstance(this)
+            startLimitsTicker()
+            registerUnlockReceiver()
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val schedule = repository.bedtimeSchedule.first()
+                    BedtimeScheduleReceiver.evaluateAndReschedule(applicationContext, schedule, repository)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error evaluating bedtime schedule on service connected", e)
+                }
             }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error during onServiceConnected", t)
         }
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        try {
+            stopLimitsTicker()
+            unregisterUnlockReceiver()
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error during onUnbind cleanup", t)
+        }
+        if (instance == this) {
+            instance = null
+            _isConnectedFlow.value = false
+        } else if (instance == null) {
+            _isConnectedFlow.value = false
+        }
+        Log.i(TAG, "WifiAccessibilityHelperService unbound")
+        return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        stopLimitsTicker()
-        unregisterUnlockReceiver()
         try {
+            stopLimitsTicker()
+            unregisterUnlockReceiver()
             val prefs = getSharedPreferences(AppLimitsManager.PREFS_NAME, Context.MODE_PRIVATE)
             AppLimitsManager.getInstance(this).saveToPreferences(prefs)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed saving app limits preferences on destroy", e)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed saving app limits preferences on destroy", t)
         }
         if (instance == this) {
             instance = null
+            _isConnectedFlow.value = false
+        } else if (instance == null) {
+            _isConnectedFlow.value = false
         }
         Log.i(TAG, "WifiAccessibilityHelperService destroyed")
     }
@@ -148,94 +176,97 @@ class WifiAccessibilityHelperService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-
-        // Media playback detection via active notifications
-        if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
-            val parcelable = event.parcelableData
-            if (parcelable is android.app.Notification) {
-                val extras = parcelable.extras
-                val title = extras?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString()
-                val text = extras?.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString()
-                val subText = extras?.getCharSequence(android.app.Notification.EXTRA_SUB_TEXT)?.toString()
-                val artist = if (!text.isNullOrBlank()) text else subText
-                val eventPkg = event.packageName?.toString()
-                if (!title.isNullOrBlank() || !artist.isNullOrBlank()) {
-                    com.familylink.buddy.child.data.AudioPlaybackManager.updateMediaInfo(title, artist, eventPkg)
-                }
-            }
-        }
-
-        val pkg = event.packageName?.toString()
-        if (!pkg.isNullOrBlank()) {
-            if (ChatNotificationListenerService.SUPPORTED_PACKAGES.contains(pkg)) {
-                handleMessagingAccessibilityEvent(event, pkg)
-            }
-
-            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || latestPackageName == null) {
-                latestPackageName = pkg
-            }
-
-            // Real-time app opening recording
-            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-                if (pkg != "com.android.systemui" &&
-                    pkg != packageName &&
-                    !isLauncherPackage(this, pkg) &&
-                    !com.familylink.buddy.child.data.InstalledAppsManager.isAllowedExcludedApp(this, pkg)
-                ) {
-                    val now = System.currentTimeMillis()
-                    if (pkg != lastRecordedAppPackage || (now - lastRecordedAppTime > 3000L)) {
-                        val label = getAppLabel(pkg)
-                        CommunicationDatabaseHelper.getInstance(this).insertAppOpening(pkg, label, now)
-                        lastRecordedAppPackage = pkg
-                        lastRecordedAppTime = now
+        try {
+            // Media playback detection via active notifications
+            if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
+                val parcelable = event.parcelableData
+                if (parcelable is android.app.Notification) {
+                    val extras = parcelable.extras
+                    val title = extras?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString()
+                    val text = extras?.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString()
+                    val subText = extras?.getCharSequence(android.app.Notification.EXTRA_SUB_TEXT)?.toString()
+                    val artist = if (!text.isNullOrBlank()) text else subText
+                    val eventPkg = event.packageName?.toString()
+                    if (!title.isNullOrBlank() || !artist.isNullOrBlank()) {
+                        com.familylink.buddy.child.data.AudioPlaybackManager.updateMediaInfo(title, artist, eventPkg)
                     }
                 }
             }
 
-            // Anti-tamper check: prevent child from disabling accessibility or uninstalling
-            if (AntiTamperDetector.isSettingsApp(pkg)) {
-                val repository = FamilyTimeRepository(applicationContext)
-                val pinConfigured = try {
-                    repository.isPinConfiguredSync()
-                } catch (e: Exception) {
-                    false
+            val pkg = event.packageName?.toString()
+            if (!pkg.isNullOrBlank()) {
+                if (ChatNotificationListenerService.SUPPORTED_PACKAGES.contains(pkg)) {
+                    handleMessagingAccessibilityEvent(event, pkg)
                 }
-                val isUnlocked = isParentUnlocked()
 
-                val texts = mutableListOf<String>()
-                event.text.forEach { if (it.isNotBlank()) texts.add(it.toString()) }
-                rootInActiveWindow?.let { root ->
-                    collectNodeTexts(root, texts, maxDepth = 4)
+                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || latestPackageName == null) {
+                    latestPackageName = pkg
                 }
-                val cls = event.className?.toString()
 
-                if (AntiTamperDetector.shouldEnforceTamperProtection(pkg, cls, texts, pinConfigured, isUnlocked)) {
-                    Log.w(TAG, "Anti-tamper: Accessibility settings access prevented for package $pkg ($cls)")
-                    performGlobalAction(GLOBAL_ACTION_BACK)
-                    showInterceptionToast(getString(R.string.pin_required_toast))
-                    return
+                // Real-time app opening recording
+                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                    if (pkg != "com.android.systemui" &&
+                        pkg != packageName &&
+                        !isLauncherPackage(this, pkg) &&
+                        !com.familylink.buddy.child.data.InstalledAppsManager.isAllowedExcludedApp(this, pkg)
+                    ) {
+                        val now = System.currentTimeMillis()
+                        if (pkg != lastRecordedAppPackage || (now - lastRecordedAppTime > 3000L)) {
+                            val label = getAppLabel(pkg)
+                            CommunicationDatabaseHelper.getInstance(this).insertAppOpening(pkg, label, now)
+                            lastRecordedAppPackage = pkg
+                            lastRecordedAppTime = now
+                        }
+                    }
+                }
+
+                // Anti-tamper check: prevent child from disabling accessibility or uninstalling
+                if (AntiTamperDetector.isSettingsApp(pkg)) {
+                    val repository = FamilyTimeRepository(applicationContext)
+                    val pinConfigured = try {
+                        repository.isPinConfiguredSync()
+                    } catch (e: Exception) {
+                        false
+                    }
+                    val isUnlocked = isParentUnlocked()
+
+                    val texts = mutableListOf<String>()
+                    event.text.forEach { if (it.isNotBlank()) texts.add(it.toString()) }
+                    rootInActiveWindow?.let { root ->
+                        collectNodeTexts(root, texts, maxDepth = 4)
+                    }
+                    val cls = event.className?.toString()
+
+                    if (AntiTamperDetector.shouldEnforceTamperProtection(pkg, cls, texts, pinConfigured, isUnlocked)) {
+                        Log.w(TAG, "Anti-tamper: Accessibility settings access prevented for package $pkg ($cls)")
+                        performGlobalAction(GLOBAL_ACTION_BACK)
+                        showInterceptionToast(getString(R.string.pin_required_toast))
+                        return
+                    }
+                }
+
+                val isPendingWifiSettingsWindow =
+                    pendingTargetState != TARGET_STATE_NONE &&
+                        WifiSwitchNodeMatcher.isAllowedWifiSettingsPackage(pkg)
+
+                if (!isPendingWifiSettingsWindow &&
+                    (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                        pkg == com.familylink.buddy.child.data.InstalledAppsManager.GOOGLE_SEARCH_PACKAGE)
+                ) {
+                    val interception = checkAndInterceptPackage(pkg)
+                    if (interception is AppInterceptionResult.BlockedBlacklist ||
+                        interception is AppInterceptionResult.BlockedCategoryLimit ||
+                        interception is AppInterceptionResult.BlockedAppLimit) {
+                        return
+                    }
                 }
             }
 
-            val isPendingWifiSettingsWindow =
-                pendingTargetState != TARGET_STATE_NONE &&
-                    WifiSwitchNodeMatcher.isAllowedWifiSettingsPackage(pkg)
-
-            if (!isPendingWifiSettingsWindow &&
-                (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
-                    pkg == com.familylink.buddy.child.data.InstalledAppsManager.GOOGLE_SEARCH_PACKAGE)
-            ) {
-                val interception = checkAndInterceptPackage(pkg)
-                if (interception is AppInterceptionResult.BlockedBlacklist ||
-                    interception is AppInterceptionResult.BlockedCategoryLimit ||
-                    interception is AppInterceptionResult.BlockedAppLimit) {
-                    return
-                }
-            }
+            if (pendingTargetState == TARGET_STATE_NONE) return
+            tryProcessPendingWifiToggle()
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error handling accessibility event", t)
         }
-
-        if (pendingTargetState == TARGET_STATE_NONE) return
-        tryProcessPendingWifiToggle()
     }
 
     fun tryProcessPendingWifiToggle() {
@@ -466,56 +497,60 @@ class WifiAccessibilityHelperService : AccessibilityService() {
     }
 
     private fun onLimitsTimerTick() {
-        tickerCounter++
-        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
-        val isInteractive = powerManager?.isInteractive ?: true
-        val manager = AppLimitsManager.getInstance(this)
-        val activeCatBeforeTick = manager.activeCategoryId
+        try {
+            tickerCounter++
+            val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val isInteractive = powerManager?.isInteractive ?: true
+            val manager = AppLimitsManager.getInstance(this)
+            val activeCatBeforeTick = manager.activeCategoryId
 
-        val result = manager.onTick(isInteractive)
-        val hitLimit = result is AppInterceptionResult.BlockedAppLimit ||
-            result is AppInterceptionResult.BlockedCategoryLimit
+            val result = manager.onTick(isInteractive)
+            val hitLimit = result is AppInterceptionResult.BlockedAppLimit ||
+                result is AppInterceptionResult.BlockedCategoryLimit
 
-        when (result) {
-            is AppInterceptionResult.BlockedAppLimit -> {
-                Log.i(TAG, "Per-app limit reached during active foreground usage for ${result.appName} (${result.appLimitMinutes}m)")
-                performGlobalAction(GLOBAL_ACTION_HOME)
-                showInterceptionToast(getString(R.string.app_limit_toast, result.appName, result.appLimitMinutes))
+            when (result) {
+                is AppInterceptionResult.BlockedAppLimit -> {
+                    Log.i(TAG, "Per-app limit reached during active foreground usage for ${result.appName} (${result.appLimitMinutes}m)")
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                    showInterceptionToast(getString(R.string.app_limit_toast, result.appName, result.appLimitMinutes))
+                }
+                is AppInterceptionResult.BlockedCategoryLimit -> {
+                    Log.i(TAG, "Limit reached during active foreground usage for category ${result.categoryName}")
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                    showInterceptionToast(getString(R.string.category_limit_toast, result.categoryName))
+                }
+                else -> {}
             }
-            is AppInterceptionResult.BlockedCategoryLimit -> {
-                Log.i(TAG, "Limit reached during active foreground usage for category ${result.categoryName}")
-                performGlobalAction(GLOBAL_ACTION_HOME)
-                showInterceptionToast(getString(R.string.category_limit_toast, result.categoryName))
-            }
-            else -> {}
-        }
 
-        if (hitLimit || tickerCounter % 30 == 0L) {
-            try {
-                val prefs = getSharedPreferences(AppLimitsManager.PREFS_NAME, Context.MODE_PRIVATE)
-                manager.saveToPreferences(prefs)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error during periodic limits persistence", e)
-            }
-        }
-
-        val catToSync = manager.activeCategoryId ?: activeCatBeforeTick
-        val crossedMinuteBoundary = catToSync != null &&
-            isInteractive &&
-            (manager.getCategoryUsageSeconds(catToSync) % 60L == 0L)
-        if (hitLimit || crossedMinuteBoundary) {
-            CoroutineScope(Dispatchers.IO).launch {
+            if (hitLimit || tickerCounter % 30 == 0L) {
                 try {
-                    FamilyTimeRepository(applicationContext).syncFamilyTimeFromAppLimits(manager)
-                    FamilyBuddyWidget().updateAll(applicationContext)
+                    val prefs = getSharedPreferences(AppLimitsManager.PREFS_NAME, Context.MODE_PRIVATE)
+                    manager.saveToPreferences(prefs)
                 } catch (e: Exception) {
-                    Log.w(TAG, "Error syncing FamilyTimeRepository / widget on tick", e)
+                    Log.e(TAG, "Error during periodic limits persistence", e)
                 }
             }
-        }
 
-        if (tickerCounter % 15L == 0L) {
-            checkAndEnforceBedtimeWifi(forceToggleAttempt = false)
+            val catToSync = manager.activeCategoryId ?: activeCatBeforeTick
+            val crossedMinuteBoundary = catToSync != null &&
+                isInteractive &&
+                (manager.getCategoryUsageSeconds(catToSync) % 60L == 0L)
+            if (hitLimit || crossedMinuteBoundary) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        FamilyTimeRepository(applicationContext).syncFamilyTimeFromAppLimits(manager)
+                        FamilyBuddyWidget().updateAll(applicationContext)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Error syncing FamilyTimeRepository / widget on tick", e)
+                    }
+                }
+            }
+
+            if (tickerCounter % 15L == 0L) {
+                checkAndEnforceBedtimeWifi(forceToggleAttempt = false)
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error in onLimitsTimerTick", t)
         }
     }
 
@@ -646,6 +681,9 @@ class WifiAccessibilityHelperService : AccessibilityService() {
 
         @Volatile
         var instance: WifiAccessibilityHelperService? = null
+
+        private val _isConnectedFlow = MutableStateFlow(false)
+        val isConnectedFlow: StateFlow<Boolean> = _isConnectedFlow.asStateFlow()
 
         @Volatile
         var latestPackageName: String? = null
@@ -887,6 +925,28 @@ class WifiAccessibilityHelperService : AccessibilityService() {
         }
 
         /**
+         * Maps Android AccessibilityService screenshot failure error codes to descriptive messages.
+         */
+        fun describeScreenshotFailure(errorCode: Int): String {
+            return when (errorCode) {
+                AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR ->
+                    "Screenshot internal system error (errorCode=$errorCode)"
+                AccessibilityService.ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS ->
+                    "Accessibility screenshot access denied (errorCode=$errorCode)"
+                AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT ->
+                    "Screenshot rate-limited, please try again (errorCode=$errorCode)"
+                AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY ->
+                    "Invalid display for screenshot (errorCode=$errorCode)"
+                AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_WINDOW ->
+                    "Invalid window for screenshot (errorCode=$errorCode)"
+                AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW ->
+                    "Protected/secure screen cannot be captured (errorCode=$errorCode)"
+                else ->
+                    "Take screenshot failed (errorCode=$errorCode)"
+            }
+        }
+
+        /**
          * Captures a screenshot using Android AccessibilityService API (API 30+).
          */
         fun captureScreenshot(
@@ -898,7 +958,12 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                 return
             }
 
-            val (foregroundApp, foregroundPackage) = getForegroundAppInfo(service)
+            val (foregroundApp, foregroundPackage) = try {
+                getForegroundAppInfo(service)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to resolve foreground app info before screenshot", t)
+                Pair("Unbekannt", "")
+            }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 try {
@@ -907,61 +972,93 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                         service.mainExecutor,
                         object : TakeScreenshotCallback {
                             override fun onSuccess(screenshotResult: ScreenshotResult) {
-                                try {
-                                    val hardwareBuffer = screenshotResult.hardwareBuffer
-                                    val colorSpace = screenshotResult.colorSpace
-                                    val bitmap = Bitmap.wrapHardwareBuffer(hardwareBuffer, colorSpace)
-                                    if (bitmap == null) {
-                                        hardwareBuffer.close()
-                                        callback(null, foregroundApp, foregroundPackage, "Failed to wrap HardwareBuffer to Bitmap")
-                                        return
-                                    }
-
-                                    val softwareBitmap = try {
-                                        bitmap.copy(Bitmap.Config.ARGB_8888, false)
-                                    } finally {
-                                        hardwareBuffer.close()
-                                        bitmap.recycle()
-                                    }
-
-                                    if (softwareBitmap == null) {
-                                        callback(null, foregroundApp, foregroundPackage, "Failed to copy hardware buffer to software Bitmap")
-                                        return
-                                    }
-
-                                    val finalBitmap = if (softwareBitmap.width > 1280) {
-                                        val ratio = 1280f / softwareBitmap.width
-                                        val targetHeight = (softwareBitmap.height * ratio).toInt()
-                                        val scaled = Bitmap.createScaledBitmap(softwareBitmap, 1280, targetHeight, true)
-                                        if (scaled != softwareBitmap) {
-                                            softwareBitmap.recycle()
+                                CoroutineScope(Dispatchers.Default).launch {
+                                    var hardwareBuffer: android.hardware.HardwareBuffer? = null
+                                    var hardwareBitmap: Bitmap? = null
+                                    var softwareBitmap: Bitmap? = null
+                                    var finalBitmap: Bitmap? = null
+                                    try {
+                                        hardwareBuffer = screenshotResult.hardwareBuffer
+                                        val colorSpace = screenshotResult.colorSpace
+                                        hardwareBitmap = Bitmap.wrapHardwareBuffer(hardwareBuffer, colorSpace)
+                                        if (hardwareBitmap == null) {
+                                            callback(null, foregroundApp, foregroundPackage, "Failed to wrap HardwareBuffer to Bitmap")
+                                            return@launch
                                         }
-                                        scaled
-                                    } else {
-                                        softwareBitmap
-                                    }
 
-                                    val outputStream = ByteArrayOutputStream()
-                                    finalBitmap.compress(Bitmap.CompressFormat.JPEG, 75, outputStream)
-                                    finalBitmap.recycle()
-                                    val bytes = outputStream.toByteArray()
-                                    val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                                    callback(base64, foregroundApp, foregroundPackage, null)
-                                } catch (e: Exception) {
-                                    Log.e(TAG, "Error processing screenshot bitmap", e)
-                                    callback(null, foregroundApp, foregroundPackage, "Error processing screenshot: ${e.message}")
+                                        softwareBitmap = hardwareBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                        try { hardwareBuffer.close() } catch (_: Throwable) {}
+                                        hardwareBuffer = null
+                                        try { hardwareBitmap.recycle() } catch (_: Throwable) {}
+                                        hardwareBitmap = null
+
+                                        if (softwareBitmap == null) {
+                                            callback(null, foregroundApp, foregroundPackage, "Failed to copy hardware buffer to software Bitmap")
+                                            return@launch
+                                        }
+
+                                        finalBitmap = if (softwareBitmap.width > 1280) {
+                                            val ratio = 1280f / softwareBitmap.width
+                                            val targetHeight = (softwareBitmap.height * ratio).toInt().coerceAtLeast(1)
+                                            val scaled = Bitmap.createScaledBitmap(softwareBitmap, 1280, targetHeight, true)
+                                            if (scaled != softwareBitmap) {
+                                                try { softwareBitmap.recycle() } catch (_: Throwable) {}
+                                            }
+                                            softwareBitmap = null
+                                            scaled
+                                        } else {
+                                            val same = softwareBitmap
+                                            softwareBitmap = null
+                                            same
+                                        }
+
+                                        val outputStream = ByteArrayOutputStream()
+                                        val compressed = finalBitmap.compress(Bitmap.CompressFormat.JPEG, 75, outputStream)
+                                        try { finalBitmap.recycle() } catch (_: Throwable) {}
+                                        finalBitmap = null
+
+                                        if (!compressed) {
+                                            callback(null, foregroundApp, foregroundPackage, "Failed to compress screenshot JPEG")
+                                            return@launch
+                                        }
+
+                                        val bytes = outputStream.toByteArray()
+                                        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                                        callback(base64, foregroundApp, foregroundPackage, null)
+                                    } catch (t: Throwable) {
+                                        Log.e(TAG, "Error processing screenshot bitmap", t)
+                                        callback(null, foregroundApp, foregroundPackage, "Error processing screenshot: ${t.message}")
+                                    } finally {
+                                        try { hardwareBuffer?.close() } catch (_: Throwable) {}
+                                        try {
+                                            if (hardwareBitmap != null && !hardwareBitmap.isRecycled) {
+                                                hardwareBitmap.recycle()
+                                            }
+                                        } catch (_: Throwable) {}
+                                        try {
+                                            if (softwareBitmap != null && !softwareBitmap.isRecycled) {
+                                                softwareBitmap.recycle()
+                                            }
+                                        } catch (_: Throwable) {}
+                                        try {
+                                            if (finalBitmap != null && !finalBitmap.isRecycled) {
+                                                finalBitmap.recycle()
+                                            }
+                                        } catch (_: Throwable) {}
+                                    }
                                 }
                             }
 
                             override fun onFailure(errorCode: Int) {
-                                Log.e(TAG, "takeScreenshot failed with errorCode: $errorCode")
-                                callback(null, foregroundApp, foregroundPackage, "Take screenshot failed with error code: $errorCode")
+                                val failureMessage = describeScreenshotFailure(errorCode)
+                                Log.e(TAG, "takeScreenshot failed: $failureMessage")
+                                callback(null, foregroundApp, foregroundPackage, failureMessage)
                             }
                         }
                     )
-                } catch (e: Exception) {
-                    Log.e(TAG, "Exception calling takeScreenshot", e)
-                    callback(null, foregroundApp, foregroundPackage, "Exception calling takeScreenshot: ${e.message}")
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Throwable calling takeScreenshot", t)
+                    callback(null, foregroundApp, foregroundPackage, "Exception calling takeScreenshot: ${t.message}")
                 }
             } else {
                 callback(null, foregroundApp, foregroundPackage, "Android 11+ required for background accessibility screenshot")

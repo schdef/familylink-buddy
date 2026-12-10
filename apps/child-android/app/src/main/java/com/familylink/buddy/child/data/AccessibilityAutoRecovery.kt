@@ -3,6 +3,8 @@ package com.familylink.buddy.child.data
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import com.familylink.buddy.child.service.WifiAccessibilityHelperService
@@ -14,6 +16,15 @@ import com.familylink.buddy.child.ui.SetupGuideHelper
  */
 object AccessibilityAutoRecovery {
     private const val TAG = "AccessibilityAutoRecovery"
+    private const val BOUNCE_CHECK_DELAY_MS = 2500L
+    private const val BOUNCE_REENABLE_DELAY_MS = 250L
+    internal const val BOUNCE_COOLDOWN_MS = 30_000L
+
+    @Volatile
+    private var lastBounceTimestampMs: Long = 0L
+
+    @Volatile
+    private var bounceScheduled: Boolean = false
 
     /**
      * Checks if WRITE_SECURE_SETTINGS has been granted (typically via ADB).
@@ -25,6 +36,17 @@ object AccessibilityAutoRecovery {
             Log.w(TAG, "Error checking WRITE_SECURE_SETTINGS permission", e)
             false
         }
+    }
+
+    private fun isTargetServiceEntry(
+        entry: String,
+        packageName: String,
+        serviceClassName: String
+    ): Boolean {
+        val targetService = "$packageName/$serviceClassName"
+        val shortClassName = serviceClassName.substringAfterLast('.')
+        return entry.equals(targetService, ignoreCase = true) ||
+            (entry.contains(packageName) && entry.contains(shortClassName))
     }
 
     /**
@@ -46,8 +68,7 @@ object AccessibilityAutoRecovery {
             .toMutableList()
 
         val alreadyPresent = services.any {
-            it.equals(targetService, ignoreCase = true) ||
-                    (it.contains(packageName) && it.contains(serviceClassName.substringAfterLast('.')))
+            isTargetServiceEntry(it, packageName, serviceClassName)
         }
 
         if (!alreadyPresent) {
@@ -58,45 +79,166 @@ object AccessibilityAutoRecovery {
     }
 
     /**
-     * Attempts to automatically re-enable the Accessibility Service if disabled.
-     * Returns true if already enabled or if successfully re-enabled via WRITE_SECURE_SETTINGS.
+     * Pure logic helper that removes the target service entry from ENABLED_ACCESSIBILITY_SERVICES
+     * so Android's AccessibilityManagerService can unbind a zombie service before re-enabling it.
+     */
+    fun buildAccessibilityServicesWithoutTarget(
+        currentServices: String?,
+        packageName: String,
+        serviceClassName: String
+    ): String {
+        if (currentServices.isNullOrBlank()) {
+            return ""
+        }
+
+        return currentServices.split(":")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !isTargetServiceEntry(it, packageName, serviceClassName) }
+            .joinToString(":")
+    }
+
+    /**
+     * Pure logic helper deciding whether a zombie-service bounce recovery should be attempted.
+     */
+    fun shouldAttemptBounceRecovery(
+        isConfiguredInSettings: Boolean,
+        isServiceConnected: Boolean,
+        hasWriteSecureSettings: Boolean,
+        lastBounceElapsedMs: Long,
+        minCooldownMs: Long
+    ): Boolean {
+        return isConfiguredInSettings &&
+            !isServiceConnected &&
+            hasWriteSecureSettings &&
+            lastBounceElapsedMs >= minCooldownMs
+    }
+
+    /**
+     * Attempts to automatically re-enable the Accessibility Service if disabled,
+     * or schedules a bounce recovery if it is configured in Settings but disconnected (zombie state).
+     * Returns true if already healthy/connected or if immediate re-enable via WRITE_SECURE_SETTINGS succeeded.
      */
     fun tryAutoEnableAccessibility(context: Context): Boolean {
         try {
-            if (SetupGuideHelper.isAccessibilityServiceEnabled(context)) {
-                Log.d(TAG, "Accessibility Service is already enabled.")
+            val isConfiguredInSettings = SetupGuideHelper.isAccessibilityServiceConfiguredInSettings(context)
+            val isServiceConnected = WifiAccessibilityHelperService.instance != null
+
+            if (isConfiguredInSettings && isServiceConnected) {
+                Log.d(TAG, "Accessibility Service is configured and connected.")
                 return true
             }
 
             if (!isWriteSecureSettingsGranted(context)) {
-                Log.w(TAG, "Cannot auto-enable Accessibility: WRITE_SECURE_SETTINGS not granted.")
+                Log.w(TAG, "Cannot auto-enable/recover Accessibility: WRITE_SECURE_SETTINGS not granted.")
                 return false
             }
 
-            val cr = context.contentResolver
-            val currentServices = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-            val updatedServices = buildUpdatedAccessibilityServices(
-                currentServices = currentServices,
-                packageName = context.packageName,
-                serviceClassName = WifiAccessibilityHelperService::class.java.name
-            )
+            if (!isConfiguredInSettings) {
+                return writeEnableAccessibilityService(context)
+            }
 
-            val putServicesSuccess = Settings.Secure.putString(
-                cr,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                updatedServices
-            )
-            val putEnabledSuccess = Settings.Secure.putInt(
-                cr,
-                Settings.Secure.ACCESSIBILITY_ENABLED,
-                1
-            )
-
-            Log.i(TAG, "Accessibility auto-recovery executed. Services updated: $putServicesSuccess, Enabled: $putEnabledSuccess")
-            return putServicesSuccess && putEnabledSuccess
+            // Configured in Settings, but service instance is not connected (potential zombie state).
+            val now = System.currentTimeMillis()
+            val elapsedMs = if (lastBounceTimestampMs == 0L) Long.MAX_VALUE else (now - lastBounceTimestampMs)
+            if (!bounceScheduled && shouldAttemptBounceRecovery(
+                    isConfiguredInSettings = true,
+                    isServiceConnected = false,
+                    hasWriteSecureSettings = true,
+                    lastBounceElapsedMs = elapsedMs,
+                    minCooldownMs = BOUNCE_COOLDOWN_MS
+                )
+            ) {
+                scheduleBounceRecovery(context.applicationContext ?: context)
+            }
+            return false
         } catch (e: Exception) {
             Log.e(TAG, "Exception during tryAutoEnableAccessibility", e)
             return false
         }
+    }
+
+    private fun writeEnableAccessibilityService(context: Context): Boolean {
+        val cr = context.contentResolver
+        val currentServices = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+        val updatedServices = buildUpdatedAccessibilityServices(
+            currentServices = currentServices,
+            packageName = context.packageName,
+            serviceClassName = WifiAccessibilityHelperService::class.java.name
+        )
+
+        val putServicesSuccess = Settings.Secure.putString(
+            cr,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+            updatedServices
+        )
+        val putEnabledSuccess = Settings.Secure.putInt(
+            cr,
+            Settings.Secure.ACCESSIBILITY_ENABLED,
+            1
+        )
+
+        Log.i(TAG, "Accessibility auto-recovery executed. Services updated: $putServicesSuccess, Enabled: $putEnabledSuccess")
+        return putServicesSuccess && putEnabledSuccess
+    }
+
+    private fun scheduleBounceRecovery(appContext: Context) {
+        bounceScheduled = true
+        val mainHandler = Handler(Looper.getMainLooper())
+        mainHandler.postDelayed({
+            bounceScheduled = false
+            try {
+                val stillConfigured = SetupGuideHelper.isAccessibilityServiceConfiguredInSettings(appContext)
+                val stillConnected = WifiAccessibilityHelperService.instance != null
+                val hasPerm = isWriteSecureSettingsGranted(appContext)
+                val now = System.currentTimeMillis()
+                val elapsedMs = if (lastBounceTimestampMs == 0L) Long.MAX_VALUE else (now - lastBounceTimestampMs)
+
+                if (!shouldAttemptBounceRecovery(stillConfigured, stillConnected, hasPerm, elapsedMs, BOUNCE_COOLDOWN_MS)) {
+                    return@postDelayed
+                }
+
+                lastBounceTimestampMs = now
+                val cr = appContext.contentResolver
+                val currentServices = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+                val withoutTarget = buildAccessibilityServicesWithoutTarget(
+                    currentServices = currentServices,
+                    packageName = appContext.packageName,
+                    serviceClassName = WifiAccessibilityHelperService::class.java.name
+                )
+                val removed = Settings.Secure.putString(
+                    cr,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                    withoutTarget
+                )
+                Log.w(TAG, "Zombie accessibility detected; bounced OFF (removed=$removed), re-enabling shortly.")
+
+                mainHandler.postDelayed({
+                    try {
+                        val crInner = appContext.contentResolver
+                        val latestServices = Settings.Secure.getString(crInner, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+                        val reenabledServices = buildUpdatedAccessibilityServices(
+                            currentServices = latestServices,
+                            packageName = appContext.packageName,
+                            serviceClassName = WifiAccessibilityHelperService::class.java.name
+                        )
+                        val putServicesSuccess = Settings.Secure.putString(
+                            crInner,
+                            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                            reenabledServices
+                        )
+                        val putEnabledSuccess = Settings.Secure.putInt(
+                            crInner,
+                            Settings.Secure.ACCESSIBILITY_ENABLED,
+                            1
+                        )
+                        Log.i(TAG, "Accessibility bounce re-enable completed. Services: $putServicesSuccess, Enabled: $putEnabledSuccess")
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "Failed re-enabling Accessibility after bounce", t)
+                    }
+                }, BOUNCE_REENABLE_DELAY_MS)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Error during scheduled accessibility bounce recovery", t)
+            }
+        }, BOUNCE_CHECK_DELAY_MS)
     }
 }

@@ -1,5 +1,6 @@
 package com.familylink.buddy.child.ui
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.ClipboardManager
@@ -13,8 +14,10 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.Log
+import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
 import com.familylink.buddy.child.data.AccessibilityAutoRecovery
+import com.familylink.buddy.child.service.WifiAccessibilityHelperService
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,9 +56,27 @@ object SetupGuideHelper {
     private const val KEY_FAMILY_LINK_CONFIRMED = "key_family_link_always_allowed_confirmed"
 
     /**
-     * Checks if the Accessibility Service is enabled in Android Settings.
+     * Pure JVM-testable helper indicating whether the accessibility service is healthy
+     * (configured/bound AND live service instance connected).
      */
-    fun isAccessibilityServiceEnabled(context: Context): Boolean {
+    fun isAccessibilityHealthOk(
+        isConfiguredInSettings: Boolean,
+        isServiceInstanceConnected: Boolean
+    ): Boolean = isConfiguredInSettings && isServiceInstanceConnected
+
+    /**
+     * Pure JVM-testable helper indicating whether the accessibility service is in Android's
+     * malfunctioning / zombie state (enabled in Settings, but service instance is not connected).
+     */
+    fun isAccessibilityMalfunctioning(
+        isConfiguredInSettings: Boolean,
+        isServiceInstanceConnected: Boolean
+    ): Boolean = isConfiguredInSettings && !isServiceInstanceConnected
+
+    /**
+     * Checks if the Accessibility Service is configured as enabled in Android Secure Settings.
+     */
+    fun isAccessibilityServiceConfiguredInSettings(context: Context): Boolean {
         val targetService1 = "${context.packageName}/com.familylink.buddy.child.service.WifiAccessibilityHelperService"
         val targetService2 = "${context.packageName}/.service.WifiAccessibilityHelperService"
 
@@ -82,6 +103,45 @@ object SetupGuideHelper {
             }
         }
         return false
+    }
+
+    private fun isBoundInAccessibilityManager(context: Context): Boolean {
+        return try {
+            val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+            val enabledList = am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                ?: return false
+            enabledList.any { info ->
+                val serviceInfo = info.resolveInfo?.serviceInfo
+                serviceInfo?.packageName == context.packageName &&
+                    serviceInfo?.name == WifiAccessibilityHelperService::class.java.name
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error querying AccessibilityManager enabled services", e)
+            false
+        }
+    }
+
+    /**
+     * Checks if the Accessibility Service is actually live and connected (not in a zombie state).
+     */
+    fun isAccessibilityServiceEnabled(context: Context): Boolean {
+        val isServiceConnected = WifiAccessibilityHelperService.instance != null
+        val isConfiguredOrBound =
+            isAccessibilityServiceConfiguredInSettings(context) || isBoundInAccessibilityManager(context)
+        return isAccessibilityHealthOk(
+            isConfiguredInSettings = isConfiguredOrBound,
+            isServiceInstanceConnected = isServiceConnected
+        )
+    }
+
+    /**
+     * Returns true when Accessibility is enabled in Settings, yet the live service instance is not bound.
+     */
+    fun isAccessibilityServiceMalfunctioning(context: Context): Boolean {
+        return isAccessibilityMalfunctioning(
+            isConfiguredInSettings = isAccessibilityServiceConfiguredInSettings(context),
+            isServiceInstanceConnected = WifiAccessibilityHelperService.instance != null
+        )
     }
 
     /**
@@ -342,17 +402,25 @@ fun SetupGuideContent(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val isServiceConnected by WifiAccessibilityHelperService.isConnectedFlow.collectAsState()
 
     var isAccessibilityEnabled by remember { mutableStateOf(SetupGuideHelper.isAccessibilityServiceEnabled(context)) }
+    var isAccessibilityMalfunctioning by remember { mutableStateOf(SetupGuideHelper.isAccessibilityServiceMalfunctioning(context)) }
     var isBatteryOptIgnored by remember { mutableStateOf(SetupGuideHelper.isBatteryOptimizationIgnored(context)) }
     var isDndGranted by remember { mutableStateOf(SetupGuideHelper.isNotificationPolicyAccessGranted(context)) }
     var isFamilyLinkAcknowledged by remember { mutableStateOf(SetupGuideHelper.isFamilyLinkAlwaysAllowedAcknowledged(context)) }
+
+    LaunchedEffect(isServiceConnected) {
+        isAccessibilityEnabled = SetupGuideHelper.isAccessibilityServiceEnabled(context)
+        isAccessibilityMalfunctioning = SetupGuideHelper.isAccessibilityServiceMalfunctioning(context)
+    }
 
     // Re-evaluate states automatically when returning from system settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 isAccessibilityEnabled = SetupGuideHelper.isAccessibilityServiceEnabled(context)
+                isAccessibilityMalfunctioning = SetupGuideHelper.isAccessibilityServiceMalfunctioning(context)
                 isBatteryOptIgnored = SetupGuideHelper.isBatteryOptimizationIgnored(context)
                 isDndGranted = SetupGuideHelper.isNotificationPolicyAccessGranted(context)
                 isFamilyLinkAcknowledged = SetupGuideHelper.isFamilyLinkAlwaysAllowedAcknowledged(context)
@@ -451,19 +519,30 @@ fun SetupGuideContent(
         SetupItemCard(
             itemNumber = 1,
             title = stringResource(R.string.setup_guide_item1_title),
-            subtitle = stringResource(R.string.setup_guide_item1_subtitle),
-            description = stringResource(R.string.setup_guide_item1_desc),
-            isCompleted = isAccessibilityEnabled,
-            actionButtonText = if (isAccessibilityEnabled) {
-                stringResource(R.string.setup_guide_item1_active)
+            subtitle = if (isAccessibilityMalfunctioning) {
+                stringResource(R.string.setup_guide_item1_malfunctioning_subtitle)
             } else {
-                stringResource(R.string.setup_guide_item1_enable)
+                stringResource(R.string.setup_guide_item1_subtitle)
+            },
+            description = if (isAccessibilityMalfunctioning) {
+                stringResource(R.string.setup_guide_item1_malfunctioning_desc)
+            } else {
+                stringResource(R.string.setup_guide_item1_desc)
+            },
+            isCompleted = isAccessibilityEnabled,
+            isWarning = isAccessibilityMalfunctioning,
+            actionButtonText = when {
+                isAccessibilityEnabled -> stringResource(R.string.setup_guide_item1_active)
+                isAccessibilityMalfunctioning -> stringResource(R.string.setup_guide_item1_fix)
+                else -> stringResource(R.string.setup_guide_item1_enable)
             },
             onActionClick = {
+                WifiAccessibilityHelperService.unlockAntiTamper()
                 SetupGuideHelper.openAccessibilitySettings(context)
             },
             secondaryActionText = stringResource(R.string.setup_guide_item1_app_info),
             onSecondaryActionClick = {
+                WifiAccessibilityHelperService.unlockAntiTamper()
                 SetupGuideHelper.openAppDetailsSettings(context)
             }
         )
@@ -582,10 +661,16 @@ private fun SetupItemCard(
     isCompleted: Boolean,
     actionButtonText: String,
     onActionClick: () -> Unit,
+    isWarning: Boolean = false,
     secondaryActionText: String? = null,
     onSecondaryActionClick: (() -> Unit)? = null
 ) {
     var expanded by remember { mutableStateOf(!isCompleted) }
+    LaunchedEffect(isCompleted) {
+        if (!isCompleted) {
+            expanded = true
+        }
+    }
 
     Surface(
         modifier = Modifier
@@ -639,7 +724,11 @@ private fun SetupItemCard(
                     Text(
                         text = subtitle,
                         fontSize = 12.sp,
-                        color = if (isCompleted) Color(0xFF10B981) else Color(0xFFC5C6C7)
+                        color = when {
+                            isCompleted -> Color(0xFF10B981)
+                            isWarning -> Color(0xFFF59E0B)
+                            else -> Color(0xFFC5C6C7)
+                        }
                     )
                 }
 

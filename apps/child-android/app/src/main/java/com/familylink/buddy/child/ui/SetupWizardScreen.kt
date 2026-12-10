@@ -63,10 +63,14 @@ fun SetupWizardScreen(
     val scope = rememberCoroutineScope()
 
     val prefs = remember { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
+    val isServiceConnected by WifiAccessibilityHelperService.isConnectedFlow.collectAsState()
 
     // Live States
     var isAccessibilityActive by remember {
-        mutableStateOf(SetupGuideHelper.isAccessibilityServiceEnabled(context) || WifiAccessibilityHelperService.instance != null)
+        mutableStateOf(SetupGuideHelper.isAccessibilityServiceEnabled(context))
+    }
+    var isAccessibilityMalfunctioning by remember {
+        mutableStateOf(SetupGuideHelper.isAccessibilityServiceMalfunctioning(context))
     }
     var isBatteryExempt by remember {
         mutableStateOf(SetupGuideHelper.isBatteryOptimizationIgnored(context))
@@ -116,11 +120,17 @@ fun SetupWizardScreen(
         mutableStateOf(SetupGuideHelper.canUseFullScreenIntent(context))
     }
 
+    LaunchedEffect(isServiceConnected) {
+        isAccessibilityActive = SetupGuideHelper.isAccessibilityServiceEnabled(context)
+        isAccessibilityMalfunctioning = SetupGuideHelper.isAccessibilityServiceMalfunctioning(context)
+    }
+
     // Refresh states when returning from Android system settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                isAccessibilityActive = SetupGuideHelper.isAccessibilityServiceEnabled(context) || WifiAccessibilityHelperService.instance != null
+                isAccessibilityActive = SetupGuideHelper.isAccessibilityServiceEnabled(context)
+                isAccessibilityMalfunctioning = SetupGuideHelper.isAccessibilityServiceMalfunctioning(context)
                 isBatteryExempt = SetupGuideHelper.isBatteryOptimizationIgnored(context)
                 isWifiActive = isWifiConnected(context)
                 isCameraGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -337,13 +347,22 @@ fun SetupWizardScreen(
             WizardStepCard(
                 stepNumber = 2,
                 title = stringResource(R.string.wizard_step2_title),
-                subtitle = stringResource(R.string.wizard_step2_subtitle),
-                description = stringResource(R.string.wizard_step2_desc),
-                isCompleted = isAccessibilityActive,
-                primaryButtonText = if (isAccessibilityActive) {
-                    stringResource(R.string.wizard_step2_btn_active)
+                subtitle = if (isAccessibilityMalfunctioning) {
+                    stringResource(R.string.wizard_step2_malfunctioning_subtitle)
                 } else {
-                    stringResource(R.string.wizard_step2_btn_enable)
+                    stringResource(R.string.wizard_step2_subtitle)
+                },
+                description = if (isAccessibilityMalfunctioning) {
+                    stringResource(R.string.wizard_step2_malfunctioning_desc)
+                } else {
+                    stringResource(R.string.wizard_step2_desc)
+                },
+                isCompleted = isAccessibilityActive,
+                isWarning = isAccessibilityMalfunctioning,
+                primaryButtonText = when {
+                    isAccessibilityActive -> stringResource(R.string.wizard_step2_btn_active)
+                    isAccessibilityMalfunctioning -> stringResource(R.string.wizard_step2_btn_fix)
+                    else -> stringResource(R.string.wizard_step2_btn_enable)
                 },
                 onPrimaryClick = {
                     if (!isAccessibilityActive) {
@@ -1200,6 +1219,7 @@ private fun WizardStepCard(
     isCompleted: Boolean,
     primaryButtonText: String,
     onPrimaryClick: () -> Unit,
+    isWarning: Boolean = false,
     secondaryButtonText: String? = null,
     onSecondaryClick: (() -> Unit)? = null
 ) {
@@ -1243,7 +1263,11 @@ private fun WizardStepCard(
                     Text(
                         text = subtitle,
                         fontSize = 12.sp,
-                        color = if (isCompleted) Color(0xFF10B981) else Color(0xFFC5C6C7)
+                        color = when {
+                            isCompleted -> Color(0xFF10B981)
+                            isWarning -> Color(0xFFF59E0B)
+                            else -> Color(0xFFC5C6C7)
+                        }
                     )
                 }
             }

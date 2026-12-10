@@ -258,5 +258,20 @@ void main() {
       expect(de.alarmFullScreenPermissionMissingDesc, contains('Vollbild'));
       expect(de.alarmPermissionWarningTitle, isNot(equals(en.alarmPermissionWarningTitle)));
     });
+
+    test('Screenshot timeout error string is localized in EN and DE', () {
+      final en = AppStrings.getStrings('en');
+      final de = AppStrings.getStrings('de');
+
+      expect(
+        en.screenshotTimeoutError,
+        'Screenshot request timed out. Make sure the child tablet is awake, unlocked, and on the same Wi-Fi, then try again.',
+      );
+      expect(
+        de.screenshotTimeoutError,
+        'Zeitüberschreitung beim Screenshot. Stelle sicher, dass das Kinder-Tablet wach, entsperrt und im selben WLAN ist, und versuche es erneut.',
+      );
+      expect(de.screenshotTimeoutError, isNot(equals(en.screenshotTimeoutError)));
+    });
   });
 }

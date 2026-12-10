@@ -98,6 +98,7 @@ class MainActivity : ComponentActivity() {
     private val hasUsageAccessState = mutableStateOf(false)
     private val hasCameraPermissionState = mutableStateOf(false)
     private val isAccessibilityEnabledState = mutableStateOf(false)
+    private val isAccessibilityMalfunctioningState = mutableStateOf(false)
 
     private fun playCoinSound() {
         try {
@@ -254,6 +255,13 @@ class MainActivity : ComponentActivity() {
                     val hasUsageAccess by hasUsageAccessState
                     val hasCameraPermission by hasCameraPermissionState
                     val isAccessibilityEnabled by isAccessibilityEnabledState
+                    val isAccessibilityMalfunctioning by isAccessibilityMalfunctioningState
+                    val isServiceConnected by WifiAccessibilityHelperService.isConnectedFlow.collectAsState()
+
+                    LaunchedEffect(isServiceConnected) {
+                        isAccessibilityEnabledState.value = SetupGuideHelper.isAccessibilityServiceEnabled(this@MainActivity)
+                        isAccessibilityMalfunctioningState.value = SetupGuideHelper.isAccessibilityServiceMalfunctioning(this@MainActivity)
+                    }
 
                     var showParentMenu by remember { mutableStateOf(false) }
                     var showSetupWizard by remember { mutableStateOf(false) }
@@ -450,24 +458,39 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
 
-                                // Minimal critical permission alert ONLY if a critical permission is missing
+                                // Minimal critical permission alert ONLY if a critical permission is missing or malfunctioning
                                 val missingCritical = buildList {
-                                    if (!isAccessibilityEnabled) add(stringResource(R.string.perm_name_a11y))
+                                    if (!isAccessibilityEnabled && !isAccessibilityMalfunctioning) {
+                                        add(stringResource(R.string.perm_name_a11y))
+                                    }
                                     if (!hasOverlayPermission) add(stringResource(R.string.perm_name_overlay))
                                     if (!hasUsageAccess) add(stringResource(R.string.perm_name_usage))
                                 }
-                                if (missingCritical.isNotEmpty()) {
+                                if (missingCritical.isNotEmpty() || isAccessibilityMalfunctioning) {
+                                    val bannerText = when {
+                                        isAccessibilityMalfunctioning && missingCritical.isNotEmpty() ->
+                                            stringResource(
+                                                R.string.perm_critical_banner_a11y_malfunctioning_and_missing,
+                                                missingCritical.joinToString(", ")
+                                            )
+                                        isAccessibilityMalfunctioning ->
+                                            stringResource(R.string.perm_critical_banner_a11y_malfunctioning)
+                                        else ->
+                                            stringResource(R.string.perm_critical_banner, missingCritical.joinToString(", "))
+                                    }
+                                    val onBannerFixClick = {
+                                        if (!isAccessibilityEnabled) {
+                                            WifiAccessibilityHelperService.unlockAntiTamper()
+                                            SetupGuideHelper.openAccessibilitySettings(this@MainActivity)
+                                        } else {
+                                            openParentMenu()
+                                        }
+                                    }
                                     Card(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(bottom = 14.dp)
-                                            .clickable {
-                                                if (!isAccessibilityEnabled) {
-                                                    SetupGuideHelper.openAccessibilitySettings(this@MainActivity)
-                                                } else {
-                                                    openParentMenu()
-                                                }
-                                            },
+                                            .clickable { onBannerFixClick() },
                                         shape = RoundedCornerShape(12.dp),
                                         colors = CardDefaults.cardColors(containerColor = Color(0xFF3A1C20))
                                     ) {
@@ -479,7 +502,7 @@ class MainActivity : ComponentActivity() {
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Text(
-                                                text = stringResource(R.string.perm_critical_banner, missingCritical.joinToString(", ")),
+                                                text = bannerText,
                                                 color = Color.White,
                                                 fontWeight = FontWeight.SemiBold,
                                                 fontSize = 12.sp,
@@ -487,13 +510,7 @@ class MainActivity : ComponentActivity() {
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
                                             TextButton(
-                                                onClick = {
-                                                    if (!isAccessibilityEnabled) {
-                                                        SetupGuideHelper.openAccessibilitySettings(this@MainActivity)
-                                                    } else {
-                                                        openParentMenu()
-                                                    }
-                                                },
+                                                onClick = onBannerFixClick,
                                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                             ) {
                                                 Text(
@@ -776,6 +793,7 @@ class MainActivity : ComponentActivity() {
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
         isAccessibilityEnabledState.value = SetupGuideHelper.isAccessibilityServiceEnabled(this)
+        isAccessibilityMalfunctioningState.value = SetupGuideHelper.isAccessibilityServiceMalfunctioning(this)
         refreshRealAppUsageData()
     }
 

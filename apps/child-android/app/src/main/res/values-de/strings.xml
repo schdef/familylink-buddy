@@ -176,6 +176,9 @@
     <string name="wizard_step2_desc">Erlaubt der App, das WLAN während der Schlafenszeit ohne Root automatisch umzuschalten. Wähle in der Liste \'FamilyLink Buddy\' und aktiviere den Schalter.</string>
     <string name="wizard_step2_btn_active">✓ Aktiviert</string>
     <string name="wizard_step2_btn_enable">Bedienungshilfe einschalten</string>
+    <string name="wizard_step2_btn_fix">In Einstellungen reparieren</string>
+    <string name="wizard_step2_malfunctioning_subtitle">⚠️ In Einstellungen aktiv, reagiert aber nicht</string>
+    <string name="wizard_step2_malfunctioning_desc">Die Bedienungshilfe ist in den Android-Einstellungen eingeschaltet, reagiert aber aktuell nicht. Tippe auf \'In Einstellungen reparieren\', schalte \'FamilyLink Buddy\' AUS und wieder AN und kehre dann zurück.</string>
     <string name="wizard_step2_toast_error">Konnte Bedienungshilfen nicht öffnen</string>
     <string name="wizard_step3_title">Akku-Optimierung deaktivieren</string>
     <string name="wizard_step3_subtitle">Zuverlässiger Hintergrundbetrieb</string>
@@ -235,6 +238,9 @@
     <string name="setup_guide_item1_desc">Ermöglicht das automatische Umschalten des WLAN-Schalters zur Nachtruhe in den Schnelleinstellungen ohne Root.\n\nFalls ausgegraut: Auf \'App-Info\' tippen -&gt; oben rechts auf die 3 Punkte (⋮) -&gt; \'Eingeschränkte Einstellungen zulassen\'. Danach hier \'Aktivieren\' wählen.</string>
     <string name="setup_guide_item1_active">Aktiviert</string>
     <string name="setup_guide_item1_enable">Aktivieren</string>
+    <string name="setup_guide_item1_fix">In Einstellungen reparieren</string>
+    <string name="setup_guide_item1_malfunctioning_subtitle">⚠️ In Einstellungen aktiv, reagiert aber nicht</string>
+    <string name="setup_guide_item1_malfunctioning_desc">Die Bedienungshilfe ist in den Android-Einstellungen aktiviert, reagiert aber nicht. Tippe auf \'In Einstellungen reparieren\', schalte \'FamilyLink Buddy\' AUS und wieder AN und kehre zurück.</string>
     <string name="setup_guide_item1_app_info">App-Info (3 Punkte)</string>
     <string name="setup_guide_item2_title">Google Family Link: \'Immer zulassen\'</string>
     <string name="setup_guide_item2_subtitle">Wichtig gegen Schlafenszeit-Pausierung</string>
@@ -310,6 +316,8 @@
     <string name="parent_menu_updates_section">App-Updates &amp; Hintergrunddienst</string>
     <string name="parent_menu_dev_tools">Entwickler- &amp; Testwerkzeuge</string>
     <string name="perm_critical_banner">⚠️ Einrichtung unvollständig: %1$s fehlt</string>
+    <string name="perm_critical_banner_a11y_malfunctioning">⚠️ Bedienungshilfe reagiert nicht: FamilyLink Buddy in den Einstellungen AUS- und wieder AN-schalten</string>
+    <string name="perm_critical_banner_a11y_malfunctioning_and_missing">⚠️ Bedienungshilfe reagiert nicht (AUS &amp; AN schalten) &amp; fehlend: %1$s</string>
     <string name="perm_critical_fix_btn">Beheben</string>
     <string name="perm_name_a11y">Bedienungshilfe</string>
     <string name="perm_name_overlay">Einblendung</string>

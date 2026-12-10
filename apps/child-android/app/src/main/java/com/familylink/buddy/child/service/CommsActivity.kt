@@ -1,7 +1,9 @@
 package com.familylink.buddy.child.service
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
@@ -14,6 +16,9 @@ import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -40,8 +45,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.familylink.buddy.child.R
 import com.familylink.buddy.child.data.FamilyTimeRepository
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -56,12 +59,29 @@ class CommsActivity : ComponentActivity() {
     }
 
     private lateinit var webRtcManager: WebRtcManager
-    private val activityScope = CoroutineScope(Dispatchers.Main)
     private var isIncomingSimulation = false
     private val deviceTokenState = mutableStateOf("")
+    private var beepAudioTrack: AudioTrack? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        val recordAudioLauncher = registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { isGranted ->
+            if (!isGranted) {
+                Log.w(TAG, "RECORD_AUDIO permission denied; Walkie-Talkie microphone input disabled")
+            }
+        }
+        try {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed requesting RECORD_AUDIO permission", t)
+        }
         
         // Show over lockscreen
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -76,7 +96,7 @@ class CommsActivity : ComponentActivity() {
         }
 
         // Initialize WebRTC wrapper
-        webRtcManager = WebRtcManager(applicationContext, activityScope)
+        webRtcManager = WebRtcManager(applicationContext, lifecycleScope)
         
         val action = intent.getStringExtra("action") ?: ""
         if (action == "SIMULATE_RECEIVE") {
@@ -84,19 +104,28 @@ class CommsActivity : ComponentActivity() {
         }
 
         setContent {
-            CommsScreenContent(
-                isSimulation = isIncomingSimulation,
-                onClose = {
-                    webRtcManager.closeActiveSession()
-                    finish()
-                },
-                webRtcManager = webRtcManager,
-                deviceToken = deviceTokenState.value
-            )
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    background = Color(0xFF0B0C10),
+                    surface = Color(0xFF1F2833),
+                    primary = Color(0xFF66FCF1),
+                    secondary = Color(0xFF45A29E)
+                )
+            ) {
+                CommsScreenContent(
+                    isSimulation = isIncomingSimulation,
+                    onClose = {
+                        webRtcManager.closeActiveSession()
+                        finish()
+                    },
+                    webRtcManager = webRtcManager,
+                    deviceToken = deviceTokenState.value
+                )
+            }
         }
 
         // Register signaling listeners
-        activityScope.launch {
+        lifecycleScope.launch {
             val repo = FamilyTimeRepository(applicationContext)
             val volumeState = repo.volumeState.first()
             val token = volumeState.deviceToken
@@ -117,11 +146,29 @@ class CommsActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        safeReleaseBeepTrack()
         webRtcManager.closeActiveSession()
     }
 
-    private fun triggerBeepSound() {
+    private fun safeReleaseBeepTrack() {
+        val track = beepAudioTrack ?: return
+        beepAudioTrack = null
         try {
+            if (track.state == AudioTrack.STATE_INITIALIZED &&
+                track.playState == AudioTrack.PLAYSTATE_PLAYING
+            ) {
+                track.stop()
+            }
+        } catch (_: Throwable) {}
+        try {
+            track.release()
+        } catch (_: Throwable) {}
+    }
+
+    private fun triggerBeepSound() {
+        var audioTrack: AudioTrack? = null
+        try {
+            safeReleaseBeepTrack()
             val sampleRate = 8000
             val duration = 0.15
             val numSamples = (duration * sampleRate).toInt()
@@ -141,7 +188,7 @@ class CommsActivity : ComponentActivity() {
                 generatedSnd[idx++] = (valSample and 0xff00 ushr 8).toByte()
             }
 
-            val audioTrack = AudioTrack(
+            audioTrack = AudioTrack(
                 AudioManager.STREAM_MUSIC,
                 sampleRate,
                 AudioFormat.CHANNEL_OUT_MONO,
@@ -149,10 +196,29 @@ class CommsActivity : ComponentActivity() {
                 generatedSnd.size,
                 AudioTrack.MODE_STATIC
             )
-            audioTrack.write(generatedSnd, 0, generatedSnd.size)
+            if (audioTrack.state != AudioTrack.STATE_INITIALIZED) {
+                Log.w(TAG, "Beep AudioTrack not initialized (state=${audioTrack.state})")
+                try { audioTrack.release() } catch (_: Throwable) {}
+                return
+            }
+            val written = audioTrack.write(generatedSnd, 0, generatedSnd.size)
+            if (written < 0) {
+                Log.w(TAG, "Beep AudioTrack write failed (code=$written)")
+                try { audioTrack.release() } catch (_: Throwable) {}
+                return
+            }
             audioTrack.play()
-        } catch (e: Exception) {
-            Log.e(TAG, "Error playing synth roger beep", e)
+            beepAudioTrack = audioTrack
+            audioTrack = null
+            lifecycleScope.launch {
+                delay(250L)
+                safeReleaseBeepTrack()
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error playing synth roger beep", t)
+            try {
+                audioTrack?.release()
+            } catch (_: Throwable) {}
         }
     }
 

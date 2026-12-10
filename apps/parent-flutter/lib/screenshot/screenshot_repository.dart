@@ -94,6 +94,22 @@ class ScreenshotRepository extends ChangeNotifier {
         str.contains('permission_denied');
   }
 
+  /// Returns true when the error specifically indicates the child device's
+  /// Accessibility Service is disabled or disconnected (excludes timeouts).
+  static bool isAccessibilityError(String? error) {
+    if (error == null) return false;
+    final lower = error.toLowerCase();
+    return lower.contains('accessibility') ||
+        lower.contains('is not connected');
+  }
+
+  /// Returns true when the error indicates a network/request timeout.
+  static bool isTimeoutError(String? error) {
+    if (error == null) return false;
+    final lower = error.toLowerCase();
+    return lower.contains('timeout') || lower.contains('timed out');
+  }
+
   /// Translates exceptions into friendly, actionable error messages.
   static String formatError(dynamic e) {
     if (e == null) return '';

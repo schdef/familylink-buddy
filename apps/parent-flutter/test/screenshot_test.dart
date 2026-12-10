@@ -452,11 +452,66 @@ void main() {
 
       expect(result, isNull);
       expect(repo.lastError, 'Accessibility Service is not connected');
-      final errorLower = repo.lastError!.toLowerCase();
-      final isAccessibilityOrTimeout = errorLower.contains('accessibility') ||
-          errorLower.contains('is not connected') ||
-          errorLower.contains('timeout');
-      expect(isAccessibilityOrTimeout, isTrue);
+      expect(ScreenshotRepository.isAccessibilityError(repo.lastError), isTrue);
+      expect(ScreenshotRepository.isTimeoutError(repo.lastError), isFalse);
+    });
+
+    test('error classification distinguishes accessibility errors from timeouts', () {
+      expect(
+        ScreenshotRepository.isAccessibilityError('Accessibility Service is not connected'),
+        isTrue,
+      );
+      expect(
+        ScreenshotRepository.isTimeoutError('Accessibility Service is not connected'),
+        isFalse,
+      );
+
+      expect(
+        ScreenshotRepository.isAccessibilityError(
+          'Accessibility Service is not connected (enabled in Settings but not running)',
+        ),
+        isTrue,
+      );
+      expect(
+        ScreenshotRepository.isTimeoutError(
+          'Accessibility Service is not connected (enabled in Settings but not running)',
+        ),
+        isFalse,
+      );
+
+      expect(
+        ScreenshotRepository.isAccessibilityError(
+          'TimeoutException after 0:00:12.000000: Future not completed',
+        ),
+        isFalse,
+      );
+      expect(
+        ScreenshotRepository.isTimeoutError(
+          'TimeoutException after 0:00:12.000000: Future not completed',
+        ),
+        isTrue,
+      );
+
+      expect(
+        ScreenshotRepository.isAccessibilityError('Screenshot request timed out'),
+        isFalse,
+      );
+      expect(
+        ScreenshotRepository.isTimeoutError('Screenshot request timed out'),
+        isTrue,
+      );
+
+      expect(
+        ScreenshotRepository.isAccessibilityError('Take screenshot failed with error code: 4'),
+        isFalse,
+      );
+      expect(
+        ScreenshotRepository.isTimeoutError('Take screenshot failed with error code: 4'),
+        isFalse,
+      );
+
+      expect(ScreenshotRepository.isAccessibilityError(null), isFalse);
+      expect(ScreenshotRepository.isTimeoutError(null), isFalse);
     });
 
     test('closeCurrentApp succeeds via direct LAN HTTP', () async {
@@ -1248,6 +1303,62 @@ void main() {
       // Close viewer
       await tester.tap(find.byIcon(Icons.close_rounded));
       await tester.pumpAndSettle();
+    });
+
+    testWidgets('timeout error renders timeout message in inline banner and SnackBar, not accessibility message', (tester) async {
+      final mockClient = MockClient((request) async {
+        throw TimeoutException('Future not completed', const Duration(seconds: 12));
+      });
+      final screenshotRepo = ScreenshotRepository(httpClient: mockClient);
+      final volumeRepo = VolumeRepository();
+
+      await tester.pumpWidget(
+        createTestWidget(
+          screenshotRepo: screenshotRepo,
+          volumeRepo: volumeRepo,
+          localIpAddress: '192.168.1.55',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('capture_screenshot_button')));
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      final strings = AppStrings.getStrings('de');
+      expect(find.text(strings.screenshotTimeoutError), findsNWidgets(2)); // SnackBar + inline banner
+      expect(find.text(strings.accessibilityServiceRequired), findsNothing);
+    });
+
+    testWidgets('accessibility error renders accessibility message in inline banner and SnackBar', (tester) async {
+      final mockClient = MockClient((request) async {
+        return http.Response(
+          jsonEncode({
+            'status': 'error',
+            'message': 'Accessibility Service is not connected',
+          }),
+          500,
+        );
+      });
+      final screenshotRepo = ScreenshotRepository(httpClient: mockClient);
+      final volumeRepo = VolumeRepository();
+
+      await tester.pumpWidget(
+        createTestWidget(
+          screenshotRepo: screenshotRepo,
+          volumeRepo: volumeRepo,
+          localIpAddress: '192.168.1.55',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('capture_screenshot_button')));
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      final strings = AppStrings.getStrings('de');
+      expect(find.text(strings.accessibilityServiceRequired), findsNWidgets(2)); // SnackBar + inline banner
+      expect(find.text(strings.screenshotTimeoutError), findsNothing);
     });
   });
 }

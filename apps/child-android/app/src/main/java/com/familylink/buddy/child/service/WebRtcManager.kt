@@ -29,6 +29,31 @@ class WebRtcManager(
         private const val TAG = "WebRtcManager"
         @Volatile
         var activeInstance: WebRtcManager? = null
+
+        @Volatile
+        var isWebRtcInitialized = false
+
+        /**
+         * Pure helper to detect Android Emulator builds for walkie-talkie simulation fallback.
+         */
+        fun isEmulatorDevice(
+            brand: String,
+            device: String,
+            hardware: String,
+            model: String,
+            product: String
+        ): Boolean {
+            return (brand.startsWith("generic") && device.startsWith("generic"))
+                || hardware.contains("goldfish")
+                || hardware.contains("ranchu")
+                || model.contains("google_sdk")
+                || model.contains("Emulator")
+                || model.contains("Android SDK built for x86")
+                || product.contains("sdk_google")
+                || product.contains("google_sdk")
+                || product.contains("emulator")
+                || product.contains("simulator")
+        }
     }
 
     private var peerConnectionFactory: PeerConnectionFactory? = null
@@ -61,19 +86,8 @@ class WebRtcManager(
         val hardware = Build.HARDWARE ?: ""
         val model = Build.MODEL ?: ""
         val product = Build.PRODUCT ?: ""
-        
-        val runningOnEmulator = (brand.startsWith("generic") && device.startsWith("generic"))
-                || hardware.contains("goldfish")
-                || hardware.contains("ranchu")
-                || model.contains("google_sdk")
-                || model.contains("Emulator")
-                || model.contains("Android SDK built for x86")
-                || product.contains("sdk_google")
-                || product.contains("google_sdk")
-                || product.contains("emulator")
-                || product.contains("simulator")
 
-        if (runningOnEmulator) {
+        if (isEmulatorDevice(brand, device, hardware, model, product)) {
             Log.i(TAG, "Running on Android Emulator: forcing Walkie-Talkie Simulation Mode")
             isSimulating = true
         }
@@ -81,26 +95,61 @@ class WebRtcManager(
 
     private fun initWebRtc() {
         try {
-            // Initialize WebRTC PeerConnectionFactory
-            val options = PeerConnectionFactory.InitializationOptions.builder(context)
-                .setEnableInternalTracer(true)
-                .createInitializationOptions()
-            PeerConnectionFactory.initialize(options)
+            // Initialize WebRTC PeerConnectionFactory once per process
+            synchronized(Companion) {
+                if (!isWebRtcInitialized) {
+                    val options = PeerConnectionFactory.InitializationOptions.builder(context)
+                        .setEnableInternalTracer(true)
+                        .createInitializationOptions()
+                    PeerConnectionFactory.initialize(options)
+                    isWebRtcInitialized = true
+                }
+            }
 
             val factoryOptions = PeerConnectionFactory.Options()
-            val audioDeviceModule = JavaAudioDeviceModule.builder(context).createAudioDeviceModule()
+            val audioDeviceModule = JavaAudioDeviceModule.builder(context)
+                .setAudioRecordErrorCallback(object : JavaAudioDeviceModule.AudioRecordErrorCallback {
+                    override fun onWebRtcAudioRecordInitError(errorMessage: String?) {
+                        Log.e(TAG, "WebRTC AudioRecord init error: $errorMessage")
+                    }
+
+                    override fun onWebRtcAudioRecordStartError(
+                        errorCode: JavaAudioDeviceModule.AudioRecordStartErrorCode?,
+                        errorMessage: String?
+                    ) {
+                        Log.e(TAG, "WebRTC AudioRecord start error ($errorCode): $errorMessage")
+                    }
+
+                    override fun onWebRtcAudioRecordError(errorMessage: String?) {
+                        Log.e(TAG, "WebRTC AudioRecord error: $errorMessage")
+                    }
+                })
+                .setAudioTrackErrorCallback(object : JavaAudioDeviceModule.AudioTrackErrorCallback {
+                    override fun onWebRtcAudioTrackInitError(errorMessage: String?) {
+                        Log.e(TAG, "WebRTC AudioTrack init error: $errorMessage")
+                    }
+
+                    override fun onWebRtcAudioTrackStartError(
+                        errorCode: JavaAudioDeviceModule.AudioTrackStartErrorCode?,
+                        errorMessage: String?
+                    ) {
+                        Log.e(TAG, "WebRTC AudioTrack start error ($errorCode): $errorMessage")
+                    }
+
+                    override fun onWebRtcAudioTrackError(errorMessage: String?) {
+                        Log.e(TAG, "WebRTC AudioTrack error: $errorMessage")
+                    }
+                })
+                .createAudioDeviceModule()
 
             peerConnectionFactory = PeerConnectionFactory.builder()
                 .setOptions(factoryOptions)
                 .setAudioDeviceModule(audioDeviceModule)
                 .createPeerConnectionFactory()
-            
+
             Log.d(TAG, "WebRTC Factory initialized successfully")
-        } catch (e: UnsatisfiedLinkError) {
-            Log.e(TAG, "WebRTC JNI libraries not found, running in EMULATOR Fallback Mode", e)
-            isSimulating = true
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to initialize WebRTC standard client, fallback enabled", e)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to initialize WebRTC, enabling fallback simulation mode", t)
             isSimulating = true
         }
     }
@@ -268,39 +317,81 @@ class WebRtcManager(
         }
     }
 
+    private fun safeStopAndReleaseAudioTrack(track: AudioTrack?) {
+        if (track == null) return
+        try {
+            if (track.state == AudioTrack.STATE_INITIALIZED &&
+                track.playState == AudioTrack.PLAYSTATE_PLAYING
+            ) {
+                track.stop()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error stopping AudioTrack safely", t)
+        }
+        try {
+            track.release()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error releasing AudioTrack safely", t)
+        }
+    }
+
     private fun playSimulatedAudioStream() {
         simulationJob?.cancel()
+        safeStopAndReleaseAudioTrack(audioTrackMock)
+        audioTrackMock = null
         simulationJob = coroutineScope.launch(Dispatchers.Default) {
-            val sampleRate = 8000
-            val bufferSize = AudioTrack.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            )
-            
-            val audioTrack = AudioTrack(
-                AudioManager.STREAM_MUSIC,
-                sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                bufferSize,
-                AudioTrack.MODE_STREAM
-            )
-            audioTrackMock = audioTrack
-            audioTrack.play()
-
-            // Play a synthetic repeating tone representing walkie-talkie audio stream
-            val frequency = 440.0
-            val buffer = ShortArray(bufferSize)
-            var angle = 0.0
-            
-            while (isActive) {
-                for (i in buffer.indices) {
-                    buffer[i] = (Math.sin(angle) * 32767).toInt().toShort()
-                    angle += 2.0 * Math.PI * frequency / sampleRate
+            var audioTrack: AudioTrack? = null
+            try {
+                val sampleRate = 8000
+                val bufferSize = AudioTrack.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                )
+                if (bufferSize <= 0) {
+                    Log.w(TAG, "Invalid AudioTrack bufferSize=$bufferSize; skipping simulated audio")
+                    return@launch
                 }
-                audioTrack.write(buffer, 0, buffer.size)
-                delay(50)
+
+                audioTrack = AudioTrack(
+                    AudioManager.STREAM_MUSIC,
+                    sampleRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferSize,
+                    AudioTrack.MODE_STREAM
+                )
+                if (audioTrack.state != AudioTrack.STATE_INITIALIZED) {
+                    Log.w(TAG, "Simulated AudioTrack failed to initialize (state=${audioTrack.state})")
+                    return@launch
+                }
+                audioTrackMock = audioTrack
+                audioTrack.play()
+
+                // Play a synthetic repeating tone representing walkie-talkie audio stream
+                val frequency = 440.0
+                val buffer = ShortArray(bufferSize)
+                var angle = 0.0
+
+                while (isActive) {
+                    for (i in buffer.indices) {
+                        buffer[i] = (Math.sin(angle) * 32767).toInt().toShort()
+                        angle += 2.0 * Math.PI * frequency / sampleRate
+                    }
+                    val written = audioTrack.write(buffer, 0, buffer.size)
+                    if (written < 0) {
+                        Log.w(TAG, "Simulated AudioTrack write returned $written")
+                        break
+                    }
+                    delay(50)
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Error in simulated audio stream", t)
+            } finally {
+                safeStopAndReleaseAudioTrack(audioTrack)
+                if (audioTrackMock === audioTrack) {
+                    audioTrackMock = null
+                }
             }
         }
     }
@@ -314,8 +405,8 @@ class WebRtcManager(
     fun stopLocalSpeakSimulation() {
         if (!isSimulating) return
         simulationJob?.cancel()
-        audioTrackMock?.stop()
-        audioTrackMock?.release()
+        simulationJob = null
+        safeStopAndReleaseAudioTrack(audioTrackMock)
         audioTrackMock = null
         onStreamStateChanged?.invoke(false)
     }
@@ -325,14 +416,17 @@ class WebRtcManager(
             activeInstance = null
         }
 
-        peerConnection?.close()
+        try {
+            peerConnection?.close()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error closing PeerConnection", t)
+        }
         peerConnection = null
         localAudioTrack = null
 
         simulationJob?.cancel()
         simulationJob = null
-        audioTrackMock?.stop()
-        audioTrackMock?.release()
+        safeStopAndReleaseAudioTrack(audioTrackMock)
         audioTrackMock = null
 
         activeSessionId = null

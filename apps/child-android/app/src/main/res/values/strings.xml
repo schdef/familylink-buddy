@@ -176,6 +176,9 @@
     <string name="wizard_step2_desc">Allows the app to automatically toggle Wi-Fi during bedtime without root. Select \'FamilyLink Buddy\' in the list and enable the switch.</string>
     <string name="wizard_step2_btn_active">✓ Enabled</string>
     <string name="wizard_step2_btn_enable">Enable Accessibility Service</string>
+    <string name="wizard_step2_btn_fix">Fix in Settings</string>
+    <string name="wizard_step2_malfunctioning_subtitle">⚠️ Enabled in Settings, but not responding</string>
+    <string name="wizard_step2_malfunctioning_desc">The Accessibility Service is switched on in Android Settings, but is currently not responding. Tap \'Fix in Settings\', toggle \'FamilyLink Buddy\' OFF and back ON, then return here.</string>
     <string name="wizard_step2_toast_error">Could not open accessibility settings</string>
     <string name="wizard_step3_title">Disable Battery Optimization</string>
     <string name="wizard_step3_subtitle">Reliable background operation</string>
@@ -235,6 +238,9 @@
     <string name="setup_guide_item1_desc">Allows automatic toggling of the Wi-Fi switch at bedtime in quick settings without root.\n\nIf grayed out: Tap \'App Info\' -&gt; top right 3 dots (⋮) -&gt; \'Allow restricted settings\'. Then choose \'Enable\' here.</string>
     <string name="setup_guide_item1_active">Enabled</string>
     <string name="setup_guide_item1_enable">Enable</string>
+    <string name="setup_guide_item1_fix">Fix in Settings</string>
+    <string name="setup_guide_item1_malfunctioning_subtitle">⚠️ Enabled in Settings, but not responding</string>
+    <string name="setup_guide_item1_malfunctioning_desc">The Accessibility Service is enabled in Android Settings, but is not responding. Tap \'Fix in Settings\', toggle \'FamilyLink Buddy\' OFF and back ON, then return here.</string>
     <string name="setup_guide_item1_app_info">App Info (3 dots)</string>
     <string name="setup_guide_item2_title">Google Family Link: \'Always allow\'</string>
     <string name="setup_guide_item2_subtitle">Important against bedtime pausing</string>
@@ -310,6 +316,8 @@
     <string name="parent_menu_updates_section">App Updates &amp; Service</string>
     <string name="parent_menu_dev_tools">Developer &amp; Testing Tools</string>
     <string name="perm_critical_banner">⚠️ Setup incomplete: %1$s missing</string>
+    <string name="perm_critical_banner_a11y_malfunctioning">⚠️ Accessibility not responding: toggle FamilyLink Buddy OFF and back ON in Settings</string>
+    <string name="perm_critical_banner_a11y_malfunctioning_and_missing">⚠️ Accessibility not responding (toggle OFF &amp; ON) &amp; missing: %1$s</string>
     <string name="perm_critical_fix_btn">Fix</string>
     <string name="perm_name_a11y">Accessibility</string>
     <string name="perm_name_overlay">Overlay</string>
