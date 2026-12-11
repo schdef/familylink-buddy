@@ -75,7 +75,7 @@ class ReleaseInfo {
 
 class UpdaterService {
   static const MethodChannel _platform = MethodChannel('com.familylink.buddy.parent/updater');
-  static const String currentVersion = '1.1.7';
+  static const String currentVersion = '1.1.8';
 
   static MethodChannel get platformChannel => _platform;
 
@@ -104,7 +104,7 @@ class UpdaterService {
   /// Fetches latest release metadata from GitHub repository releases endpoint.
   static Future<ReleaseInfo?> fetchLatestRelease({http.Client? client}) async {
     const fallbackRelease = ReleaseInfo(
-      tagName: 'v1.1.7',
+      tagName: 'v1.1.8',
       releaseNotes: '',
       parentApkUrl: 'https://github.com/schdef/familylink-buddy/releases/latest/download/parent-app-release.apk',
       childApkUrl: 'https://github.com/schdef/familylink-buddy/releases/latest/download/child-app-release.apk',
@@ -118,7 +118,7 @@ class UpdaterService {
         url,
         headers: {
           'Accept': 'application/vnd.github.v3+json',
-          'User-Agent': 'FamilyLinkBuddy-Parent/1.1.7',
+          'User-Agent': 'FamilyLinkBuddy-Parent/1.1.8',
         },
       ).timeout(const Duration(seconds: 10));
 
@@ -257,7 +257,7 @@ class UpdaterService {
       try {
         final uri = Uri.parse(candidateUrl);
         final request = http.Request('GET', uri);
-        request.headers['User-Agent'] = 'FamilyLinkBuddy-Parent/1.1.7';
+        request.headers['User-Agent'] = 'FamilyLinkBuddy-Parent/1.1.8';
         final response = await client.send(request).timeout(const Duration(seconds: 15));
 
         if (response.statusCode < 200 || response.statusCode >= 300) {
