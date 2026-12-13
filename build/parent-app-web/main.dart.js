@@ -32220,7 +32220,7 @@ l=A.c4("https://api.github.com/repos/schdef/familylink-buddy/releases/latest")
 p=4
 g=t.N
 s=7
-return A.h(m.lC("GET",l,A.a_(["Accept","application/vnd.github.v3+json","User-Agent","FamilyLinkBuddy-Parent/1.2.0"],g,g)).bB(B.te),$async$asJ)
+return A.h(m.lC("GET",l,A.a_(["Accept","application/vnd.github.v3+json","User-Agent","FamilyLinkBuddy-Parent/1.2.1"],g,g)).bB(B.te),$async$asJ)
 case 7:k=c
 if(k.b===200){g=k
 j=t.P.a(B.I.cv(A.cB(A.cz(g.e)).bD(g.w),null))
@@ -111611,7 +111611,7 @@ $2(a,b){var s,r,q,p,o,n,m,l,k,j,i,h=null,g=A.aq(a),f=$.w7,e=f==null?h:f.gfz()
 f=t.p
 s=A.ah(A.b([B.RB,B.ac,A.i(g.ga64(),h,h,h,h,h,B.aU,h,h,h)],f),B.m,h,B.i,B.j,0,h)
 r=A.i(g.ga6_(),h,h,h,h,h,B.ec,h,h,h)
-q=A.i(g.a66("1.2.0"),B.aaQ,h,h,h,h,B.ap,h,h,h)
+q=A.i(g.a66("1.2.1"),B.aaQ,h,h,h,h,B.ap,h,h,h)
 p=A.i(g.ga5V(),h,h,h,h,h,B.a7_,h,h,h)
 o=A.i(g.ga5Z(),h,h,h,h,h,B.ap,h,h,h)
 n=A.cE(h,h,B.w,h,h,h,h,h,h,B.f,h,h,h,h,new A.aS(A.O(8),B.o),h,h,h,h,h)
@@ -115249,12 +115249,12 @@ s===$&&A.a()
 s.N$=$.ab()
 s.H$=0
 this.ar()},
-J(a){var s,r,q,p,o,n,m,l,k=this,j=null,i=A.aq(a),h=k.d,g=h!=null&&A.bbQ(h.a,"1.2.0")
+J(a){var s,r,q,p,o,n,m,l,k=this,j=null,i=A.aq(a),h=k.d,g=h!=null&&A.bbQ(h.a,"1.2.1")
 h=A.O(16)
 s=t.p
 r=A.ah(A.b([A.a6(j,B.R_,B.h,j,j,new A.a4(B.w.Z(0.2),j,j,j,j,j,B.au),j,j,j,j,B.bq,j,j,j),B.bL,A.aJ(A.i(i.gJf(),j,j,j,j,j,B.bD,j,j,j),1)],s),B.m,j,B.i,B.j,0,j)
 q=A.O(6)
-q=A.b([A.a6(j,A.i(i.a8i("1.2.0"),j,j,j,j,j,B.a4l,j,j,j),B.h,j,j,new A.a4(B.U,j,j,q,j,j,B.p),j,j,j,j,B.cS,j,j,j)],s)
+q=A.b([A.a6(j,A.i(i.a8i("1.2.1"),j,j,j,j,j,B.a4l,j,j,j),B.h,j,j,new A.a4(B.U,j,j,q,j,j,B.p),j,j,j,j,B.cS,j,j,j)],s)
 if(k.d!=null){p=g?B.aE.Z(0.2):B.z.Z(0.2)
 o=A.O(6)
 n=A.b2(g?B.aE.Z(0.5):B.z.Z(0.5),1)
@@ -115525,7 +115525,7 @@ i.push(A.lM(s,A.a6(s,A.i(b>99?"99+":""+b,s,s,s,s,s,B.a6U,s,s,s),B.h,s,s,new A.a4
 D_(a,b,c,d,e){return this.L1(a,0,null,b,c,d,e)},
 L0(a,b,c,d){return this.L1(a,0,null,b,null,c,d)},
 J(a){var s=this,r=null,q=A.aq(a),p=A.Dc(B.ho,A.i(q.gagb(),r,r,r,r,r,r,r,r,r),B.fg),o=B.w.Z(0.2),n=A.O(6),m=A.b2(B.w.Z(0.5),1),l=t.p
-n=A.ah(A.b([new A.es(1,B.bw,p,r),B.ac,A.a6(r,A.i("v1.2.0",r,r,r,r,r,B.Gu,r,r,r),B.h,r,r,new A.a4(o,r,m,n,r,r,B.p),r,r,B.aab,r,B.e3,r,r,r)],l),B.m,r,B.i,B.a_,0,r)
+n=A.ah(A.b([new A.es(1,B.bw,p,r),B.ac,A.a6(r,A.i("v1.2.1",r,r,r,r,r,B.Gu,r,r,r),B.h,r,r,new A.a4(o,r,m,n,r,r,B.p),r,r,B.aab,r,B.e3,r,r,r)],l),B.m,r,B.i,B.a_,0,r)
 l=A.b([],l)
 if(J.bN(s.Q)>1)l.push(A.aXY(r,B.RC,new A.aNS(s),B.aaz,s.ga3g(),q.gCF(),t.kn))
 l.push(A.cu(r,r,r,B.RK,r,B.aal,new A.aNT(s,a),r,r,r,q.ga8S(),B.hc))
@@ -123761,7 +123761,7 @@ B.oJ=new A.pz(4,"done")
 B.kL=new A.pz(5,"canceled")
 B.adC=new A.am_(1,"onEdge")
 B.a_E=new A.no(0,0,0,0)
-B.EL=new A.Fu("v1.2.0","","https://github.com/schdef/familylink-buddy/releases/latest/download/parent-app-release.apk","https://github.com/schdef/familylink-buddy/releases/latest/download/child-app-release.apk","https://github.com/schdef/familylink-buddy/releases/latest")
+B.EL=new A.Fu("v1.2.1","","https://github.com/schdef/familylink-buddy/releases/latest/download/parent-app-release.apk","https://github.com/schdef/familylink-buddy/releases/latest/download/child-app-release.apk","https://github.com/schdef/familylink-buddy/releases/latest")
 B.EM=new A.ym(0,"start")
 B.oK=new A.ym(1,"stable")
 B.a_F=new A.ym(2,"changed")

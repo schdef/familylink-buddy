@@ -5,7 +5,7 @@
 > FamilyLink Buddy gives parents real-time visibility, audio controls, silent camera checks, communication monitoring, bedtime Wi-Fi automation, category app limits, and screen controls for their children's Android tablets — **completely offline on your home Wi-Fi**, without cloud accounts, Firebase, subscriptions, or external servers.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/Version-v1.2.0-informational.svg)]()
+[![Version](https://img.shields.io/badge/Version-v1.2.1-informational.svg)]()
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen.svg)]()
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Flutter%20%7C%20Web%20PWA-blue.svg)]()
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local--First-green.svg)]()
@@ -64,8 +64,20 @@ Most third-party parental control apps upload private screenshots, camera photos
 - ⚡ **Lightning Fast (50–100ms):** Direct peer-to-peer REST communication over LAN (port 8085).
 - 🌐 **Available as Android APK & Progressive Web App (PWA):** Control from your Android phone, or run directly in any desktop/mobile web browser (Chrome, Edge, Safari, Firefox) as an installable standalone PWA.
 - 👨‍👩‍👧 **Multi-Kid Support:** Seamlessly switch between multiple children's tablets from a single unified dashboard.
-- 🌍 **Full Multi-Language Support (EN & DE):** Automatic system language detection with in-app manual toggle between English (default) and German.
+- 🌍 **Full Multi-Language Support (EN & DE):** Automatic system language detection with in-app manual toggle between German (default) and English.
 - 🔓 **F-Droid & Direct APK Ready:** No proprietary Google Play Services dependencies.
+
+---
+
+## 🆕 What's New in v1.2.1
+
+* **Full EN & DE Localization (German Default):** Complete English and German translations across both Child Android (`values/strings.xml`, `values-de/strings.xml`, `values-en/strings.xml`) and Parent Flutter apps/PWA (`AppStringsDe`, `AppStringsEn`), with German (`de`) as the default fallback language.
+* **Accurate Shared Category Timer Fix:** Eliminated double-counting from zombie Accessibility ticker instances, paused tracking reliably on Lock Screen / Keyguard and unresolved foreground states, and prevented `UsageEvents`/`UsageStats` from resurrecting paused or stopped apps.
+
+### Previous Release Highlights (v1.2.0)
+* **Family Chat Enhancements:** Added text message editing (`"edited"` / `"bearbeitet"`), emoji reactions, direct-jump native chat notifications (`ChatNotificationService`), and live unread message badges across the dashboard, device list, child home screen, and `FamilyBuddyWidget`.
+* **Foreground Category Timer Resilience:** Introduced `ForegroundAppTracker` to keep active category countdowns running cleanly when transient system overlays (`SystemUI`, IME keyboards, permission dialogs, Play Games popups) appear.
+* **Multi-Kid & Home Control Expansion:** Added `TimeBankScreen`, `AlarmClockScreen`, and `DeviceListScreen` with direct AppBar Devices navigation and per-device shortcuts.
 
 ---
 
@@ -171,7 +183,7 @@ Most third-party parental control apps upload private screenshots, camera photos
 
 ### 🌍 21. Complete Multi-Language Support (English & German)
 * **Automatic System Locale Detection:** Both Child Android and Parent Flutter/Web apps automatically detect your device language.
-* **English Default with German Localization:** Defaults cleanly to English for international users, with complete native German translations (`values-de/strings.xml` and `AppStringsDe`).
+* **German Default with Full English Localization:** Defaults to German (`de`) across Android (`values/strings.xml` and `values-de/strings.xml`) and Flutter/Web (`AppStringsDe`), with complete English translations (`values-en/strings.xml` and `AppStringsEn`).
 * **Manual In-App Language Toggle:** Switch languages on the fly via the top bar selector (`EN` / `DE`) with persisted preferences.
 
 ---
@@ -183,8 +195,9 @@ familylink-buddy/
 ├── apps/
 │   ├── child-android/        # Native Android Child App (Kotlin, Jetpack Compose, Camera2, Accessibility)
 │   │   ├── app/src/main/res/
-│   │   │   ├── values/       # English string resources (default)
-│   │   │   └── values-de/    # German string resources
+│   │   │   ├── values/       # German string resources (default fallback)
+│   │   │   ├── values-de/    # German string resources
+│   │   │   └── values-en/    # English string resources
 │   │   └── app/src/main/java/com/familylink/buddy/child/
 │   │       ├── data/         # AccessibilityAutoRecovery, ForegroundAppTracker, CommunicationDatabaseHelper, TimeBankData, AlarmClockConfig, UpdateManager
 │   │       ├── service/      # LocalHttpServer (Port 8085), Accessibility, Bedtime, CommsActivity, KidAlarmService
@@ -219,7 +232,7 @@ familylink-buddy/
 
 ## 🚀 Installation & Setup
 
-### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.0)
+### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.1)
 Download the latest signed APKs or Web PWA bundle directly from the [GitHub Releases](../../releases) page or from the local `build/` directory:
 * **Child Tablet:** `child-app-release.apk`
 * **Parent Phone:** `parent-app-release.apk`
