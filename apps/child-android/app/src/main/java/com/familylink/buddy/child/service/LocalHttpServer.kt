@@ -1,20 +1,28 @@
 package com.familylink.buddy.child.service
 
+import android.Manifest
+import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.RingtoneManager
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.provider.Settings
 import android.util.Base64
 import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.glance.appwidget.updateAll
 import com.familylink.buddy.child.BuildConfig
+import com.familylink.buddy.child.R
 import com.familylink.buddy.child.data.AlarmClockConfig
 import com.familylink.buddy.child.data.AppLimitsManager
 import com.familylink.buddy.child.data.AppRules
@@ -25,6 +33,7 @@ import com.familylink.buddy.child.data.BedtimeWifiPolicy
 import com.familylink.buddy.child.data.CallLogManager
 import com.familylink.buddy.child.data.CommunicationDatabaseHelper
 import com.familylink.buddy.child.data.AccessibilityAutoRecovery
+import com.familylink.buddy.child.data.FamilyChatMessage
 import com.familylink.buddy.child.data.PackageInstallerHelper
 import com.familylink.buddy.child.data.FamilyTimeRepository
 import com.familylink.buddy.child.data.InstalledAppsManager
@@ -32,6 +41,7 @@ import com.familylink.buddy.child.data.SilentCameraManager
 import com.familylink.buddy.child.data.TimeBankHelper
 import com.familylink.buddy.child.data.UpdateManager
 import com.familylink.buddy.child.data.VolumeState
+import com.familylink.buddy.child.data.WalkieTalkieAudioManager
 import com.familylink.buddy.child.data.WifiAction
 import com.familylink.buddy.child.data.toJsonArray
 import com.familylink.buddy.child.ui.SetupGuideHelper
@@ -61,7 +71,198 @@ class LocalHttpServer(
     companion object {
         private const val TAG = "LocalHttpServer"
         const val PORT = 8085
+        const val MAX_JSON_BODY_BYTES = 10 * 1024 * 1024
+        const val MAX_VOICE_AUDIO_BYTES = 8 * 1024 * 1024
+        const val FAMILY_CHAT_CHANNEL_ID = "family_chat_messages"
+        private const val FAMILY_CHAT_NOTIFICATION_ID = 2401
         @Volatile private var instance: LocalHttpServer? = null
+
+        data class FamilyMessageValidationResult(
+            val message: FamilyChatMessage? = null,
+            val decodedAudioBytes: ByteArray? = null,
+            val httpStatus: Int = 200,
+            val httpStatusText: String = "OK",
+            val errorMessage: String? = null
+        )
+
+        data class FamilyDeleteValidationResult(
+            val existing: FamilyChatMessage? = null,
+            val httpStatus: Int = 200,
+            val httpStatusText: String = "OK",
+            val errorMessage: String? = null
+        )
+
+        /**
+         * Returns true when a non-streaming request exceeds [MAX_JSON_BODY_BYTES].
+         */
+        fun isContentLengthTooLarge(path: String, contentLength: Int): Boolean {
+            return path != "/upload_update" && contentLength > MAX_JSON_BODY_BYTES
+        }
+
+        /**
+         * Validates and builds a [FamilyChatMessage] (plus decoded `.m4a` bytes for voice messages)
+         * from a `POST /comms/messages` JSON body.
+         */
+        fun validateAndBuildFamilyMessage(bodyJson: JSONObject?): FamilyMessageValidationResult {
+            if (bodyJson == null) {
+                return FamilyMessageValidationResult(
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "Invalid or missing JSON body"
+                )
+            }
+
+            val sender = bodyJson.optString("sender", "").trim().lowercase()
+            if (sender != "parent" && sender != "child") {
+                return FamilyMessageValidationResult(
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "Invalid sender: must be 'parent' or 'child'"
+                )
+            }
+
+            val type = bodyJson.optString("type", "").trim().lowercase()
+            if (type != "text" && type != "voice") {
+                return FamilyMessageValidationResult(
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "Invalid type: must be 'text' or 'voice'"
+                )
+            }
+
+            val rawId = bodyJson.optString("id", "").trim()
+            val safeId = if (rawId.isNotEmpty()) {
+                FamilyChatMessage.sanitizeMessageId(rawId)
+            } else {
+                FamilyChatMessage.sanitizeMessageId(
+                    "msg_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(8)}"
+                )
+            }
+            val rawTimestamp = bodyJson.optLong("timestamp", 0L)
+            val timestamp = if (rawTimestamp > 0L) rawTimestamp else System.currentTimeMillis()
+
+            if (type == "text") {
+                val text = bodyJson.optString("text", "")
+                if (text.isBlank()) {
+                    return FamilyMessageValidationResult(
+                        httpStatus = 400,
+                        httpStatusText = "Bad Request",
+                        errorMessage = "Text message cannot be blank"
+                    )
+                }
+                return FamilyMessageValidationResult(
+                    message = FamilyChatMessage(
+                        id = safeId,
+                        sender = sender,
+                        type = "text",
+                        text = text.trim(),
+                        audioFileName = "",
+                        durationMs = 0L,
+                        waveform = emptyList(),
+                        timestamp = timestamp
+                    )
+                )
+            }
+
+            val rawAudioBase64 = bodyJson.optString("audioBase64", "").trim()
+            if (rawAudioBase64.isBlank()) {
+                return FamilyMessageValidationResult(
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "Missing audioBase64 for voice message"
+                )
+            }
+
+            val decodedBytes = try {
+                val compact = rawAudioBase64.replace(Regex("\\s+"), "")
+                java.util.Base64.getDecoder().decode(compact)
+            } catch (_: IllegalArgumentException) {
+                return FamilyMessageValidationResult(
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "Invalid Base64 audioBase64 payload"
+                )
+            }
+
+            if (decodedBytes.isEmpty()) {
+                return FamilyMessageValidationResult(
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "Decoded audioBase64 payload is empty"
+                )
+            }
+
+            if (decodedBytes.size > MAX_VOICE_AUDIO_BYTES) {
+                return FamilyMessageValidationResult(
+                    httpStatus = 413,
+                    httpStatusText = "Payload Too Large",
+                    errorMessage = "Voice audio exceeds 8 MB limit"
+                )
+            }
+
+            val durationMs = bodyJson.optLong("durationMs", 0L).coerceAtLeast(0L)
+            val waveArr = bodyJson.optJSONArray("waveform")
+            val waveform = if (waveArr != null) {
+                (0 until waveArr.length()).map { idx -> waveArr.optInt(idx, 0).coerceIn(0, 100) }
+            } else {
+                emptyList()
+            }
+            val caption = bodyJson.optString("text", "").trim()
+
+            return FamilyMessageValidationResult(
+                message = FamilyChatMessage(
+                    id = safeId,
+                    sender = sender,
+                    type = "voice",
+                    text = caption,
+                    audioFileName = "$safeId.m4a",
+                    durationMs = durationMs,
+                    waveform = waveform,
+                    timestamp = timestamp
+                ),
+                decodedAudioBytes = decodedBytes
+            )
+        }
+
+        /**
+         * Validates sender-only deletion for `DELETE /comms/messages` and `POST /comms/messages/delete`.
+         */
+        fun validateDeleteFamilyMessage(
+            dbHelper: CommunicationDatabaseHelper,
+            messageId: String,
+            requester: String
+        ): FamilyDeleteValidationResult {
+            val trimmedId = messageId.trim()
+            if (trimmedId.isBlank()) {
+                return FamilyDeleteValidationResult(
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "Missing message id"
+                )
+            }
+            val normalizedRequester = requester.trim().lowercase()
+            if (normalizedRequester != "parent" && normalizedRequester != "child") {
+                return FamilyDeleteValidationResult(
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "Invalid requester: must be 'parent' or 'child'"
+                )
+            }
+            val existing = dbHelper.getFamilyMessageById(trimmedId)
+                ?: return FamilyDeleteValidationResult(
+                    httpStatus = 404,
+                    httpStatusText = "Not Found",
+                    errorMessage = "Message not found"
+                )
+            if (existing.sender != normalizedRequester) {
+                return FamilyDeleteValidationResult(
+                    httpStatus = 403,
+                    httpStatusText = "Forbidden",
+                    errorMessage = "Only the sender can delete this message"
+                )
+            }
+            return FamilyDeleteValidationResult(existing = existing)
+        }
 
         fun startServer(context: Context, repository: FamilyTimeRepository): LocalHttpServer {
             try {
@@ -455,6 +656,17 @@ class LocalHttpServer(
                 return
             }
 
+            if (isContentLengthTooLarge(path, contentLength)) {
+                Log.w(TAG, "Rejected oversized request ($contentLength bytes) for $path")
+                val responseJson = JSONObject().apply {
+                    put("status", "error")
+                    put("message", "Payload exceeds 10 MB limit")
+                }
+                sendHttpResponse(writer, 413, "Payload Too Large", responseJson.toString())
+                client.close()
+                return
+            }
+
             if (path == "/status") {
                 handleStatus(writer)
             } else if (path == "/set_pin") {
@@ -710,6 +922,28 @@ class LocalHttpServer(
                 } else {
                     sendHttpResponse(writer, 400, "Bad Request", "{\"status\":\"error\",\"message\":\"Missing totalRemainingMinutes\"}")
                 }
+            } else if (path == "/comms/messages" && method.equals("GET", ignoreCase = true)) {
+                handleGetFamilyMessages(writer, queryParams)
+            } else if (path == "/comms/messages" && method.equals("POST", ignoreCase = true)) {
+                val bodyString = readBodyString(rawInput, contentLength)
+                val bodyJson = try {
+                    if (bodyString.isNotBlank()) JSONObject(bodyString) else null
+                } catch (e: Exception) {
+                    null
+                }
+                handlePostFamilyMessages(writer, bodyJson)
+            } else if (path == "/comms/messages" && method.equals("DELETE", ignoreCase = true)) {
+                handleDeleteFamilyMessage(writer, queryParams, null)
+            } else if (path == "/comms/messages/audio" && method.equals("GET", ignoreCase = true)) {
+                handleGetFamilyMessageAudio(writer, queryParams)
+            } else if (path == "/comms/messages/delete" && method.equals("POST", ignoreCase = true)) {
+                val bodyString = readBodyString(rawInput, contentLength)
+                val bodyJson = try {
+                    if (bodyString.isNotBlank()) JSONObject(bodyString) else null
+                } catch (e: Exception) {
+                    null
+                }
+                handleDeleteFamilyMessage(writer, queryParams, bodyJson)
             } else if (path == "/comms/signaling") {
                 val bodyString = readBodyString(rawInput, contentLength)
                 val bodyJson = try {
@@ -1188,6 +1422,9 @@ class LocalHttpServer(
 
     private fun readBodyString(input: InputStream, contentLength: Int): String {
         if (contentLength <= 0) return ""
+        if (contentLength > MAX_JSON_BODY_BYTES) {
+            throw IllegalArgumentException("Payload too large: $contentLength bytes")
+        }
         val bytes = ByteArray(contentLength)
         var totalRead = 0
         while (totalRead < contentLength) {
@@ -1794,6 +2031,222 @@ class LocalHttpServer(
         } catch (e: Exception) {
             Log.e(TAG, "Error clearing communication history: ${e.message}", e)
             sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
+        }
+    }
+
+    private fun handleGetFamilyMessages(writer: PrintWriter, queryParams: Map<String, String>) {
+        try {
+            val limit = queryParams["limit"]?.toIntOrNull()?.coerceIn(1, 500) ?: 200
+            val messages = CommunicationDatabaseHelper.getInstance(context).getFamilyMessages(limit)
+            val messagesArray = JSONArray()
+            messages.forEach { messagesArray.put(it.toJson()) }
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("messages", messagesArray)
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error handling GET /comms/messages: ${e.message}", e)
+            sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
+        }
+    }
+
+    private fun handlePostFamilyMessages(writer: PrintWriter, bodyJson: JSONObject?) {
+        try {
+            val validation = validateAndBuildFamilyMessage(bodyJson)
+            val message = validation.message
+            if (message == null) {
+                val errJson = JSONObject().apply {
+                    put("status", "error")
+                    put("message", validation.errorMessage ?: "Invalid family message payload")
+                }
+                sendHttpResponse(writer, validation.httpStatus, validation.httpStatusText, errJson.toString())
+                return
+            }
+
+            val audioBytes = validation.decodedAudioBytes
+            if (message.type == "voice" && audioBytes != null) {
+                val audioFile = WalkieTalkieAudioManager.getAudioFile(context, message.id)
+                FileOutputStream(audioFile).use { out ->
+                    out.write(audioBytes)
+                    out.flush()
+                }
+            }
+
+            val dbHelper = CommunicationDatabaseHelper.getInstance(context)
+            dbHelper.insertFamilyMessage(message)
+
+            if (message.sender == "parent") {
+                postIncomingFamilyMessageNotification(context, message)
+                if (CommsActivity.isForegroundActive) {
+                    playIncomingChatChime(context)
+                }
+            }
+
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("message", message.toJson())
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error handling POST /comms/messages: ${e.message}", e)
+            sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
+        }
+    }
+
+    private fun handleGetFamilyMessageAudio(writer: PrintWriter, queryParams: Map<String, String>) {
+        try {
+            val rawId = queryParams["id"]?.trim().orEmpty()
+            if (rawId.isBlank()) {
+                sendHttpResponse(writer, 400, "Bad Request", "{\"status\":\"error\",\"message\":\"Missing message id\"}")
+                return
+            }
+            val dbHelper = CommunicationDatabaseHelper.getInstance(context)
+            val message = dbHelper.getFamilyMessageById(rawId)
+            if (message == null || message.type != "voice" || message.audioFileName.isBlank()) {
+                sendHttpResponse(writer, 404, "Not Found", "{\"status\":\"error\",\"message\":\"Voice message audio not found\"}")
+                return
+            }
+            val audioDir = WalkieTalkieAudioManager.getAudioDir(context)
+            val audioFile = File(audioDir, message.audioFileName)
+            if (!audioFile.canonicalPath.startsWith(audioDir.canonicalPath) || !audioFile.exists()) {
+                sendHttpResponse(writer, 404, "Not Found", "{\"status\":\"error\",\"message\":\"Audio file missing on disk\"}")
+                return
+            }
+            val bytes = audioFile.readBytes()
+            val encoded = java.util.Base64.getEncoder().encodeToString(bytes)
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("id", message.id)
+                put("mimeType", "audio/mp4")
+                put("audioBase64", encoded)
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error handling GET /comms/messages/audio: ${e.message}", e)
+            sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
+        }
+    }
+
+    private fun handleDeleteFamilyMessage(
+        writer: PrintWriter,
+        queryParams: Map<String, String>,
+        bodyJson: JSONObject?
+    ) {
+        try {
+            val id = parseStringParam(bodyJson, queryParams, "id", "")
+            val requester = parseStringParam(bodyJson, queryParams, "requester", "")
+            val dbHelper = CommunicationDatabaseHelper.getInstance(context)
+            val validation = validateDeleteFamilyMessage(dbHelper, id, requester)
+            val existing = validation.existing
+            if (existing == null) {
+                val errJson = JSONObject().apply {
+                    put("status", "error")
+                    put("message", validation.errorMessage ?: "Cannot delete message")
+                }
+                sendHttpResponse(writer, validation.httpStatus, validation.httpStatusText, errJson.toString())
+                return
+            }
+
+            if (existing.audioFileName.isNotBlank()) {
+                try {
+                    val audioDir = WalkieTalkieAudioManager.getAudioDir(context)
+                    val audioFile = File(audioDir, existing.audioFileName)
+                    if (audioFile.canonicalPath.startsWith(audioDir.canonicalPath) && audioFile.exists()) {
+                        audioFile.delete()
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Failed deleting audio file for ${existing.id}", t)
+                }
+            }
+
+            dbHelper.deleteFamilyMessage(existing.id)
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("deletedId", existing.id)
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error handling delete family message: ${e.message}", e)
+            sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
+        }
+    }
+
+    private fun postIncomingFamilyMessageNotification(context: Context, message: FamilyChatMessage) {
+        try {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                val audioAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val channel = NotificationChannel(
+                    FAMILY_CHAT_CHANNEL_ID,
+                    context.getString(R.string.comms_notif_channel_name),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = context.getString(R.string.comms_notif_channel_desc)
+                    setSound(soundUri, audioAttrs)
+                    enableVibration(true)
+                }
+                manager.createNotificationChannel(channel)
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val hasPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!hasPermission) {
+                    Log.w(TAG, "Skipping Family Chat notification: POST_NOTIFICATIONS not granted")
+                    return
+                }
+            }
+
+            val openIntent = Intent(context, CommsActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                FAMILY_CHAT_NOTIFICATION_ID,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val contentText = if (message.type == "voice") {
+                context.getString(
+                    R.string.comms_notif_voice_body,
+                    WalkieTalkieAudioManager.formatDurationMs(message.durationMs)
+                )
+            } else {
+                message.text
+            }
+
+            val notification = NotificationCompat.Builder(context, FAMILY_CHAT_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.sym_action_chat)
+                .setContentTitle(context.getString(R.string.comms_notif_title_parent))
+                .setContentText(contentText)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
+
+            manager.notify(FAMILY_CHAT_NOTIFICATION_ID, notification)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed posting incoming Family Chat notification", t)
+        }
+    }
+
+    private fun playIncomingChatChime(context: Context) {
+        try {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) ?: return
+            val ringtone = RingtoneManager.getRingtone(context, uri)
+            ringtone?.play()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed playing incoming chat chime", t)
         }
     }
 

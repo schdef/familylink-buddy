@@ -2,6 +2,8 @@ name: Build & Publish Release APKs
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
@@ -127,9 +129,42 @@ jobs:
           name: parent-app-release
           path: parent-app-release.apk
 
+  build-parent-web:
+    name: Build Parent Flutter Web PWA
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          cache: true
+
+      - name: Install Flutter Dependencies
+        working-directory: apps/parent-flutter
+        run: flutter pub get
+
+      - name: Build Parent Web PWA
+        working-directory: apps/parent-flutter
+        run: flutter build web --release
+
+      - name: Package Parent Web PWA
+        run: |
+          OUT="$PWD/parent-app-web.zip"
+          (cd apps/parent-flutter/build/web && zip -r "$OUT" .)
+          ls -lh parent-app-web.zip
+
+      - name: Upload Parent Web Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: parent-app-web
+          path: parent-app-web.zip
+
   publish-release:
     name: Create GitHub Release
-    needs: [build-child-apk, build-parent-apk]
+    needs: [build-child-apk, build-parent-apk, build-parent-web]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
@@ -147,11 +182,17 @@ jobs:
           name: parent-app-release
           path: release_artifacts
 
+      - name: Download Parent Web PWA
+        uses: actions/download-artifact@v4
+        with:
+          name: parent-app-web
+          path: release_artifacts
+
       - name: Generate Checksums
         working-directory: release_artifacts
         run: |
           ls -la
-          sha256sum child-app-release.apk parent-app-release.apk > checksums.txt
+          sha256sum child-app-release.apk parent-app-release.apk parent-app-web.zip > checksums.txt
           cat checksums.txt
 
       - name: Release on GitHub
@@ -161,6 +202,7 @@ jobs:
           files: |
             release_artifacts/child-app-release.apk
             release_artifacts/parent-app-release.apk
+            release_artifacts/parent-app-web.zip
             release_artifacts/checksums.txt
           draft: false
           prerelease: false

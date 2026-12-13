@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+
 enum CallType {
   incoming,
   outgoing,
@@ -238,4 +241,144 @@ class ChatMessageRecord {
   @override
   String toString() =>
       'ChatMessageRecord(id: $id, app: $appName, package: $appPackage, sender: $senderOrChat, isOutgoing: $isOutgoing, timestamp: $timestamp, text: $text)';
+}
+
+class FamilyMessage {
+  final String id;
+  final String sender; // 'parent' or 'child'
+  final String type; // 'text' or 'voice'
+  final String text;
+  final int durationMs;
+  final List<int> waveform;
+  final int timestamp;
+  final bool isSending;
+  final bool localFailed;
+
+  const FamilyMessage({
+    required this.id,
+    required this.sender,
+    required this.type,
+    this.text = '',
+    this.durationMs = 0,
+    this.waveform = const [],
+    required this.timestamp,
+    this.isSending = false,
+    this.localFailed = false,
+  });
+
+  bool get isFromParent => sender.toLowerCase().trim() == 'parent';
+  bool get isVoice => type.toLowerCase().trim() == 'voice';
+  DateTime get dateTime => DateTime.fromMillisecondsSinceEpoch(timestamp);
+
+  String get formattedDuration => formatDurationMs(durationMs);
+
+  static String formatDurationMs(int ms) {
+    if (ms <= 0) return '0:00';
+    final totalSeconds = (ms / 1000).round();
+    final minutes = totalSeconds ~/ 60;
+    final seconds = totalSeconds % 60;
+    return '$minutes:${seconds.toString().padLeft(2, '0')}';
+  }
+
+  FamilyMessage copyWith({
+    String? id,
+    String? sender,
+    String? type,
+    String? text,
+    int? durationMs,
+    List<int>? waveform,
+    int? timestamp,
+    bool? isSending,
+    bool? localFailed,
+  }) {
+    return FamilyMessage(
+      id: id ?? this.id,
+      sender: sender ?? this.sender,
+      type: type ?? this.type,
+      text: text ?? this.text,
+      durationMs: durationMs ?? this.durationMs,
+      waveform: waveform ?? this.waveform,
+      timestamp: timestamp ?? this.timestamp,
+      isSending: isSending ?? this.isSending,
+      localFailed: localFailed ?? this.localFailed,
+    );
+  }
+
+  static List<int> _parseWaveform(dynamic raw) {
+    if (raw == null) return const [];
+    if (raw is List) {
+      return raw
+          .map((e) => (e is num) ? e.toInt() : (int.tryParse(e.toString()) ?? 0))
+          .map((v) => v.clamp(0, 100))
+          .toList();
+    }
+    if (raw is String && raw.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          return _parseWaveform(decoded);
+        }
+      } catch (_) {}
+    }
+    return const [];
+  }
+
+  factory FamilyMessage.fromJson(Map<String, dynamic> json) {
+    return FamilyMessage(
+      id: json['id']?.toString() ?? '',
+      sender: json['sender']?.toString() ?? 'child',
+      type: json['type']?.toString() ?? 'text',
+      text: json['text']?.toString() ?? '',
+      durationMs: (json['durationMs'] is num)
+          ? (json['durationMs'] as num).toInt()
+          : (int.tryParse(json['durationMs']?.toString() ?? '') ?? 0),
+      waveform: _parseWaveform(json['waveform']),
+      timestamp: (json['timestamp'] is num)
+          ? (json['timestamp'] as num).toInt()
+          : (int.tryParse(json['timestamp']?.toString() ?? '') ?? 0),
+      isSending: json['isSending'] == true,
+      localFailed: json['localFailed'] == true,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'sender': sender,
+        'type': type,
+        'text': text,
+        'durationMs': durationMs,
+        'waveform': waveform,
+        'timestamp': timestamp,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FamilyMessage &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          sender == other.sender &&
+          type == other.type &&
+          text == other.text &&
+          durationMs == other.durationMs &&
+          listEquals(waveform, other.waveform) &&
+          timestamp == other.timestamp &&
+          isSending == other.isSending &&
+          localFailed == other.localFailed;
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      sender.hashCode ^
+      type.hashCode ^
+      text.hashCode ^
+      durationMs.hashCode ^
+      Object.hashAll(waveform) ^
+      timestamp.hashCode ^
+      isSending.hashCode ^
+      localFailed.hashCode;
+
+  @override
+  String toString() =>
+      'FamilyMessage(id: $id, sender: $sender, type: $type, durationMs: $durationMs, timestamp: $timestamp, text: $text)';
 }

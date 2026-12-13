@@ -34,7 +34,7 @@ class CommunicationDatabaseHelperTest {
     @Test
     fun testTableAndIndexSchemaDefinitions() {
         assertEquals("comms_history.db", CommunicationDatabaseHelper.DATABASE_NAME)
-        assertEquals(2, CommunicationDatabaseHelper.DATABASE_VERSION)
+        assertEquals(3, CommunicationDatabaseHelper.DATABASE_VERSION)
 
         assertTrue(CommunicationDatabaseHelper.SQL_CREATE_CALL_TABLE.contains("call_records"))
         assertTrue(CommunicationDatabaseHelper.SQL_CREATE_CALL_TABLE.contains("id TEXT PRIMARY KEY"))

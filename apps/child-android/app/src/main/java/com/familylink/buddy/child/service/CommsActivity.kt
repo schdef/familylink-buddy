@@ -2,11 +2,8 @@ package com.familylink.buddy.child.service
 
 import android.Manifest
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioFormat
-import android.media.AudioManager
-import android.media.AudioTrack
+import android.media.RingtoneManager
 import android.os.Build
 import android.os.Bundle
 import android.os.VibrationEffect
@@ -14,76 +11,130 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.lifecycleScope
-import androidx.compose.animation.core.*
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import com.familylink.buddy.child.R
-import com.familylink.buddy.child.data.FamilyTimeRepository
+import com.familylink.buddy.child.data.CommunicationDatabaseHelper
+import com.familylink.buddy.child.data.FamilyChatMessage
+import com.familylink.buddy.child.data.WalkieTalkieAudioManager
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.random.Random
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 
+/**
+ * Full-screen WhatsApp-style Parent <-> Child text & `.m4a` voice chat activity.
+ */
 class CommsActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "CommsActivity"
+
+        @Volatile
+        var isForegroundActive: Boolean = false
+            private set
+
+        /**
+         * Formats an epoch millisecond timestamp into a local `HH:mm` clock string.
+         */
+        fun formatMessageTime(timestampMs: Long): String {
+            return try {
+                SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestampMs))
+            } catch (_: Throwable) {
+                ""
+            }
+        }
     }
 
-    private lateinit var webRtcManager: WebRtcManager
-    private var isIncomingSimulation = false
-    private val deviceTokenState = mutableStateOf("")
-    private var beepAudioTrack: AudioTrack? = null
+    private lateinit var audioManager: WalkieTalkieAudioManager
+    private lateinit var dbHelper: CommunicationDatabaseHelper
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val recordAudioLauncher = registerForActivityResult(
-            ActivityResultContracts.RequestPermission()
-        ) { isGranted ->
-            if (!isGranted) {
-                Log.w(TAG, "RECORD_AUDIO permission denied; Walkie-Talkie microphone input disabled")
-            }
-        }
-        try {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "Failed requesting RECORD_AUDIO permission", t)
-        }
-        
-        // Show over lockscreen
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -91,406 +142,883 @@ class CommsActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             window.addFlags(
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
             )
         }
 
-        // Initialize WebRTC wrapper
-        webRtcManager = WebRtcManager(applicationContext, lifecycleScope)
-        
+        dbHelper = CommunicationDatabaseHelper.getInstance(applicationContext)
+        audioManager = WalkieTalkieAudioManager(applicationContext, lifecycleScope)
+
         val action = intent.getStringExtra("action") ?: ""
         if (action == "SIMULATE_RECEIVE") {
-            isIncomingSimulation = true
+            triggerSimulatedReceiveAlert()
         }
 
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
                     background = Color(0xFF0B0C10),
-                    surface = Color(0xFF1F2833),
-                    primary = Color(0xFF66FCF1),
+                    surface = Color(0xFF161F28),
+                    primary = Color(0xFF6366F1),
                     secondary = Color(0xFF45A29E)
                 )
             ) {
-                CommsScreenContent(
-                    isSimulation = isIncomingSimulation,
-                    onClose = {
-                        webRtcManager.closeActiveSession()
-                        finish()
-                    },
-                    webRtcManager = webRtcManager,
-                    deviceToken = deviceTokenState.value
+                FamilyChatScreen(
+                    dbHelper = dbHelper,
+                    audioManager = audioManager,
+                    onBack = { finish() }
                 )
             }
         }
+    }
 
-        // Register signaling listeners
-        lifecycleScope.launch {
-            val repo = FamilyTimeRepository(applicationContext)
-            val volumeState = repo.volumeState.first()
-            val token = volumeState.deviceToken
-            deviceTokenState.value = token
-            
-            if (isIncomingSimulation) {
-                // Simulate signaling offer internally
-                triggerBeepSound()
-                triggerVibration()
-                delay(200)
-                webRtcManager.triggerLocalSpeakSimulation()
-            } else if (token.isNotEmpty()) {
-                // Initialize WebRTC signaling session locally
-                webRtcManager.startListeningToSignaling(token, "active_session")
-            }
-        }
+    override fun onResume() {
+        super.onResume()
+        isForegroundActive = true
+    }
+
+    override fun onPause() {
+        isForegroundActive = false
+        super.onPause()
     }
 
     override fun onDestroy() {
+        isForegroundActive = false
+        audioManager.release()
         super.onDestroy()
-        safeReleaseBeepTrack()
-        webRtcManager.closeActiveSession()
     }
 
-    private fun safeReleaseBeepTrack() {
-        val track = beepAudioTrack ?: return
-        beepAudioTrack = null
+    private fun triggerSimulatedReceiveAlert() {
         try {
-            if (track.state == AudioTrack.STATE_INITIALIZED &&
-                track.playState == AudioTrack.PLAYSTATE_PLAYING
-            ) {
-                track.stop()
-            }
-        } catch (_: Throwable) {}
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            RingtoneManager.getRingtone(applicationContext, uri)?.play()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Could not play simulated chime", t)
+        }
         try {
-            track.release()
-        } catch (_: Throwable) {}
-    }
-
-    private fun triggerBeepSound() {
-        var audioTrack: AudioTrack? = null
-        try {
-            safeReleaseBeepTrack()
-            val sampleRate = 8000
-            val duration = 0.15
-            val numSamples = (duration * sampleRate).toInt()
-            val sample = DoubleArray(numSamples)
-            val generatedSnd = ByteArray(2 * numSamples)
-
-            for (i in 0 until numSamples) {
-                // Double high-pitch roger beep tone
-                val freq = if (i < numSamples / 2) 1200.0 else 1600.0
-                sample[i] = Math.sin(2 * Math.PI * i / (sampleRate / freq))
-            }
-
-            var idx = 0
-            for (i in 0 until numSamples) {
-                val valSample = (sample[i] * 32767).toInt()
-                generatedSnd[idx++] = (valSample and 0x00ff).toByte()
-                generatedSnd[idx++] = (valSample and 0xff00 ushr 8).toByte()
-            }
-
-            audioTrack = AudioTrack(
-                AudioManager.STREAM_MUSIC,
-                sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                generatedSnd.size,
-                AudioTrack.MODE_STATIC
-            )
-            if (audioTrack.state != AudioTrack.STATE_INITIALIZED) {
-                Log.w(TAG, "Beep AudioTrack not initialized (state=${audioTrack.state})")
-                try { audioTrack.release() } catch (_: Throwable) {}
-                return
-            }
-            val written = audioTrack.write(generatedSnd, 0, generatedSnd.size)
-            if (written < 0) {
-                Log.w(TAG, "Beep AudioTrack write failed (code=$written)")
-                try { audioTrack.release() } catch (_: Throwable) {}
-                return
-            }
-            audioTrack.play()
-            beepAudioTrack = audioTrack
-            audioTrack = null
-            lifecycleScope.launch {
-                delay(250L)
-                safeReleaseBeepTrack()
+            val pattern = longArrayOf(0, 100, 50, 150)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator?.vibrate(VibrationEffect.createWaveform(pattern, -1))
+            } else {
+                @Suppress("DEPRECATION")
+                val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                @Suppress("DEPRECATION")
+                v?.vibrate(pattern, -1)
             }
         } catch (t: Throwable) {
-            Log.e(TAG, "Error playing synth roger beep", t)
-            try {
-                audioTrack?.release()
-            } catch (_: Throwable) {}
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun triggerVibration() {
-        try {
-            val pattern = longArrayOf(0, 100, 50, 100, 50, 300)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val vibratorManager = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-                vibratorManager.defaultVibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
-            } else {
-                val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-                vibrator.vibrate(pattern, -1)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error triggering tactile vibration", e)
+            Log.w(TAG, "Could not vibrate on simulated alert", t)
         }
     }
 }
 
 @Composable
-fun CommsScreenContent(
-    isSimulation: Boolean,
-    onClose: () -> Unit,
-    webRtcManager: WebRtcManager,
-    deviceToken: String
+fun FamilyChatScreen(
+    dbHelper: CommunicationDatabaseHelper,
+    audioManager: WalkieTalkieAudioManager,
+    onBack: () -> Unit
 ) {
-    var sessionState by remember { mutableStateOf("connecting") } // connecting, listening, recording, idle
-    var screenFlashAlpha by remember { mutableStateOf(0.4f) }
+    val context = LocalContext.current
+    var messages by remember { mutableStateOf(dbHelper.getFamilyMessages(200)) }
+    var composerText by remember { mutableStateOf("") }
+    var activeRecordingId by remember { mutableStateOf<String?>(null) }
+    var pendingRecordAfterPermission by remember { mutableStateOf(false) }
+    var messagePendingDelete by remember { mutableStateOf<FamilyChatMessage?>(null) }
 
-    // Waveform visualization states
-    val infiniteTransition = rememberInfiniteTransition(label = "waveform")
-    val waveScale by infiniteTransition.animateFloat(
-        initialValue = 0.9f,
-        targetValue = 1.3f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "waveformScale"
-    )
+    val isRecording by audioManager.isRecording.collectAsState()
+    val recordingDurationMs by audioManager.recordingDurationMs.collectAsState()
+    val liveWaveform by audioManager.liveWaveform.collectAsState()
+    val liveAmplitude by audioManager.liveAmplitude.collectAsState()
 
-    // Character rotation animation
-    val characterAngle by infiniteTransition.animateFloat(
-        initialValue = -5f,
-        targetValue = 5f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = EaseInOutSine),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "charAngle"
-    )
+    val playingMessageId by audioManager.playingMessageId.collectAsState()
+    val isPlaybackPlaying by audioManager.isPlaybackPlaying.collectAsState()
+    val playbackPositionMs by audioManager.playbackPositionMs.collectAsState()
+    val playbackDurationMs by audioManager.playbackDurationMs.collectAsState()
 
-    // Flash/pulse cleanup on load
-    LaunchedEffect(Unit) {
-        delay(600)
-        screenFlashAlpha = 0f // Fade out the initial silent screen flash indicator
-    }
+    val listState = rememberLazyListState()
 
-    // Bind WebRTC state changes to update the screen state UI
-    LaunchedEffect(webRtcManager) {
-        webRtcManager.onStreamStateChanged = { isPlaying ->
-            sessionState = if (isPlaying) "listening" else "idle"
-        }
-        webRtcManager.onSessionClosed = {
-            sessionState = "idle"
+    val startVoiceRecording: () -> Unit = {
+        val newId = FamilyChatMessage.sanitizeMessageId(
+            "child_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+        )
+        val started = audioManager.startRecording(newId)
+        if (started) {
+            activeRecordingId = newId
+        } else {
+            activeRecordingId = null
+            Toast.makeText(context, R.string.comms_recording_failed, Toast.LENGTH_SHORT).show()
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.5f))
-            .pointerInput(Unit) {
-                detectTapGestures(onTap = { /* Prevent dismiss on outside tap to avoid accidental closures */ })
-            },
-        contentAlignment = Alignment.Center
+    val recordAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            if (pendingRecordAfterPermission) {
+                pendingRecordAfterPermission = false
+                startVoiceRecording()
+            }
+        } else {
+            pendingRecordAfterPermission = false
+            Toast.makeText(context, R.string.comms_mic_permission_denied, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // Immediate refresh on local DB push events
+    LaunchedEffect(dbHelper) {
+        messages = dbHelper.getFamilyMessages(200)
+        dbHelper.familyMessagesUpdatedFlow.collect {
+            messages = dbHelper.getFamilyMessages(200)
+        }
+    }
+
+    // Fallback polling loop (~2.5s) to guarantee UI stays synced
+    LaunchedEffect(dbHelper) {
+        while (isActive) {
+            delay(2500L)
+            messages = dbHelper.getFamilyMessages(200)
+        }
+    }
+
+    // Auto-scroll to newest message
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            audioManager.release()
+        }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = Color(0xFF0B0C10)
     ) {
-        // Silent flash overlay pulsing
-        if (screenFlashAlpha > 0f) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            FamilyChatHeader(
+                isRecording = isRecording,
+                isPlaybackPlaying = isPlaybackPlaying,
+                onBack = {
+                    audioManager.release()
+                    onBack()
+                }
+            )
+
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.White.copy(alpha = screenFlashAlpha))
-            )
-        }
-
-        // Central Walkie-Talkie Card
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1016)),
-            modifier = Modifier
-                .width(320.dp)
-                .border(2.dp, Color(0xFF6366F1).copy(alpha = 0.5f), RoundedCornerShape(24.dp))
-                .padding(16.dp)
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-                modifier = Modifier.fillMaxWidth()
+                    .weight(1f)
+                    .fillMaxWidth()
             ) {
-                // Header Title
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when (sessionState) {
-                                    "listening" -> Color(0xFFEF4444)
-                                    "recording" -> Color(0xFF10B981)
-                                    else -> Color(0xFFF59E0B)
+                if (messages.isEmpty()) {
+                    FamilyChatEmptyState(modifier = Modifier.align(Alignment.Center))
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(items = messages, key = { it.id }) { msg ->
+                            FamilyChatBubbleItem(
+                                message = msg,
+                                isPlayingThis = playingMessageId == msg.id && isPlaybackPlaying,
+                                isActivePlayback = playingMessageId == msg.id,
+                                playbackPositionMs = if (playingMessageId == msg.id) playbackPositionMs else 0L,
+                                playbackDurationMs = if (playingMessageId == msg.id) playbackDurationMs else msg.durationMs,
+                                onTogglePlay = {
+                                    val audioFile = resolveAudioFileForMessage(context, msg)
+                                    if (audioFile == null || !audioFile.exists()) {
+                                        Toast.makeText(context, R.string.comms_audio_missing, Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        audioManager.playOrPause(msg.id, audioFile, msg.durationMs)
+                                    }
+                                },
+                                onRequestDelete = {
+                                    if (msg.sender == "child") {
+                                        messagePendingDelete = msg
+                                    }
                                 }
                             )
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(id = R.string.comms_overlay_title),
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                        }
+                    }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Pulsing wave visualization background
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(130.dp)
-                        .scale(if (sessionState == "listening" || sessionState == "recording") waveScale else 1.0f)
-                ) {
-                    // Draw customized visual audio waveform circles
-                    Canvas(modifier = Modifier.size(120.dp)) {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color(0xFF6366F1).copy(alpha = 0.3f),
-                                    Color.Transparent
-                                )
+            FamilyChatComposerBar(
+                isRecording = isRecording,
+                recordingDurationMs = recordingDurationMs,
+                liveWaveform = liveWaveform,
+                liveAmplitude = liveAmplitude,
+                composerText = composerText,
+                onTextChange = { composerText = it },
+                onSendText = {
+                    val trimmed = composerText.trim()
+                    if (trimmed.isNotEmpty()) {
+                        val newMsg = FamilyChatMessage(
+                            id = FamilyChatMessage.sanitizeMessageId(
+                                "child_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
                             ),
-                            radius = size.minDimension / 2
+                            sender = "child",
+                            type = "text",
+                            text = trimmed,
+                            timestamp = System.currentTimeMillis()
                         )
-                        if (sessionState == "listening" || sessionState == "recording") {
-                            drawCircle(
-                                color = if (sessionState == "listening") Color(0xFF818CF8) else Color(0xFF34D399),
-                                radius = size.minDimension / 2.2f,
-                                style = Stroke(width = 2.dp.toPx())
-                            )
-                        }
+                        dbHelper.insertFamilyMessage(newMsg)
+                        messages = dbHelper.getFamilyMessages(200)
+                        composerText = ""
                     }
-
-                    // Astronaut Animated Character Reacting
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(76.dp)
-                            .rotate(characterAngle)
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            // Helmet / Outer head
-                            drawCircle(
-                                color = Color(0xFFF1F5F9),
-                                radius = 30.dp.toPx()
-                            )
-                            // Screen / Visor
-                            drawCircle(
-                                color = Color(0xFF1E293B),
-                                radius = 22.dp.toPx()
-                            )
-                            // Eyes
-                            drawCircle(
-                                color = if (sessionState == "listening") Color(0xFFEF4444) else Color(0xFF60A5FA),
-                                radius = 3.dp.toPx(),
-                                center = this.center.copy(x = this.center.x - 8.dp.toPx())
-                            )
-                            drawCircle(
-                                color = if (sessionState == "listening") Color(0xFFEF4444) else Color(0xFF60A5FA),
-                                radius = 3.dp.toPx(),
-                                center = this.center.copy(x = this.center.x + 8.dp.toPx())
-                            )
-                            // Antenna
-                            drawLine(
-                                color = Color(0xFFF1F5F9),
-                                start = this.center.copy(y = this.center.y - 30.dp.toPx()),
-                                end = this.center.copy(y = this.center.y - 42.dp.toPx()),
-                                strokeWidth = 3.dp.toPx()
-                            )
-                            drawCircle(
-                                color = Color(0xFFEF4444),
-                                radius = 5.dp.toPx(),
-                                center = this.center.copy(y = this.center.y - 42.dp.toPx())
-                            )
-                        }
+                },
+                onStartRecord = {
+                    val hasPermission = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasPermission) {
+                        startVoiceRecording()
+                    } else {
+                        pendingRecordAfterPermission = true
+                        recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                onCancelRecord = {
+                    audioManager.cancelRecording()
+                    activeRecordingId = null
+                },
+                onSendVoice = {
+                    val recId = activeRecordingId
+                    val result = audioManager.stopRecording()
+                    activeRecordingId = null
+                    if (recId != null && result != null) {
+                        val newMsg = FamilyChatMessage(
+                            id = recId,
+                            sender = "child",
+                            type = "voice",
+                            text = "",
+                            audioFileName = result.file.name,
+                            durationMs = result.durationMs,
+                            waveform = result.waveform,
+                            timestamp = System.currentTimeMillis()
+                        )
+                        dbHelper.insertFamilyMessage(newMsg)
+                        messages = dbHelper.getFamilyMessages(200)
+                    } else {
+                        Toast.makeText(context, R.string.comms_recording_failed, Toast.LENGTH_SHORT).show()
                     }
                 }
+            )
+        }
+    }
 
-                Spacer(modifier = Modifier.height(12.dp))
+    val pendingDelete = messagePendingDelete
+    if (pendingDelete != null) {
+        AlertDialog(
+            onDismissRequest = { messagePendingDelete = null },
+            containerColor = Color(0xFF161F28),
+            titleContentColor = Color.White,
+            textContentColor = Color(0xFFC5C6C7),
+            title = { Text(stringResource(R.string.comms_delete_dialog_title), fontWeight = FontWeight.Bold) },
+            text = { Text(stringResource(R.string.comms_delete_dialog_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (playingMessageId == pendingDelete.id) {
+                            audioManager.stopPlayback()
+                        }
+                        if (pendingDelete.audioFileName.isNotBlank()) {
+                            resolveAudioFileForMessage(context, pendingDelete)?.let { file ->
+                                try {
+                                    if (file.exists()) file.delete()
+                                } catch (_: Throwable) {}
+                            }
+                        }
+                        dbHelper.deleteFamilyMessage(pendingDelete.id)
+                        messages = dbHelper.getFamilyMessages(200)
+                        messagePendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
+                ) {
+                    Text(stringResource(R.string.comms_delete_dialog_confirm), color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { messagePendingDelete = null }) {
+                    Text(stringResource(R.string.comms_recording_cancel), color = Color(0xFF94A3B8))
+                }
+            }
+        )
+    }
+}
 
-                // Active Connection Status Label
+private fun resolveAudioFileForMessage(context: Context, message: FamilyChatMessage): File? {
+    if (message.type != "voice") return null
+    val audioDir = WalkieTalkieAudioManager.getAudioDir(context)
+    val fileName = message.audioFileName.ifBlank {
+        "${FamilyChatMessage.sanitizeMessageId(message.id)}.m4a"
+    }
+    val candidate = File(audioDir, fileName)
+    return if (candidate.canonicalPath.startsWith(audioDir.canonicalPath)) candidate else null
+}
+
+@Composable
+private fun FamilyChatHeader(
+    isRecording: Boolean,
+    isPlaybackPlaying: Boolean,
+    onBack: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF161F28))
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = stringResource(R.string.comms_btn_back_desc),
+                tint = Color.White
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF6366F1).copy(alpha = 0.25f))
+                .border(1.dp, Color(0xFF6366F1), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(text = "🎙️", fontSize = 18.sp)
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.comms_chat_title),
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                isRecording -> Color(0xFFEF4444)
+                                isPlaybackPlaying -> Color(0xFF66FCF1)
+                                else -> Color(0xFF45A29E)
+                            }
+                        )
+                )
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = when (sessionState) {
-                        "connecting" -> stringResource(id = R.string.comms_overlay_connecting)
-                        "listening" -> stringResource(id = R.string.comms_overlay_listening)
-                        "recording" -> stringResource(id = R.string.comms_overlay_recording)
-                        else -> stringResource(id = R.string.comms_overlay_idle)
+                    text = when {
+                        isRecording -> stringResource(R.string.comms_chat_subtitle_recording)
+                        isPlaybackPlaying -> stringResource(R.string.comms_chat_subtitle_playing)
+                        else -> stringResource(R.string.comms_chat_subtitle_online)
                     },
                     color = Color(0xFF94A3B8),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
+                    fontSize = 12.sp
                 )
+            }
+        }
+    }
+}
 
-                Spacer(modifier = Modifier.height(20.dp))
+@Composable
+private fun FamilyChatEmptyState(modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF161F28))
+                .border(1.dp, Color(0xFF6366F1).copy(alpha = 0.4f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(text = "💬", fontSize = 32.sp)
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = stringResource(R.string.comms_chat_empty_title),
+            color = Color.White,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.comms_chat_empty_desc),
+            color = Color(0xFF94A3B8),
+            fontSize = 14.sp,
+            textAlign = TextAlign.Center
+        )
+    }
+}
 
-                // Interaction Action Buttons Row
-                Row(
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    // Push-to-Talk button for child reply
-                    Button(
-                        onClick = {},
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (sessionState == "recording") Color(0xFF10B981) else Color(0xFF1E293B)
-                        ),
-                        modifier = Modifier
-                            .pointerInput(Unit) {
-                                detectTapGestures(
-                                    onPress = {
-                                        sessionState = "recording"
-                                        if (isSimulation) {
-                                            webRtcManager.triggerLocalSpeakSimulation()
-                                        }
-                                        
-                                        tryAwaitRelease()
-                                        
-                                        sessionState = "idle"
-                                        if (isSimulation) {
-                                            webRtcManager.stopLocalSpeakSimulation()
-                                        }
-                                    }
-                                )
-                            }
-                    ) {
-                        Text(
-                            text = stringResource(id = R.string.comms_overlay_hold_talk),
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FamilyChatBubbleItem(
+    message: FamilyChatMessage,
+    isPlayingThis: Boolean,
+    isActivePlayback: Boolean,
+    playbackPositionMs: Long,
+    playbackDurationMs: Long,
+    onTogglePlay: () -> Unit,
+    onRequestDelete: () -> Unit
+) {
+    val isChild = message.sender == "child"
+    val bubbleColor = if (isChild) Color(0xFF4F46E5) else Color(0xFF161F28)
+    val bubbleShape = if (isChild) {
+        RoundedCornerShape(topStart = 18.dp, topEnd = 4.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
+    } else {
+        RoundedCornerShape(topStart = 4.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
+    }
+    val borderColor = if (isChild) {
+        Color(0xFF818CF8).copy(alpha = 0.4f)
+    } else {
+        Color(0xFF45A29E).copy(alpha = 0.35f)
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isChild) Arrangement.End else Arrangement.Start
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(min = 120.dp, max = 310.dp)
+                .clip(bubbleShape)
+                .background(bubbleColor)
+                .border(1.dp, borderColor, bubbleShape)
+                .combinedClickable(
+                    onClick = {
+                        if (message.type == "voice") {
+                            onTogglePlay()
+                        }
+                    },
+                    onLongClick = {
+                        if (isChild) onRequestDelete()
                     }
-
-                    // Acknowledge Quick dismiss button
-                    Button(
-                        onClick = onClose,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6366F1)),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text(
-                            text = stringResource(id = R.string.comms_overlay_ok_btn),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (isChild) {
+                        stringResource(R.string.comms_sender_you)
+                    } else {
+                        stringResource(R.string.comms_sender_parent)
+                    },
+                    color = if (isChild) Color(0xFFE0E7FF) else Color(0xFF66FCF1),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = CommsActivity.formatMessageTime(message.timestamp),
+                        color = if (isChild) Color(0xFFC7D2FE) else Color(0xFF94A3B8),
+                        fontSize = 11.sp
+                    )
+                    if (isChild) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = stringResource(R.string.comms_btn_delete_desc),
+                            tint = Color(0xFFE0E7FF).copy(alpha = 0.75f),
+                            modifier = Modifier
+                                .size(15.dp)
+                                .clickable { onRequestDelete() }
                         )
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            if (message.type == "voice") {
+                VoiceBubbleBody(
+                    waveform = message.waveform,
+                    durationMs = message.durationMs,
+                    isPlaying = isPlayingThis,
+                    isActivePlayback = isActivePlayback,
+                    playbackPositionMs = playbackPositionMs,
+                    playbackDurationMs = playbackDurationMs,
+                    isChild = isChild,
+                    onTogglePlay = onTogglePlay
+                )
+            } else {
+                Text(
+                    text = message.text,
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun VoiceBubbleBody(
+    waveform: List<Int>,
+    durationMs: Long,
+    isPlaying: Boolean,
+    isActivePlayback: Boolean,
+    playbackPositionMs: Long,
+    playbackDurationMs: Long,
+    isChild: Boolean,
+    onTogglePlay: () -> Unit
+) {
+    val normalizedBars = remember(waveform) {
+        if (waveform.isEmpty()) {
+            List(WalkieTalkieAudioManager.DEFAULT_WAVEFORM_BARS) { idx ->
+                20 + ((idx * 17) % 45)
+            }
+        } else {
+            WalkieTalkieAudioManager.resampleWaveform(waveform, WalkieTalkieAudioManager.DEFAULT_WAVEFORM_BARS)
+        }
+    }
+    val effectiveTotalMs = playbackDurationMs.takeIf { it > 0L } ?: durationMs
+    val progress = if (isActivePlayback && effectiveTotalMs > 0L) {
+        (playbackPositionMs.toFloat() / effectiveTotalMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(if (isChild) Color(0xFF312E81) else Color(0xFF45A29E).copy(alpha = 0.25f))
+                .clickable { onTogglePlay() },
+            contentAlignment = Alignment.Center
+        ) {
+            if (isPlaying) {
+                PauseIconCanvas(color = Color.White, modifier = Modifier.size(18.dp))
+            } else {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = stringResource(R.string.comms_btn_play_desc),
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(10.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            WaveformBarsCanvas(
+                bars = normalizedBars,
+                progress = progress,
+                activeColor = if (isChild) Color.White else Color(0xFF66FCF1),
+                inactiveColor = Color.White.copy(alpha = 0.32f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(28.dp)
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            val timeLabel = if (isActivePlayback && playbackPositionMs > 0L) {
+                "${WalkieTalkieAudioManager.formatDurationMs(playbackPositionMs)} / ${WalkieTalkieAudioManager.formatDurationMs(effectiveTotalMs)}"
+            } else {
+                WalkieTalkieAudioManager.formatDurationMs(durationMs)
+            }
+            Text(
+                text = timeLabel,
+                color = if (isChild) Color(0xFFE0E7FF) else Color(0xFFCBD5E1),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
+private fun WaveformBarsCanvas(
+    bars: List<Int>,
+    progress: Float,
+    activeColor: Color,
+    inactiveColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        if (bars.isEmpty()) return@Canvas
+        val barCount = bars.size
+        val step = size.width / barCount
+        val barWidth = (step * 0.58f).coerceAtLeast(2.dp.toPx())
+        val maxHeight = size.height
+        val minHeight = (maxHeight * 0.18f).coerceAtLeast(3.dp.toPx())
+
+        for (i in 0 until barCount) {
+            val amp = bars[i].coerceIn(0, 100) / 100f
+            val h = minHeight + (maxHeight - minHeight) * amp
+            val x = i * step + (step - barWidth) / 2f
+            val y = (maxHeight - h) / 2f
+            val barRatio = (i + 0.5f) / barCount.toFloat()
+            val color = if (progress > 0f && barRatio <= progress) activeColor else inactiveColor
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(x, y),
+                size = Size(barWidth, h),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FamilyChatComposerBar(
+    isRecording: Boolean,
+    recordingDurationMs: Long,
+    liveWaveform: List<Int>,
+    liveAmplitude: Int,
+    composerText: String,
+    onTextChange: (String) -> Unit,
+    onSendText: () -> Unit,
+    onStartRecord: () -> Unit,
+    onCancelRecord: () -> Unit,
+    onSendVoice: () -> Unit
+) {
+    Surface(
+        color = Color(0xFF161F28),
+        tonalElevation = 4.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        if (isRecording) {
+            ActiveRecordingBar(
+                recordingDurationMs = recordingDurationMs,
+                liveWaveform = liveWaveform,
+                liveAmplitude = liveAmplitude,
+                onCancel = onCancelRecord,
+                onSend = onSendVoice
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = composerText,
+                    onValueChange = onTextChange,
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.comms_input_hint),
+                            color = Color(0xFF94A3B8)
+                        )
+                    },
+                    singleLine = false,
+                    maxLines = 4,
+                    shape = RoundedCornerShape(24.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color(0xFF1F2833),
+                        unfocusedContainerColor = Color(0xFF1F2833),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = Color(0xFF6366F1),
+                        unfocusedBorderColor = Color(0xFF334155),
+                        cursorColor = Color(0xFF66FCF1)
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                if (composerText.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF6366F1))
+                            .clickable { onSendText() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = stringResource(R.string.comms_btn_send_desc),
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF45A29E))
+                            .clickable { onStartRecord() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        MicIconCanvas(color = Color.White, modifier = Modifier.size(24.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveRecordingBar(
+    recordingDurationMs: Long,
+    liveWaveform: List<Int>,
+    liveAmplitude: Int,
+    onCancel: () -> Unit,
+    onSend: () -> Unit
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "rec_pulse")
+    val dotAlpha by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(550, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "rec_dot_alpha"
+    )
+
+    val displayBars = remember(liveWaveform, liveAmplitude) {
+        val raw = if (liveWaveform.isEmpty()) listOf(liveAmplitude) else liveWaveform
+        WalkieTalkieAudioManager.resampleWaveform(raw, 16)
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(12.dp)
+                .alpha(dotAlpha)
+                .clip(CircleShape)
+                .background(Color(0xFFEF4444))
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = WalkieTalkieAudioManager.formatDurationMs(recordingDurationMs),
+            color = Color.White,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+
+        WaveformBarsCanvas(
+            bars = displayBars,
+            progress = 1f,
+            activeColor = Color(0xFF66FCF1),
+            inactiveColor = Color(0xFF45A29E).copy(alpha = 0.4f),
+            modifier = Modifier
+                .weight(1f)
+                .height(28.dp)
+        )
+
+        Spacer(modifier = Modifier.width(8.dp))
+
+        TextButton(onClick = onCancel) {
+            Text(
+                text = stringResource(R.string.comms_recording_cancel),
+                color = Color(0xFFEF4444),
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        Button(
+            onClick = onSend,
+            shape = RoundedCornerShape(20.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6366F1)),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Send,
+                contentDescription = stringResource(R.string.comms_recording_send),
+                tint = Color.White,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = stringResource(R.string.comms_recording_send),
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun PauseIconCanvas(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val barW = size.width * 0.26f
+        val barH = size.height * 0.78f
+        val topY = (size.height - barH) / 2f
+        val leftX = size.width * 0.20f
+        val rightX = size.width * 0.54f
+        val radius = CornerRadius(barW / 2f, barW / 2f)
+        drawRoundRect(color = color, topLeft = Offset(leftX, topY), size = Size(barW, barH), cornerRadius = radius)
+        drawRoundRect(color = color, topLeft = Offset(rightX, topY), size = Size(barW, barH), cornerRadius = radius)
+    }
+}
+
+@Composable
+private fun MicIconCanvas(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val stroke = 2.dp.toPx()
+        val capsuleW = size.width * 0.36f
+        val capsuleH = size.height * 0.50f
+        val capsuleX = (size.width - capsuleW) / 2f
+        val capsuleY = size.height * 0.12f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(capsuleX, capsuleY),
+            size = Size(capsuleW, capsuleH),
+            cornerRadius = CornerRadius(capsuleW / 2f, capsuleW / 2f)
+        )
+        val arcPadding = size.width * 0.20f
+        drawArc(
+            color = color,
+            startAngle = 0f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(arcPadding, size.height * 0.28f),
+            size = Size(size.width - arcPadding * 2f, size.height * 0.44f),
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+        val centerX = size.width / 2f
+        drawLine(
+            color = color,
+            start = Offset(centerX, size.height * 0.72f),
+            end = Offset(centerX, size.height * 0.88f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = color,
+            start = Offset(size.width * 0.34f, size.height * 0.88f),
+            end = Offset(size.width * 0.66f, size.height * 0.88f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
     }
 }

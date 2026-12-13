@@ -20,6 +20,16 @@
 | <img src="docs/screenshots/parent_dashboard.png" width="360" alt="Parent Control Dashboard" /> | <img src="docs/screenshots/parent_pairing.png" width="360" alt="1-Second QR-Code Pairing" /> |
 | *Real-time Spotify track info, 1-tap remote audio stop, volume sliders, and quick action tiles.* | *Instant local Wi-Fi pairing via QR-code scan or IP/PIN entry without accounts or cloud setup.* |
 
+| WhatsApp-Style Walkie-Talkie Chat & Voice Notes | Time Bank & Task Rewards |
+| :---: | :---: |
+| <img src="docs/screenshots/parent_walkie_talkie_chat.png" width="360" alt="WhatsApp-Style Walkie-Talkie Chat & Voice Notes" /> | <img src="docs/screenshots/parent_time_bank.png" width="360" alt="Time Bank & Task Rewards" /> |
+| *`CommsScreen`: parent-child text chat, `.m4a` voice messages with waveforms, Play/Pause, and sender-only delete.* | *`TimeBankScreen`: Time Coins balance, chore/task rewards, and shared pool ledger.* |
+
+| Kid Alarm Clock | Multi-Kid Device List |
+| :---: | :---: |
+| <img src="docs/screenshots/parent_alarm_clock.png" width="360" alt="Kid Alarm Clock" /> | <img src="docs/screenshots/parent_device_list.png" width="360" alt="Multi-Kid Device List" /> |
+| *`AlarmClockScreen`: weekday wake-up schedule, snooze, and remote alarm stop.* | *`DeviceListScreen`: direct device switcher from the dashboard, live LAN status, Time Bank & Walkie-Talkie shortcuts.* |
+
 | Communication & Calls Monitor | WhatsApp & SMS Message Feeds |
 | :---: | :---: |
 | <img src="docs/screenshots/parent_calls_monitoring.png" width="360" alt="Calls Activity Monitoring" /> | <img src="docs/screenshots/parent_chats_monitoring.png" width="360" alt="Chats & Messaging Monitoring" /> |
@@ -76,71 +86,86 @@ Most third-party parental control apps upload private screenshots, camera photos
 * **Unread Counters & Timestamps:** View thread timeline, unread message badges, and parent reply logs.
 * **Privacy Preserving:** Messages never leave your home network; zero cloud synchronization.
 
-### 📸 4. Silent Remote Camera (Flash OFF by default)
+### 🎙️ 4. WhatsApp-Style Family Chat & Voice Walkie-Talkie
+* **100% Local-First Text & Voice Notes:** Exchange text messages and real `.m4a` AAC voice messages directly between parent and child over LAN port `8085` with `X-Buddy-Token` authentication (`CommsScreen` & `WalkieTalkieAudioManager`).
+* **24-Bar Waveforms & Play/Pause Playback:** Voice clips record live amplitude samples rendered as interactive 24-bar waveforms with instant Play/Pause controls.
+* **Sender-Only Delete & SQLite Persistence:** Senders can delete their own messages synced across parent and child devices, with full local persistence in the `family_messages` table inside `comms_history.db`.
+
+### 🪙 5. Time Bank & Chore Rewards
+* **Time Coins & Shared Daily Pool:** Track and award Time Coins (`TimeBankScreen`) that convert into shared daily pool extra minutes across the child's device.
+* **Configurable Chores & Tasks:** Parents can define custom tasks and chores (`TimeBankTasksScreen`) and award or deduct minutes with one tap.
+* **Ledger History:** Full transaction ledger (`TimeBankActivityScreen`) logging awarded rewards, manual adjustments, and usage deltas.
+
+### ⏰ 6. Kid Alarm Clock
+* **Weekday Wake-Up Scheduling:** Configure recurring weekday or one-time alarms, custom alarm labels, vibration, and snooze intervals (`5`, `10`, or `15` minutes) from `AlarmClockScreen`.
+* **Reliable Exact Wake-Up (`USE_EXACT_ALARM`):** Triggers the full-screen `KidAlarmActivity` and `KidAlarmService` on time even when the tablet is idle.
+* **Snooze & Remote Stop:** Children can snooze or dismiss on the tablet, and parents can remotely stop a ringing alarm from the parent app.
+
+### 📸 7. Silent Remote Camera (Flash OFF by default)
 * **Silent Camera Snapshot:** Capture a photo on the child tablet from the parent app (Front or Back camera).
 * **Guaranteed Flash OFF (`FLASH_MODE_OFF`):** Does not trigger the camera flash, preventing disturbance or sudden glare.
 * **Integrated Gallery:** View camera photos with clear badges (`📷 Front Camera` vs `📱 Screenshot`), zoom in full-screen, or delete.
 
-### 🖼️ 5. Remote Screenshots
+### 🖼️ 8. Remote Screenshots
 * **Instant Screen Capture:** Request a real-time screenshot of the tablet's current screen in under 200ms via Android Accessibility.
 * **Local Gallery & Batch Deletion:** Stored locally in parent app memory with option to delete individual shots or clear all history.
 
-### 🛑 6. Instant App Blacklist & Google Assistant Blocking
+### 🛑 9. Instant App Blacklist & Google Assistant Blocking
 * **Block Specific Apps:** Close unwanted foreground apps (e.g. TikTok, Roblox, browsers, settings) the second they are opened.
 * **Google Quick Search Box & Assistant Interception:** Intercepts and blocks `com.google.android.googlequicksearchbox` and Google Assistant overlays to prevent bypassing browser restrictions.
 * **Immediate Home Redirect:** Triggers `GLOBAL_ACTION_HOME` and displays a localized warning toast (`"[App] is blocked on this tablet"`).
 
-### 📜 7. 5-Day App History & Available Apps Quick-Block
+### 📜 10. 5-Day App History & Available Apps Quick-Block
 * **5-Day Launch History:** Chronological log tracking which apps were launched over the past 5 days with timestamps.
 * **1-Tap Direct Block:** Instantly block any app directly from the history view.
 * **Searchable Available Apps Picker:** Filter and search installed launcher apps with smart Spotify exclusion (ensuring music remains accessible unless explicitly blocked).
 
-### ⏳ 8. Shared Category Limits & Bonus Minutes
+### ⏳ 11. Shared Category Limits & Bonus Minutes
 * **Category Time Tracking:** Group apps into shared categories (e.g. *Gaming*, *Streaming*, *Social*) with shared daily minute limits.
 * **Auto-Close on Limit Exceeded:** Automatically closes any app in the category once the daily quota is reached.
 * **Quick Bonus Buttons:** Grant **+15 min** or **+30 min** bonus time directly from the parent app with a single tap.
 
-### 🌙 9. Bedtime Schedule & Wi-Fi Automation
+### 🌙 12. Bedtime Schedule & Wi-Fi Automation
 * **Automated Bedtime Hours:** Set specific bedtime and wakeup times per weekday.
 * **Nightly Wi-Fi Deactivation:** Automatically disable the tablet's Wi-Fi connection during bedtime hours to ensure peaceful sleep.
 * **Multi-Parent Sync & DataStore Persistence:** Bedtime settings are saved in Jetpack DataStore on the child tablet and synced across all parent phones/tablets. Settings persist reliably across app updates and tablet reboots.
 
-### 🚀 10. In-App Updates & Accessibility Persistence
+### 🚀 13. In-App Updates & Accessibility Persistence
 * **1-Tap Parent App Update:** In-app check for latest GitHub releases, background APK download with progress bar, and automatic installation launch.
 * **P2P Child Tablet Update:** Push updated APKs from the parent app straight to the child tablet over local Wi-Fi without internet needed on the tablet.
 * **Session-Based Self-Update (`PackageInstaller.Session`):** Upgrades the child companion app in-place without triggering Android 13/14 "Restricted Settings" sideload penalties.
-* **Permanent Accessibility Auto-Recovery:** With `WRITE_SECURE_SETTINGS` enabled (via 1-time ADB command), the app automatically re-enables its accessibility service upon package replacement (`ACTION_MY_PACKAGE_REPLACED`), device boot, and app launch.
-* **1-Tap Re-Enable Banner:** If accessibility is ever turned off, a prominent warning banner appears at the top of the child screen with a 1-tap shortcut directly to Accessibility Settings.
+* **Zombie Binding Detection & Rate-Limited Auto-Recovery:** `WifiAccessibilityHelperService.isConnectedFlow` monitors real-time service binding health to detect zombie/malfunctioning states (enabled in Android Settings but disconnected). When `WRITE_SECURE_SETTINGS` is granted, `AccessibilityAutoRecovery` automatically re-enables on package replacement (`ACTION_MY_PACKAGE_REPLACED`), boot, and launch, and performs rate-limited bounce recovery (30s cooldown) to rebind zombie services.
+* **Separate Timeout vs. Accessibility Diagnostics:** Parent-side diagnostics (`ScreenshotRepository.isTimeoutError` vs. `isAccessibilityError`) and child-side setup cards distinguish transient LAN request timeouts from disconnected/malfunctioning Accessibility services, while a 1-tap warning banner provides instant access to Accessibility Settings.
 
-### 🔒 11. Instant Remote Screen Lock
+### 🔒 14. Instant Remote Screen Lock
 * **1-Tap Lock Button:** Remotely lock the tablet screen from the parent app at any time via Android Accessibility actions.
 
-### 👨‍👩‍👧 12. Multi-Kid Management & Fast Routing
-* **Multiple Children & Tablets:** Pair and manage multiple tablets concurrently.
-* **Top-Bar Child Switcher:** Instantly toggle between children via the header dropdown.
-* **Direct Dashboard Routing:** Auto-routes directly to the active child's dashboard with quick "+ Add Child" pairing.
+### 👨‍👩‍👧 15. Multi-Kid Management & Fast Routing
+* **Multiple Children & Tablets:** Pair and manage multiple tablets concurrently via `DeviceListScreen` with live LAN online/offline status, auto-reconnect, and per-device **Time Bank** and **Walkie-Talkie** shortcuts.
+* **AppBar Devices Shortcut & Top-Bar Switcher:** Jump directly from `VolumeControlScreen` to `DeviceListScreen` via the AppBar **Devices** icon without unpairing, or toggle between children via the header dropdown.
+* **Direct Dashboard Routing & Quick Action Tiles:** Auto-routes directly to the active child's dashboard with quick action tiles including **Walkie-Talkie** (`CommsScreen`), **Time Bank** (`TimeBankScreen`), **Kid Alarm** (`AlarmClockScreen`), and "+ Add Child" pairing.
 
-### 📲 13. Zero-Config 1-Second QR-Code Pairing
+### 📲 16. Zero-Config 1-Second QR-Code Pairing
 * **No IP Typing:** The child tablet displays a high-contrast QR code containing local network discovery information and a random security token.
 * **Instant Verification:** The parent app scans the QR code with its camera, verifies connectivity via `GET /status`, and pairs immediately.
 
-### 🔄 14. Dynamic mDNS & Subnet Auto-Discovery
+### 🔄 17. Dynamic mDNS & Subnet Auto-Discovery
 * **DHCP & Wi-Fi Switching Resilience:** If your home router assigns a new IP address or you switch to a different Wi-Fi network, the child tablet automatically re-advertises `_familylinkbuddy._tcp` via Android `NsdManager` + `ConnectivityManager.NetworkCallback`. The parent app automatically rediscovers the new IP via native NSD/mDNS, active subnet probing, or the `/api/buddy/discover` host proxy (in web mode) without requiring re-pairing.
 
-### 🛡️ 15. Guided Setup Wizard (Android 13/14/15)
+### 🛡️ 18. Guided Setup Wizard (Android 13/14/15)
 * **Bypass "Restricted Settings":** Step-by-step visual guidance helping non-technical parents navigate Android's *"Allow Restricted Settings"* prompt.
 * **Direct Shortcuts:** 1-tap buttons directly open App Info, Accessibility Settings, and Battery Optimization exemptions.
 
-### 🔐 16. Anti-Tamper & 4-Digit Parent PIN
+### 🔐 19. Anti-Tamper & 4-Digit Parent PIN
 * **Settings Lock:** Accessing the Setup Wizard or configuration on the tablet requires entering a 4-digit parent PIN.
 * **Accessibility Watchdog:** Automatically intercepts and blocks attempts by the child to turn off the Accessibility service in Android Settings.
 
-### 🌐 17. Progressive Web App (PWA) Parent App
+### 🌐 20. Progressive Web App (PWA) Parent App
 * **Zero-Install Web App:** Run the parent control app on any device with a modern browser (Chrome, Edge, Safari, Firefox).
 * **Installable Standalone App:** Install as a standalone PWA on Windows, macOS, Linux, ChromeOS, iPadOS, or iOS.
 * **Self-Host Anywhere:** Serve via any static web server (Nginx, Caddy, Apache, or Python's `http.server`).
 
-### 🌍 18. Complete Multi-Language Support (English & German)
+### 🌍 21. Complete Multi-Language Support (English & German)
 * **Automatic System Locale Detection:** Both Child Android and Parent Flutter/Web apps automatically detect your device language.
 * **English Default with German Localization:** Defaults cleanly to English for international users, with complete native German translations (`values-de/strings.xml` and `AppStringsDe`).
 * **Manual In-App Language Toggle:** Switch languages on the fly via the top bar selector (`EN` / `DE`) with persisted preferences.
@@ -157,27 +182,29 @@ familylink-buddy/
 │   │   │   ├── values/       # English string resources (default)
 │   │   │   └── values-de/    # German string resources
 │   │   └── app/src/main/java/com/familylink/buddy/child/
-│   │       ├── data/         # AutoRecovery, PackageInstallerHelper, UpdateManager
-│   │       ├── service/      # LocalHttpServer (Port 8085), Accessibility, Bedtime, Comms
-│   │       └── ui/           # SetupWizardScreen, SetupGuideDialog, ParentPinDialog
+│   │       ├── data/         # AccessibilityAutoRecovery, WalkieTalkieAudioManager, TimeBankData, AlarmClockConfig, UpdateManager
+│   │       ├── service/      # LocalHttpServer (Port 8085), Accessibility, Bedtime, Comms, KidAlarmService
+│   │       └── ui/           # SetupWizardScreen, SetupGuideDialog, ParentPinDialog, SharedPoolDashboard
 │   └── parent-flutter/       # Cross-Platform Parent App (Flutter Android & Web PWA, Material3)
 │       ├── lib/
 │       │   ├── l10n/         # Reactive bilingual dictionary (EN & DE)
 │       │   ├── volume/       # Dashboard, volume sliders, live Spotify stop card
-│       │   ├── comms/        # Calls monitoring & Chats feeds
+│       │   ├── comms/        # Family Chat & Voice Walkie-Talkie, Calls & Chats monitoring
+│       │   ├── time_bank/    # Time Bank, Time Coins, chores & ledger history
+│       │   ├── alarm_clock/  # Kid Alarm Clock scheduling & remote stop
 │       │   ├── app_limits/   # Blacklist & category quotas
 │       │   ├── bedtime/      # Bedtime & Wi-Fi automation
 │       │   ├── screenshot/   # Remote screen & silent camera capture
-│       │   ├── pairing/      # LAN discovery & QR code pairing
+│       │   ├── pairing/      # LAN discovery, QR code pairing & DeviceListScreen
 │       │   └── updater/      # In-App updater & P2P tablet update push
 │       └── web/              # Progressive Web App manifest, index.html & service worker
 ├── docs/
 │   └── screenshots/          # Real high-resolution PNG screenshots
 ├── build/                    # Pre-compiled, signed Release Artifacts
 │   ├── child-app-release.apk # Child tablet APK (~25 MB)
-│   ├── parent-app-release.apk# Parent Android phone APK (~89 MB)
+│   ├── parent-app-release.apk# Parent Android phone APK (~87 MB)
 │   └── parent-app-web/       # Parent Progressive Web App static bundle
-├── .github/workflows/        # Automated GitHub Actions CI/CD release pipeline
+├── .github/workflows/        # Automated GitHub Actions CI/CD (release.yml: APKs + parent-app-web.zip)
 ├── build_release.sh          # Multi-target release compiler script (--all, --web-only, etc.)
 ├── run_tests.sh              # Unified automated test runner (Android + Flutter)
 └── run_app.sh                # Local Android deployment & emulator runner
@@ -188,10 +215,12 @@ familylink-buddy/
 ## 🚀 Installation & Setup
 
 ### 📥 1. Download Pre-Compiled Release Artifacts
-Download the latest signed APKs or Web build directly from the [GitHub Releases](../../releases) page or from the `build/` directory:
+Download the latest signed APKs or Web PWA bundle directly from the [GitHub Releases](../../releases) page or from the local `build/` directory:
 * **Child Tablet:** `child-app-release.apk`
 * **Parent Phone:** `parent-app-release.apk`
-* **Parent Web PWA:** `build/parent-app-web/` (static web bundle)
+* **Parent Web PWA:** `parent-app-web.zip` on GitHub Releases (or `build/parent-app-web/` locally)
+
+> **CI/CD Automation (`.github/workflows/release.yml`):** On every push to `main`, `v*` tag, or manual `workflow_dispatch`, GitHub Actions builds `child-app-release.apk`, `parent-app-release.apk`, and `parent-app-web.zip` as workflow artifacts. On `v*` tag pushes, it publishes a GitHub Release containing all three release artifacts plus `checksums.txt`.
 
 ### 📱 2. Setup on Child Tablet
 1. Install `child-app-release.apk` on the child tablet.

@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../pairing/device_rediscovery_coordinator.dart';
 import '../pairing/pairing_repository.dart';
 import 'comms_models.dart';
+import 'walkie_talkie_audio_service.dart';
 
 class _CommsHttpStatusException implements Exception {
   final String message;
@@ -42,14 +43,20 @@ class CommsRepository extends ChangeNotifier {
   String? _activeChildToken;
   bool _isRediscovering = false;
   bool _isDisposed = false;
+  WalkieTalkieAudioService? _audioService;
 
   CommsRepository({
     http.Client? httpClient,
     DeviceRediscoveryCoordinator? rediscoveryCoordinator,
     PairingRepository? pairingRepository,
+    WalkieTalkieAudioService? audioService,
   })  : _httpClient = httpClient,
         _rediscoveryCoordinator = rediscoveryCoordinator,
-        _pairingRepository = pairingRepository;
+        _pairingRepository = pairingRepository,
+        _audioService = audioService;
+
+  WalkieTalkieAudioService get audioService =>
+      _audioService ??= WalkieTalkieAudioService();
 
   String? get localIpAddress => _discoveredIpAddress ?? _localIpAddress;
 
@@ -533,6 +540,441 @@ class CommsRepository extends ChangeNotifier {
         notifyListeners();
       } catch (e) {
         debugPrint('CommsRepository: pruneOldRecords error: $e');
+      }
+    }
+  }
+
+  // ===========================================================================
+  // Family Chat & Voice Messages (Local-First LAN REST)
+  // ===========================================================================
+  List<FamilyMessage> _familyMessages = [];
+  List<FamilyMessage> get familyMessages => List.unmodifiable(_familyMessages);
+
+  bool _isLoadingMessages = false;
+  bool get isLoadingMessages => _isLoadingMessages;
+
+  bool _isSendingMessage = false;
+  bool get isSendingMessage => _isSendingMessage;
+
+  String? _messagesError;
+  String? get messagesError => _messagesError;
+
+  bool _isFamilyChatConnected = false;
+  bool get isFamilyChatConnected => _isFamilyChatConnected;
+
+  final Map<String, String> _audioBase64Cache = {};
+
+  String? getCachedVoiceAudio(String messageId) => _audioBase64Cache[messageId];
+
+  String _resolveHost(String childToken, {String? localIpAddress}) {
+    _activeChildToken = childToken;
+    if (localIpAddress != null &&
+        localIpAddress.isNotEmpty &&
+        (_localIpAddress == null || _localIpAddress!.isEmpty)) {
+      _localIpAddress = localIpAddress;
+    }
+    _attachCoordinatorListener();
+
+    if (_discoveredIpAddress != null && _discoveredIpAddress!.isNotEmpty) {
+      return _discoveredIpAddress!;
+    }
+    if (localIpAddress != null && localIpAddress.isNotEmpty) {
+      return localIpAddress;
+    }
+    if (_localIpAddress != null && _localIpAddress!.isNotEmpty) {
+      return _localIpAddress!;
+    }
+    if (childToken == 'emulator') {
+      return '10.0.2.2';
+    }
+    if (childToken.contains('.')) {
+      return childToken;
+    }
+    return '10.0.2.2';
+  }
+
+  /// Fetches the latest family chat & voice messages from the child tablet.
+  Future<void> fetchFamilyMessages(
+    String childToken, {
+    String? localIpAddress,
+    String? deviceId,
+    bool silent = false,
+    int limit = 200,
+  }) async {
+    if (_isDisposed) return;
+    if (deviceId != null && _activeDeviceId != deviceId) {
+      _discoveredIpAddress = null;
+      _activeDeviceId = deviceId;
+    }
+
+    final host = _resolveHost(childToken, localIpAddress: localIpAddress);
+    if (!silent) {
+      _isLoadingMessages = true;
+      _messagesError = null;
+      notifyListeners();
+    }
+
+    final httpClient = _httpClient ?? http.Client();
+    final shouldCloseClient = _httpClient == null;
+
+    try {
+      final uri = Uri.parse('http://$host:8085/comms/messages?limit=$limit');
+      final response = await httpClient
+          .get(uri, headers: {'X-Buddy-Token': childToken})
+          .timeout(const Duration(seconds: 3));
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw _CommsHttpStatusException('HTTP ${response.statusCode}');
+      }
+
+      final dynamic decoded = jsonDecode(response.body);
+      final List<dynamic> rawList;
+      if (decoded is Map && decoded['messages'] is List) {
+        rawList = decoded['messages'] as List;
+      } else if (decoded is List) {
+        rawList = decoded;
+      } else {
+        rawList = const [];
+      }
+
+      final fetched = rawList
+          .whereType<Map>()
+          .map((m) => FamilyMessage.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+
+      final fetchedIds = fetched.map((m) => m.id).toSet();
+      final pendingLocal = _familyMessages
+          .where((m) => (m.isSending || m.localFailed) && !fetchedIds.contains(m.id))
+          .toList();
+
+      _familyMessages = [...fetched, ...pendingLocal]
+        ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+
+      _isFamilyChatConnected = true;
+      _isLoadingMessages = false;
+      _messagesError = null;
+      notifyListeners();
+    } on _CommsHttpStatusException catch (e) {
+      _isFamilyChatConnected = false;
+      _isLoadingMessages = false;
+      _messagesError = e.message;
+      notifyListeners();
+    } catch (e) {
+      _isFamilyChatConnected = false;
+      _isLoadingMessages = false;
+      _messagesError = e.toString();
+      notifyListeners();
+      unawaited(_handleConnectionFailure(
+        childToken,
+        host,
+        deviceId: deviceId ?? _activeDeviceId,
+      ));
+    } finally {
+      if (shouldCloseClient) {
+        httpClient.close();
+      }
+    }
+  }
+
+  /// Sends a text message from the parent to the child tablet.
+  Future<bool> sendTextMessage(
+    String childToken,
+    String text, {
+    String? localIpAddress,
+  }) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || _isDisposed) return false;
+
+    final host = _resolveHost(childToken, localIpAddress: localIpAddress);
+    final id = 'msg_${_uuid.v4()}';
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+
+    final optimistic = FamilyMessage(
+      id: id,
+      sender: 'parent',
+      type: 'text',
+      text: trimmed,
+      durationMs: 0,
+      waveform: const [],
+      timestamp: timestamp,
+      isSending: true,
+    );
+
+    _familyMessages = [..._familyMessages, optimistic]
+      ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    _isSendingMessage = true;
+    _messagesError = null;
+    notifyListeners();
+
+    final httpClient = _httpClient ?? http.Client();
+    final shouldCloseClient = _httpClient == null;
+
+    try {
+      final uri = Uri.parse('http://$host:8085/comms/messages');
+      final payload = {
+        'id': id,
+        'sender': 'parent',
+        'type': 'text',
+        'text': trimmed,
+        'durationMs': 0,
+        'waveform': <int>[],
+        'timestamp': timestamp,
+      };
+      final response = await httpClient
+          .post(
+            uri,
+            headers: {
+              'X-Buddy-Token': childToken,
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 4));
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw _CommsHttpStatusException('HTTP ${response.statusCode}');
+      }
+
+      FamilyMessage confirmed = optimistic.copyWith(isSending: false);
+      if (response.body.isNotEmpty) {
+        final dynamic decoded = jsonDecode(response.body);
+        if (decoded is Map && decoded['message'] is Map) {
+          confirmed = FamilyMessage.fromJson(
+            Map<String, dynamic>.from(decoded['message'] as Map),
+          );
+        }
+      }
+
+      _familyMessages = _familyMessages
+          .map((m) => m.id == id ? confirmed : m)
+          .toList()
+        ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+      _isFamilyChatConnected = true;
+      _isSendingMessage = false;
+      notifyListeners();
+      return true;
+    } on _CommsHttpStatusException catch (e) {
+      _markMessageFailed(id, e.message);
+      return false;
+    } catch (e) {
+      _markMessageFailed(id, e.toString());
+      unawaited(_handleConnectionFailure(childToken, host));
+      return false;
+    } finally {
+      if (shouldCloseClient) {
+        httpClient.close();
+      }
+    }
+  }
+
+  /// Sends a recorded voice message (.m4a Base64) from the parent to the child tablet.
+  Future<bool> sendVoiceMessage(
+    String childToken, {
+    required String audioBase64,
+    required int durationMs,
+    required List<int> waveform,
+    String? localIpAddress,
+  }) async {
+    if (audioBase64.isEmpty || _isDisposed) return false;
+
+    final host = _resolveHost(childToken, localIpAddress: localIpAddress);
+    final id = 'voice_${_uuid.v4()}';
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final cleanWaveform =
+        waveform.map((v) => v.clamp(0, 100)).toList(growable: false);
+
+    _audioBase64Cache[id] = audioBase64;
+
+    final optimistic = FamilyMessage(
+      id: id,
+      sender: 'parent',
+      type: 'voice',
+      text: '',
+      durationMs: durationMs,
+      waveform: cleanWaveform,
+      timestamp: timestamp,
+      isSending: true,
+    );
+
+    _familyMessages = [..._familyMessages, optimistic]
+      ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    _isSendingMessage = true;
+    _messagesError = null;
+    notifyListeners();
+
+    final httpClient = _httpClient ?? http.Client();
+    final shouldCloseClient = _httpClient == null;
+
+    try {
+      final uri = Uri.parse('http://$host:8085/comms/messages');
+      final payload = {
+        'id': id,
+        'sender': 'parent',
+        'type': 'voice',
+        'text': '',
+        'durationMs': durationMs,
+        'waveform': cleanWaveform,
+        'audioBase64': audioBase64,
+        'timestamp': timestamp,
+      };
+      final response = await httpClient
+          .post(
+            uri,
+            headers: {
+              'X-Buddy-Token': childToken,
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 10));
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw _CommsHttpStatusException('HTTP ${response.statusCode}');
+      }
+
+      FamilyMessage confirmed = optimistic.copyWith(isSending: false);
+      if (response.body.isNotEmpty) {
+        final dynamic decoded = jsonDecode(response.body);
+        if (decoded is Map && decoded['message'] is Map) {
+          confirmed = FamilyMessage.fromJson(
+            Map<String, dynamic>.from(decoded['message'] as Map),
+          );
+          _audioBase64Cache[confirmed.id] = audioBase64;
+        }
+      }
+
+      _familyMessages = _familyMessages
+          .map((m) => m.id == id ? confirmed : m)
+          .toList()
+        ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+      _isFamilyChatConnected = true;
+      _isSendingMessage = false;
+      notifyListeners();
+      return true;
+    } on _CommsHttpStatusException catch (e) {
+      _markMessageFailed(id, e.message);
+      return false;
+    } catch (e) {
+      _markMessageFailed(id, e.toString());
+      unawaited(_handleConnectionFailure(childToken, host));
+      return false;
+    } finally {
+      if (shouldCloseClient) {
+        httpClient.close();
+      }
+    }
+  }
+
+  void _markMessageFailed(String id, String error) {
+    _familyMessages = _familyMessages
+        .map((m) => m.id == id ? m.copyWith(isSending: false, localFailed: true) : m)
+        .toList();
+    _isSendingMessage = false;
+    _messagesError = error;
+    notifyListeners();
+  }
+
+  /// Fetches Base64 .m4a audio for a voice message, using in-memory cache when available.
+  Future<String?> fetchVoiceAudioBase64(
+    String childToken,
+    String messageId, {
+    String? localIpAddress,
+  }) async {
+    final cached = _audioBase64Cache[messageId];
+    if (cached != null && cached.isNotEmpty) {
+      return cached;
+    }
+
+    final host = _resolveHost(childToken, localIpAddress: localIpAddress);
+    final httpClient = _httpClient ?? http.Client();
+    final shouldCloseClient = _httpClient == null;
+
+    try {
+      final encodedId = Uri.encodeQueryComponent(messageId);
+      final uri = Uri.parse('http://$host:8085/comms/messages/audio?id=$encodedId');
+      final response = await httpClient
+          .get(uri, headers: {'X-Buddy-Token': childToken})
+          .timeout(const Duration(seconds: 8));
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw _CommsHttpStatusException('HTTP ${response.statusCode}');
+      }
+
+      final dynamic decoded = jsonDecode(response.body);
+      if (decoded is Map) {
+        final audioBase64 = decoded['audioBase64']?.toString();
+        if (audioBase64 != null && audioBase64.isNotEmpty) {
+          _audioBase64Cache[messageId] = audioBase64;
+          return audioBase64;
+        }
+      }
+      return null;
+    } on _CommsHttpStatusException catch (e) {
+      _messagesError = e.message;
+      notifyListeners();
+      return null;
+    } catch (e) {
+      _messagesError = e.toString();
+      notifyListeners();
+      unawaited(_handleConnectionFailure(childToken, host));
+      return null;
+    } finally {
+      if (shouldCloseClient) {
+        httpClient.close();
+      }
+    }
+  }
+
+  /// Deletes a parent-sent message from both the child tablet and local state.
+  Future<bool> deleteFamilyMessage(
+    String childToken,
+    String messageId, {
+    String? localIpAddress,
+  }) async {
+    if (_isDisposed) return false;
+
+    final existingIdx = _familyMessages.indexWhere((m) => m.id == messageId);
+    if (existingIdx >= 0 && _familyMessages[existingIdx].localFailed) {
+      _familyMessages = _familyMessages.where((m) => m.id != messageId).toList();
+      _audioBase64Cache.remove(messageId);
+      notifyListeners();
+      return true;
+    }
+
+    final host = _resolveHost(childToken, localIpAddress: localIpAddress);
+    final httpClient = _httpClient ?? http.Client();
+    final shouldCloseClient = _httpClient == null;
+
+    try {
+      final encodedId = Uri.encodeQueryComponent(messageId);
+      final uri = Uri.parse(
+        'http://$host:8085/comms/messages?id=$encodedId&requester=parent',
+      );
+      final response = await httpClient
+          .delete(uri, headers: {'X-Buddy-Token': childToken})
+          .timeout(const Duration(seconds: 3));
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw _CommsHttpStatusException('HTTP ${response.statusCode}');
+      }
+
+      _familyMessages = _familyMessages.where((m) => m.id != messageId).toList();
+      _audioBase64Cache.remove(messageId);
+      _messagesError = null;
+      notifyListeners();
+      return true;
+    } on _CommsHttpStatusException catch (e) {
+      _messagesError = e.message;
+      notifyListeners();
+      return false;
+    } catch (e) {
+      _messagesError = e.toString();
+      notifyListeners();
+      unawaited(_handleConnectionFailure(childToken, host));
+      return false;
+    } finally {
+      if (shouldCloseClient) {
+        httpClient.close();
       }
     }
   }

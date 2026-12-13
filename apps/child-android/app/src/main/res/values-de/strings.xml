@@ -109,6 +109,36 @@
     <string name="comms_overlay_ok_btn">OK / Verstanden</string>
     <string name="comms_overlay_hold_talk">Halten zum Sprechen</string>
 
+    <!-- Family Chat & Voice Walkie-Talkie Strings -->
+    <string name="comms_notif_channel_name">Familien-Chat Nachrichten</string>
+    <string name="comms_notif_channel_desc">Benachrichtigt bei neuen Chat- oder Sprachnachrichten der Eltern.</string>
+    <string name="comms_notif_title_parent">Nachricht von Eltern</string>
+    <string name="comms_notif_voice_body">🎙️ Sprachnachricht (%1$s)</string>
+    <string name="comms_chat_title">Familien-Chat</string>
+    <string name="comms_chat_subtitle_online">Im Heim-WLAN verbunden</string>
+    <string name="comms_chat_subtitle_recording">Sprachnachricht wird aufgenommen...</string>
+    <string name="comms_chat_subtitle_playing">Sprachnachricht wird abgespielt...</string>
+    <string name="comms_chat_empty_title">Sag deinen Eltern Hallo!</string>
+    <string name="comms_chat_empty_desc">Schreibe eine Nachricht oder tippe unten auf das Mikrofon für eine Sprachnachricht über das Heim-WLAN.</string>
+    <string name="comms_sender_parent">Eltern</string>
+    <string name="comms_sender_you">Du</string>
+    <string name="comms_input_hint">Nachricht schreiben...</string>
+    <string name="comms_btn_back_desc">Zurück</string>
+    <string name="comms_btn_send_desc">Nachricht senden</string>
+    <string name="comms_btn_mic_desc">Sprachnachricht aufnehmen</string>
+    <string name="comms_btn_play_desc">Sprachnachricht abspielen</string>
+    <string name="comms_btn_pause_desc">Sprachnachricht pausieren</string>
+    <string name="comms_btn_delete_desc">Nachricht löschen</string>
+    <string name="comms_recording_cancel">Abbrechen</string>
+    <string name="comms_recording_send">Senden</string>
+    <string name="comms_recording_label">Aufnahme</string>
+    <string name="comms_delete_dialog_title">Nachricht löschen?</string>
+    <string name="comms_delete_dialog_body">Diese Nachricht wird dauerhaft aus dem Chat gelöscht.</string>
+    <string name="comms_delete_dialog_confirm">Löschen</string>
+    <string name="comms_mic_permission_denied">Für Sprachnachrichten wird die Mikrofon-Berechtigung benötigt.</string>
+    <string name="comms_recording_failed">Sprachaufnahme konnte nicht gestartet werden.</string>
+    <string name="comms_audio_missing">Audiodatei ist nicht verfügbar.</string>
+
     <!-- Accessibility Service Strings -->
     <string name="accessibility_service_desc">Ermöglicht das automatische Umschalten des WLAN-Schalters zur Nachtruhe</string>
     <string name="pin_required_toast">Eltern-PIN erforderlich! 🔒</string>

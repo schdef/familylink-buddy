@@ -560,6 +560,21 @@ abstract class AppStrings {
   String get autoPlayVoiceSubtitle;
   String get childCanInitiateTitle;
   String get childCanInitiateSubtitle;
+  String get devicesTitle;
+  String get quickActionWalkieTalkie;
+  String get chatInputHint;
+  String get recordingLabel;
+  String get tapMicToRecord;
+  String get deleteMessageTitle;
+  String get deleteMessageConfirm;
+  String get messageDeleted;
+  String get voiceMessageLabel;
+  String get noFamilyMessagesTitle;
+  String get noFamilyMessagesSubtitle;
+  String get micPermissionRequired;
+  String get recordingTooShort;
+  String get sendFailed;
+  String get deleteFailed;
 
   // ===========================================================================
   // 10. CALL HISTORY & CHAT MESSAGES
@@ -1481,6 +1496,36 @@ class AppStringsEn extends AppStrings {
   String get childCanInitiateTitle => 'Child can initiate call';
   @override
   String get childCanInitiateSubtitle => 'Allows child to start walkie-talkie connection from their widget.';
+  @override
+  String get devicesTitle => 'Devices';
+  @override
+  String get quickActionWalkieTalkie => 'Walkie-Talkie';
+  @override
+  String get chatInputHint => 'Write a message...';
+  @override
+  String get recordingLabel => 'Recording...';
+  @override
+  String get tapMicToRecord => 'Tap mic to record a voice message';
+  @override
+  String get deleteMessageTitle => 'Delete message?';
+  @override
+  String get deleteMessageConfirm => 'Do you really want to delete this message on both devices?';
+  @override
+  String get messageDeleted => 'Message deleted.';
+  @override
+  String get voiceMessageLabel => 'Voice message';
+  @override
+  String get noFamilyMessagesTitle => 'No messages yet';
+  @override
+  String get noFamilyMessagesSubtitle => 'Send a text or voice message directly to your child\'s tablet over local Wi-Fi.';
+  @override
+  String get micPermissionRequired => 'Microphone permission is required to record voice messages.';
+  @override
+  String get recordingTooShort => 'Recording too short. Please record a bit longer.';
+  @override
+  String get sendFailed => 'Message could not be sent. Is the tablet online?';
+  @override
+  String get deleteFailed => 'Message could not be deleted.';
 
   // 10. Call History & Chat Messages
   @override
@@ -2470,6 +2515,36 @@ class AppStringsDe extends AppStrings {
   String get childCanInitiateTitle => 'Kind darf Anruf starten';
   @override
   String get childCanInitiateSubtitle => 'Erlaubt dem Kind, die Walkie-Talkie Verbindung über sein Widget zu initiieren.';
+  @override
+  String get devicesTitle => 'Geräte';
+  @override
+  String get quickActionWalkieTalkie => 'Walkie-Talkie';
+  @override
+  String get chatInputHint => 'Nachricht schreiben...';
+  @override
+  String get recordingLabel => 'Aufnahme läuft...';
+  @override
+  String get tapMicToRecord => 'Mikrofon antippen für Sprachnachricht';
+  @override
+  String get deleteMessageTitle => 'Nachricht löschen?';
+  @override
+  String get deleteMessageConfirm => 'Möchtest du diese Nachricht wirklich auf beiden Geräten löschen?';
+  @override
+  String get messageDeleted => 'Nachricht gelöscht.';
+  @override
+  String get voiceMessageLabel => 'Sprachnachricht';
+  @override
+  String get noFamilyMessagesTitle => 'Noch keine Nachrichten';
+  @override
+  String get noFamilyMessagesSubtitle => 'Sende eine Text- oder Sprachnachricht direkt über das lokale WLAN an das Tablet deines Kindes.';
+  @override
+  String get micPermissionRequired => 'Mikrofon-Berechtigung erforderlich, um Sprachnachrichten aufzunehmen.';
+  @override
+  String get recordingTooShort => 'Aufnahme zu kurz. Bitte etwas länger aufnehmen.';
+  @override
+  String get sendFailed => 'Nachricht konnte nicht gesendet werden. Ist das Tablet online?';
+  @override
+  String get deleteFailed => 'Nachricht konnte nicht gelöscht werden.';
 
   // 10. Call History & Chat Messages
   @override

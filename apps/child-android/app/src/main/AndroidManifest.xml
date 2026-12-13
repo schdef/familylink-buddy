@@ -74,7 +74,9 @@
         <activity
             android:name=".service.CommsActivity"
             android:exported="false"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
             android:excludeFromRecents="true" />
 
         <service

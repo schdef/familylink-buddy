@@ -15,6 +15,7 @@ import '../app_limits/app_limits_screen.dart';
 import '../time_bank/time_bank_screen.dart';
 import '../comms/calls_screen.dart';
 import '../comms/chats_screen.dart';
+import '../comms/comms_screen.dart';
 import '../alarm_clock/alarm_clock_screen.dart';
 import '../updater/p2p_updater_service.dart';
 import '../updater/updater_service.dart';
@@ -636,7 +637,31 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
         const SizedBox(height: 10),
         Row(
           children: [
-            // 7. WLAN-Update (full-width)
+            // 7. Walkie-Talkie & Chat
+            Expanded(
+              child: _buildQuickActionCard(
+                key: const ValueKey('action_walkie_talkie_button'),
+                icon: Icons.mic_rounded,
+                label: strings.quickActionWalkieTalkie,
+                accentColor: const Color(0xFF6366F1),
+                onTap: () {
+                  final effectiveIp = (repo.localIpAddress != null && repo.localIpAddress!.isNotEmpty)
+                      ? repo.localIpAddress
+                      : _currentDevice.localIpAddress;
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => CommsScreen(
+                        device: _currentDevice,
+                        localIpAddress: effectiveIp,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(width: 10),
+
+            // 8. WLAN-Update
             Expanded(
               child: _buildQuickActionCard(
                 icon: Icons.wifi_protected_setup_rounded,
@@ -750,7 +775,13 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(strings.volumeControlTitle),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(strings.volumeControlTitle),
+              ),
+            ),
             const SizedBox(width: 8),
             Container(
               key: const ValueKey('app_version_badge'),
@@ -807,7 +838,19 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
               }).toList(),
             ),
           IconButton(
+            key: const ValueKey('btn_devices_list'),
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.devices_rounded, color: Color(0xFF818CF8)),
+            tooltip: strings.devicesTitle,
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const DeviceListScreen()),
+              ).then((_) => _loadAllDevices());
+            },
+          ),
+          IconButton(
             key: const ValueKey('btn_app_updates'),
+            visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.system_update_rounded, color: Color(0xFF818CF8)),
             tooltip: strings.updatesTitle,
             onPressed: () {
@@ -823,11 +866,13 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
           ),
           IconButton(
             key: const ValueKey('btn_add_kid'),
+            visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.person_add_alt_1_rounded, color: Color(0xFF818CF8)),
             tooltip: strings.addKid,
             onPressed: _openAddKid,
           ),
           IconButton(
+            visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.delete_outline, color: Color(0xFFEF4444)),
             tooltip: strings.unpairTooltip,
             onPressed: () {

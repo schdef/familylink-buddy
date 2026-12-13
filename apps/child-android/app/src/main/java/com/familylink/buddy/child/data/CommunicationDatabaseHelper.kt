@@ -7,7 +7,103 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.util.Log
 import androidx.annotation.VisibleForTesting
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Data model for local-first WhatsApp-style parent <-> child chat and voice messages.
+ */
+data class FamilyChatMessage(
+    val id: String = UUID.randomUUID().toString(),
+    val sender: String,
+    val type: String,
+    val text: String = "",
+    val audioFileName: String = "",
+    val durationMs: Long = 0L,
+    val waveform: List<Int> = emptyList(),
+    val timestamp: Long = System.currentTimeMillis()
+) {
+    /**
+     * Serializes this message into the port 8085 LAN JSON wire representation.
+     */
+    fun toJson(): JSONObject {
+        val waveArray = JSONArray()
+        waveform.forEach { waveArray.put(it.coerceIn(0, 100)) }
+        return JSONObject().apply {
+            put("id", id)
+            put("sender", sender)
+            put("type", type)
+            put("text", text)
+            put("durationMs", durationMs)
+            put("waveform", waveArray)
+            put("timestamp", timestamp)
+        }
+    }
+
+    /**
+     * Serializes the waveform amplitude list to a compact JSON array string for SQLite storage.
+     */
+    fun waveformJsonString(): String {
+        val array = JSONArray()
+        waveform.forEach { array.put(it.coerceIn(0, 100)) }
+        return array.toString()
+    }
+
+    companion object {
+        private val INVALID_ID_REGEX = Regex("[^a-zA-Z0-9_-]")
+
+        /**
+         * Sanitizes an incoming message ID to `[a-zA-Z0-9_-]` to prevent path traversal.
+         */
+        fun sanitizeMessageId(rawId: String): String {
+            val cleaned = rawId.replace(INVALID_ID_REGEX, "").take(64)
+            return cleaned.ifEmpty {
+                "msg_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+            }
+        }
+
+        /**
+         * Parses a stored JSON array string into a bounded list of waveform bars (0..100).
+         */
+        fun parseWaveformJson(raw: String?): List<Int> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return try {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).map { idx ->
+                    arr.optInt(idx, 0).coerceIn(0, 100)
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+        fun fromJson(json: JSONObject): FamilyChatMessage {
+            val rawId = json.optString("id", "").trim()
+            val safeId = if (rawId.isNotEmpty()) sanitizeMessageId(rawId) else UUID.randomUUID().toString()
+            val waveArr = json.optJSONArray("waveform")
+            val waveformList = if (waveArr != null) {
+                (0 until waveArr.length()).map { waveArr.optInt(it, 0).coerceIn(0, 100) }
+            } else {
+                emptyList()
+            }
+            return FamilyChatMessage(
+                id = safeId,
+                sender = json.optString("sender", "").trim().lowercase(),
+                type = json.optString("type", "").trim().lowercase(),
+                text = json.optString("text", ""),
+                audioFileName = json.optString("audioFileName", ""),
+                durationMs = json.optLong("durationMs", 0L).coerceAtLeast(0L),
+                waveform = waveformList,
+                timestamp = json.optLong("timestamp", System.currentTimeMillis())
+            )
+        }
+    }
+}
 
 /**
  * Thread-safe SQLite helper managing call and chat communication history in comms_history.db.
@@ -19,7 +115,7 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
     companion object {
         private const val TAG = "CommsDbHelper"
         const val DATABASE_NAME = "comms_history.db"
-        const val DATABASE_VERSION = 2
+        const val DATABASE_VERSION = 3
 
         const val TABLE_CALL_RECORDS = "call_records"
         const val COLUMN_CALL_ID = "id"
@@ -43,6 +139,16 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
         const val COLUMN_APP_PACKAGE = "package_name"
         const val COLUMN_APP_LABEL = "app_label"
         const val COLUMN_APP_TIMESTAMP = "timestamp"
+
+        const val TABLE_FAMILY_MESSAGES = "family_messages"
+        const val COLUMN_FAMILY_ID = "id"
+        const val COLUMN_FAMILY_SENDER = "sender"
+        const val COLUMN_FAMILY_TYPE = "type"
+        const val COLUMN_FAMILY_TEXT = "text"
+        const val COLUMN_FAMILY_AUDIO_FILE = "audio_file"
+        const val COLUMN_FAMILY_DURATION_MS = "duration_ms"
+        const val COLUMN_FAMILY_WAVEFORM = "waveform"
+        const val COLUMN_FAMILY_TIMESTAMP = "timestamp"
 
         val SQL_CREATE_CALL_TABLE = """
             CREATE TABLE IF NOT EXISTS $TABLE_CALL_RECORDS (
@@ -76,6 +182,19 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
             );
         """.trimIndent()
 
+        val SQL_CREATE_FAMILY_MESSAGES_TABLE = """
+            CREATE TABLE IF NOT EXISTS $TABLE_FAMILY_MESSAGES (
+                $COLUMN_FAMILY_ID TEXT PRIMARY KEY,
+                $COLUMN_FAMILY_SENDER TEXT NOT NULL,
+                $COLUMN_FAMILY_TYPE TEXT NOT NULL,
+                $COLUMN_FAMILY_TEXT TEXT NOT NULL,
+                $COLUMN_FAMILY_AUDIO_FILE TEXT NOT NULL,
+                $COLUMN_FAMILY_DURATION_MS INTEGER NOT NULL,
+                $COLUMN_FAMILY_WAVEFORM TEXT NOT NULL,
+                $COLUMN_FAMILY_TIMESTAMP INTEGER NOT NULL
+            );
+        """.trimIndent()
+
         val SQL_INDEX_CALL_TIMESTAMP = """
             CREATE INDEX IF NOT EXISTS idx_call_records_timestamp 
             ON $TABLE_CALL_RECORDS ($COLUMN_CALL_TIMESTAMP DESC);
@@ -95,6 +214,13 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
             CREATE INDEX IF NOT EXISTS idx_app_history_timestamp 
             ON $TABLE_APP_HISTORY ($COLUMN_APP_TIMESTAMP DESC);
         """.trimIndent()
+
+        val SQL_INDEX_FAMILY_MESSAGES_TIMESTAMP = """
+            CREATE INDEX IF NOT EXISTS idx_family_messages_timestamp
+            ON $TABLE_FAMILY_MESSAGES ($COLUMN_FAMILY_TIMESTAMP ASC);
+        """.trimIndent()
+
+        fun sanitizeMessageId(rawId: String): String = FamilyChatMessage.sanitizeMessageId(rawId)
 
         @Volatile
         private var instance: CommunicationDatabaseHelper? = null
@@ -125,10 +251,12 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
             db.execSQL(SQL_CREATE_CALL_TABLE)
             db.execSQL(SQL_CREATE_CHAT_TABLE)
             db.execSQL(SQL_CREATE_APP_HISTORY_TABLE)
+            db.execSQL(SQL_CREATE_FAMILY_MESSAGES_TABLE)
             db.execSQL(SQL_INDEX_CALL_TIMESTAMP)
             db.execSQL(SQL_INDEX_CHAT_TIMESTAMP)
             db.execSQL(SQL_INDEX_CHAT_PACKAGE_TIMESTAMP)
             db.execSQL(SQL_INDEX_APP_HISTORY_TIMESTAMP)
+            db.execSQL(SQL_INDEX_FAMILY_MESSAGES_TIMESTAMP)
             Log.i(TAG, "Communication database created with tables and indexes.")
         }
 
@@ -136,6 +264,10 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
             if (oldVersion < 2) {
                 db.execSQL(SQL_CREATE_APP_HISTORY_TABLE)
                 db.execSQL(SQL_INDEX_APP_HISTORY_TIMESTAMP)
+            }
+            if (oldVersion < 3) {
+                db.execSQL(SQL_CREATE_FAMILY_MESSAGES_TABLE)
+                db.execSQL(SQL_INDEX_FAMILY_MESSAGES_TIMESTAMP)
             }
         }
     }
@@ -150,7 +282,11 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
     private val memoryCalls = ConcurrentHashMap<String, CallRecord>()
     private val memoryChats = ConcurrentHashMap<String, ChatMessageRecord>()
     private val memoryAppHistory = ConcurrentHashMap<String, AppOpeningRecord>()
+    private val memoryFamilyMessages = ConcurrentHashMap<String, FamilyChatMessage>()
     private val lock = Any()
+
+    private val _familyMessagesUpdatedFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
+    val familyMessagesUpdatedFlow: SharedFlow<Unit> = _familyMessagesUpdatedFlow.asSharedFlow()
 
     /**
      * Inserts or replaces a CallRecord.
@@ -516,6 +652,199 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
     }
 
     /**
+     * Inserts or replaces a [FamilyChatMessage] in the local family_messages table and notifies listeners.
+     */
+    fun insertFamilyMessage(message: FamilyChatMessage): Long {
+        val result: Long
+        synchronized(lock) {
+            memoryFamilyMessages[message.id] = message
+            val helper = openHelper
+            result = if (helper == null) {
+                1L
+            } else {
+                try {
+                    val db = helper.writableDatabase
+                    val cv = ContentValues().apply {
+                        put(COLUMN_FAMILY_ID, message.id)
+                        put(COLUMN_FAMILY_SENDER, message.sender)
+                        put(COLUMN_FAMILY_TYPE, message.type)
+                        put(COLUMN_FAMILY_TEXT, message.text)
+                        put(COLUMN_FAMILY_AUDIO_FILE, message.audioFileName)
+                        put(COLUMN_FAMILY_DURATION_MS, message.durationMs)
+                        put(COLUMN_FAMILY_WAVEFORM, message.waveformJsonString())
+                        put(COLUMN_FAMILY_TIMESTAMP, message.timestamp)
+                    }
+                    db.insertWithOnConflict(TABLE_FAMILY_MESSAGES, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error inserting family message: ${e.message}", e)
+                    -1L
+                }
+            }
+        }
+        _familyMessagesUpdatedFlow.tryEmit(Unit)
+        return result
+    }
+
+    /**
+     * Retrieves the latest [limit] family chat messages sorted ascending by timestamp.
+     */
+    fun getFamilyMessages(limit: Int = 200): List<FamilyChatMessage> {
+        val safeLimit = limit.coerceIn(1, 500)
+        synchronized(lock) {
+            val helper = openHelper
+            if (helper == null) {
+                return memoryFamilyMessages.values
+                    .sortedWith(compareByDescending<FamilyChatMessage> { it.timestamp }.thenByDescending { it.id })
+                    .take(safeLimit)
+                    .reversed()
+            }
+
+            val result = mutableListOf<FamilyChatMessage>()
+            var cursor: Cursor? = null
+            try {
+                val db = helper.readableDatabase
+                cursor = db.query(
+                    TABLE_FAMILY_MESSAGES,
+                    arrayOf(
+                        COLUMN_FAMILY_ID,
+                        COLUMN_FAMILY_SENDER,
+                        COLUMN_FAMILY_TYPE,
+                        COLUMN_FAMILY_TEXT,
+                        COLUMN_FAMILY_AUDIO_FILE,
+                        COLUMN_FAMILY_DURATION_MS,
+                        COLUMN_FAMILY_WAVEFORM,
+                        COLUMN_FAMILY_TIMESTAMP
+                    ),
+                    null,
+                    null,
+                    null,
+                    null,
+                    "$COLUMN_FAMILY_TIMESTAMP DESC, $COLUMN_FAMILY_ID DESC",
+                    safeLimit.toString()
+                )
+                if (cursor != null && cursor.moveToFirst()) {
+                    do {
+                        result.add(readFamilyMessageFromCursor(cursor))
+                    } while (cursor.moveToNext())
+                }
+                return result.reversed()
+            } catch (e: Exception) {
+                Log.e(TAG, "Error querying family messages: ${e.message}", e)
+                return memoryFamilyMessages.values
+                    .sortedWith(compareByDescending<FamilyChatMessage> { it.timestamp }.thenByDescending { it.id })
+                    .take(safeLimit)
+                    .reversed()
+            } finally {
+                cursor?.close()
+            }
+        }
+    }
+
+    /**
+     * Looks up a single family message by [id], returning null if absent.
+     */
+    fun getFamilyMessageById(id: String): FamilyChatMessage? {
+        if (id.isBlank()) return null
+        synchronized(lock) {
+            val helper = openHelper ?: return memoryFamilyMessages[id]
+            var cursor: Cursor? = null
+            return try {
+                val db = helper.readableDatabase
+                cursor = db.query(
+                    TABLE_FAMILY_MESSAGES,
+                    arrayOf(
+                        COLUMN_FAMILY_ID,
+                        COLUMN_FAMILY_SENDER,
+                        COLUMN_FAMILY_TYPE,
+                        COLUMN_FAMILY_TEXT,
+                        COLUMN_FAMILY_AUDIO_FILE,
+                        COLUMN_FAMILY_DURATION_MS,
+                        COLUMN_FAMILY_WAVEFORM,
+                        COLUMN_FAMILY_TIMESTAMP
+                    ),
+                    "$COLUMN_FAMILY_ID = ?",
+                    arrayOf(id),
+                    null,
+                    null,
+                    null,
+                    "1"
+                )
+                if (cursor != null && cursor.moveToFirst()) {
+                    readFamilyMessageFromCursor(cursor)
+                } else {
+                    null
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error looking up family message $id: ${e.message}", e)
+                memoryFamilyMessages[id]
+            } finally {
+                cursor?.close()
+            }
+        }
+    }
+
+    /**
+     * Deletes a family message by [id] from memory and SQLite, notifying listeners if removed.
+     */
+    fun deleteFamilyMessage(id: String): Boolean {
+        if (id.isBlank()) return false
+        var deleted = false
+        synchronized(lock) {
+            val removedMem = memoryFamilyMessages.remove(id) != null
+            val helper = openHelper
+            if (helper == null) {
+                deleted = removedMem
+            } else {
+                try {
+                    val db = helper.writableDatabase
+                    val rows = db.delete(TABLE_FAMILY_MESSAGES, "$COLUMN_FAMILY_ID = ?", arrayOf(id))
+                    deleted = removedMem || rows > 0
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error deleting family message $id: ${e.message}", e)
+                    deleted = removedMem
+                }
+            }
+        }
+        if (deleted) {
+            _familyMessagesUpdatedFlow.tryEmit(Unit)
+        }
+        return deleted
+    }
+
+    /**
+     * Clears all family chat messages from memory and SQLite.
+     */
+    fun clearFamilyMessages() {
+        synchronized(lock) {
+            memoryFamilyMessages.clear()
+            val helper = openHelper
+            if (helper != null) {
+                try {
+                    helper.writableDatabase.delete(TABLE_FAMILY_MESSAGES, null, null)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error clearing family messages: ${e.message}", e)
+                }
+            }
+        }
+        _familyMessagesUpdatedFlow.tryEmit(Unit)
+    }
+
+    private fun readFamilyMessageFromCursor(cursor: Cursor): FamilyChatMessage {
+        return FamilyChatMessage(
+            id = cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_FAMILY_ID)),
+            sender = cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_FAMILY_SENDER)),
+            type = cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_FAMILY_TYPE)),
+            text = cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_FAMILY_TEXT)),
+            audioFileName = cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_FAMILY_AUDIO_FILE)),
+            durationMs = cursor.getLong(cursor.getColumnIndexOrThrow(COLUMN_FAMILY_DURATION_MS)),
+            waveform = FamilyChatMessage.parseWaveformJson(
+                cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_FAMILY_WAVEFORM))
+            ),
+            timestamp = cursor.getLong(cursor.getColumnIndexOrThrow(COLUMN_FAMILY_TIMESTAMP))
+        )
+    }
+
+    /**
      * Clears all communication and app history records from both memory and SQLite storage.
      */
     fun clearAll() {
@@ -523,6 +852,7 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
             memoryCalls.clear()
             memoryChats.clear()
             memoryAppHistory.clear()
+            memoryFamilyMessages.clear()
 
             val helper = openHelper ?: return
             try {
@@ -530,10 +860,12 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
                 db.delete(TABLE_CALL_RECORDS, null, null)
                 db.delete(TABLE_CHAT_RECORDS, null, null)
                 db.delete(TABLE_APP_HISTORY, null, null)
+                db.delete(TABLE_FAMILY_MESSAGES, null, null)
                 Log.i(TAG, "All communication records cleared successfully.")
             } catch (e: Exception) {
                 Log.e(TAG, "Error clearing communication database: ${e.message}", e)
             }
         }
+        _familyMessagesUpdatedFlow.tryEmit(Unit)
     }
 }

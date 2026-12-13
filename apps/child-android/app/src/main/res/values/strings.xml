@@ -109,6 +109,36 @@
     <string name="comms_overlay_ok_btn">OK / Got it</string>
     <string name="comms_overlay_hold_talk">Hold to Talk</string>
 
+    <!-- Family Chat & Voice Walkie-Talkie Strings -->
+    <string name="comms_notif_channel_name">Family Chat Messages</string>
+    <string name="comms_notif_channel_desc">Alerts when your parent sends a chat or voice message.</string>
+    <string name="comms_notif_title_parent">Message from Parent</string>
+    <string name="comms_notif_voice_body">🎙️ Voice message (%1$s)</string>
+    <string name="comms_chat_title">Family Chat</string>
+    <string name="comms_chat_subtitle_online">Connected on Home Wi-Fi</string>
+    <string name="comms_chat_subtitle_recording">Recording voice note...</string>
+    <string name="comms_chat_subtitle_playing">Playing voice message...</string>
+    <string name="comms_chat_empty_title">Say hello to your parents!</string>
+    <string name="comms_chat_empty_desc">Send a text or tap the mic button below to record a voice message over home Wi-Fi.</string>
+    <string name="comms_sender_parent">Parent</string>
+    <string name="comms_sender_you">You</string>
+    <string name="comms_input_hint">Type a message...</string>
+    <string name="comms_btn_back_desc">Back</string>
+    <string name="comms_btn_send_desc">Send message</string>
+    <string name="comms_btn_mic_desc">Record voice message</string>
+    <string name="comms_btn_play_desc">Play voice message</string>
+    <string name="comms_btn_pause_desc">Pause voice message</string>
+    <string name="comms_btn_delete_desc">Delete message</string>
+    <string name="comms_recording_cancel">Cancel</string>
+    <string name="comms_recording_send">Send</string>
+    <string name="comms_recording_label">Recording</string>
+    <string name="comms_delete_dialog_title">Delete message?</string>
+    <string name="comms_delete_dialog_body">This message will be permanently deleted from the chat.</string>
+    <string name="comms_delete_dialog_confirm">Delete</string>
+    <string name="comms_mic_permission_denied">Microphone permission is needed to record voice messages.</string>
+    <string name="comms_recording_failed">Could not start voice recording.</string>
+    <string name="comms_audio_missing">Audio file is not available.</string>
+
     <!-- Accessibility Service Strings -->
     <string name="accessibility_service_desc">Allows automated toggling of the Wi-Fi switch during bedtime</string>
     <string name="pin_required_toast">Parent PIN required! 🔒</string>

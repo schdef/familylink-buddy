@@ -497,6 +497,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                                               MaterialPageRoute(
                                                 builder: (_) => CommsScreen(
                                                   device: device,
+                                                  localIpAddress: device.localIpAddress,
                                                 ),
                                               ),
                                             );

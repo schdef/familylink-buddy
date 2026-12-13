@@ -27,9 +27,17 @@ class MainActivity: FlutterActivity() {
     private val NSD_CHANNEL = "com.familylink.buddy.parent/nsd"
     private val REQUEST_CODE_PICK_APK = 1001
     private var pendingPickerResult: MethodChannel.Result? = null
+    private var audioHelper: WalkieTalkieAudioHelper? = null
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        audioHelper = WalkieTalkieAudioHelper(this)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            WalkieTalkieAudioHelper.CHANNEL_NAME
+        ).setMethodCallHandler { call, result ->
+            audioHelper?.handleMethodCall(call, result)
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NSD_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "discoverDevice" -> {
@@ -158,6 +166,23 @@ class MainActivity: FlutterActivity() {
                 }
             }
         }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        if (audioHelper?.onRequestPermissionsResult(requestCode, permissions, grantResults) == true) {
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    override fun onDestroy() {
+        audioHelper?.destroy()
+        audioHelper = null
+        super.onDestroy()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

@@ -1,364 +1,1033 @@
+import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../pairing/pairing_repository.dart';
-import 'comms_repository.dart';
 import '../l10n/app_strings.dart';
+import '../pairing/pairing_repository.dart';
+import 'comms_models.dart';
+import 'comms_repository.dart';
+import 'walkie_talkie_audio_service.dart';
 
 class CommsScreen extends StatefulWidget {
   final PairedDevice device;
+  final String? localIpAddress;
+  final WalkieTalkieAudioService? audioService;
+  final CommsRepository? repository;
 
   const CommsScreen({
     super.key,
     required this.device,
+    this.localIpAddress,
+    this.audioService,
+    this.repository,
   });
 
   @override
   State<CommsScreen> createState() => _CommsScreenState();
 }
 
-class _CommsScreenState extends State<CommsScreen> with SingleTickerProviderStateMixin {
-  late CommsRepository _commsRepository;
-  late AnimationController _pulseController;
-  late Animation<double> _pulseAnimation;
+class _CommsScreenState extends State<CommsScreen>
+    with SingleTickerProviderStateMixin {
+  late final CommsRepository _commsRepository;
+  late final WalkieTalkieAudioService _audioService;
+  late final bool _ownsRepository;
+
+  final TextEditingController _textController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+
+  late final AnimationController _pulseController;
+  late final Animation<double> _pulseAnimation;
+
+  Timer? _pollTimer;
+  Timer? _recordingTimer;
+  Timer? _playbackTimer;
+
+  bool _isRecording = false;
+  int _recordingElapsedMs = 0;
+  final List<int> _recordingAmplitudes = [];
+
+  String? _loadingAudioMessageId;
+  String? _playingMessageId;
+  bool _isAudioPlaying = false;
+  int _playbackPositionMs = 0;
+  int _playbackDurationMs = 0;
+
+  int _lastMessageCount = 0;
 
   @override
   void initState() {
     super.initState();
-    _commsRepository = CommsRepository();
-    _commsRepository.listenToChildSpeaking(widget.device.fcmToken);
+    _audioService = widget.audioService ??
+        widget.repository?.audioService ??
+        WalkieTalkieAudioService();
+    _ownsRepository = widget.repository == null;
+    _commsRepository = widget.repository ??
+        CommsRepository(audioService: _audioService);
+
+    _commsRepository.setDiscoveryDependencies(deviceId: widget.device.id);
+    final initialIp = _resolveEffectiveIp();
+    if (initialIp != null && initialIp.isNotEmpty) {
+      _commsRepository.localIpAddress = initialIp;
+    }
+    _commsRepository.addListener(_onRepositoryChanged);
 
     _pulseController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1000),
-    )..repeat(reverse: true);
-
-    _pulseAnimation = Tween<double>(begin: 1.0, end: 1.25).animate(
+      duration: const Duration(milliseconds: 700),
+    );
+    _pulseAnimation = Tween<double>(begin: 0.92, end: 1.12).animate(
       CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
+    );
+
+    _textController.addListener(_onTextChanged);
+
+    _fetchMessages(silent: false);
+    _pollTimer = Timer.periodic(
+      const Duration(milliseconds: 2500),
+      (_) => _fetchMessages(silent: true),
+    );
+  }
+
+  String? _resolveEffectiveIp() {
+    final repoIp = _commsRepository.localIpAddress;
+    if (repoIp != null && repoIp.isNotEmpty) return repoIp;
+    if (widget.localIpAddress != null && widget.localIpAddress!.isNotEmpty) {
+      return widget.localIpAddress;
+    }
+    return widget.device.localIpAddress;
+  }
+
+  void _onTextChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _onRepositoryChanged() {
+    if (!mounted) return;
+    final count = _commsRepository.familyMessages.length;
+    if (count > _lastMessageCount) {
+      _lastMessageCount = count;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+    } else {
+      _lastMessageCount = count;
+    }
+  }
+
+  void _scrollToBottom() {
+    if (!_scrollController.hasClients) return;
+    final maxExtent = _scrollController.position.maxScrollExtent;
+    if (maxExtent > 0) {
+      _scrollController.animateTo(
+        maxExtent,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  Future<void> _fetchMessages({bool silent = false}) async {
+    await _commsRepository.fetchFamilyMessages(
+      widget.device.fcmToken,
+      localIpAddress: _resolveEffectiveIp(),
+      deviceId: widget.device.id,
+      silent: silent,
+    );
+  }
+
+  Future<void> _sendTextMessage() async {
+    final text = _textController.text.trim();
+    if (text.isEmpty) return;
+
+    final strings = context.strings;
+    _textController.clear();
+    final ok = await _commsRepository.sendTextMessage(
+      widget.device.fcmToken,
+      text,
+      localIpAddress: _resolveEffectiveIp(),
+    );
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(strings.sendFailed),
+          backgroundColor: const Color(0xFFEF4444),
+        ),
+      );
+    }
+    _scrollToBottom();
+  }
+
+  Future<void> _startRecording() async {
+    final strings = context.strings;
+    var hasPerm = await _audioService.hasRecordPermission();
+    if (!hasPerm) {
+      hasPerm = await _audioService.requestRecordPermission();
+    }
+    if (!mounted) return;
+
+    if (!hasPerm) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(strings.micPermissionRequired),
+          backgroundColor: const Color(0xFFEF4444),
+        ),
+      );
+      return;
+    }
+
+    await _stopAudioPlayback();
+
+    final started = await _audioService.startRecording();
+    if (!mounted) return;
+    if (!started) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(strings.micPermissionRequired),
+          backgroundColor: const Color(0xFFEF4444),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isRecording = true;
+      _recordingElapsedMs = 0;
+      _recordingAmplitudes.clear();
+    });
+    _pulseController.repeat(reverse: true);
+
+    _recordingTimer?.cancel();
+    _recordingTimer = Timer.periodic(
+      const Duration(milliseconds: 100),
+      (_) async {
+        if (!mounted || !_isRecording) return;
+        final amp = await _audioService.getRecordingAmplitude();
+        if (!mounted || !_isRecording) return;
+        setState(() {
+          _recordingElapsedMs += 100;
+          _recordingAmplitudes.add(amp.clamp(0, 100));
+        });
+      },
+    );
+  }
+
+  Future<void> _cancelRecording() async {
+    _recordingTimer?.cancel();
+    _recordingTimer = null;
+    _pulseController.stop();
+    _pulseController.reset();
+
+    await _audioService.cancelRecording();
+    if (!mounted) return;
+    setState(() {
+      _isRecording = false;
+      _recordingElapsedMs = 0;
+      _recordingAmplitudes.clear();
+    });
+  }
+
+  Future<void> _stopAndSendRecording() async {
+    final strings = context.strings;
+    _recordingTimer?.cancel();
+    _recordingTimer = null;
+    _pulseController.stop();
+    _pulseController.reset();
+
+    final capturedSamples = List<int>.from(_recordingAmplitudes);
+    final result = await _audioService.stopRecording();
+
+    if (!mounted) return;
+    setState(() {
+      _isRecording = false;
+      _recordingElapsedMs = 0;
+      _recordingAmplitudes.clear();
+    });
+
+    if (result == null || result.durationMs < 400 || result.audioBase64.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(strings.recordingTooShort),
+          backgroundColor: const Color(0xFFF59E0B),
+        ),
+      );
+      return;
+    }
+
+    final waveform = _resampleWaveform(capturedSamples, targetCount: 24);
+    final ok = await _commsRepository.sendVoiceMessage(
+      widget.device.fcmToken,
+      audioBase64: result.audioBase64,
+      durationMs: result.durationMs,
+      waveform: waveform,
+      localIpAddress: _resolveEffectiveIp(),
+    );
+
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(strings.sendFailed),
+          backgroundColor: const Color(0xFFEF4444),
+        ),
+      );
+    }
+    _scrollToBottom();
+  }
+
+  List<int> _resampleWaveform(List<int> samples, {int targetCount = 24}) {
+    if (samples.isEmpty) {
+      return List<int>.generate(
+        targetCount,
+        (i) => 22 + ((i * 19) % 55),
+      );
+    }
+    if (samples.length == targetCount) {
+      return samples.map((v) => v.clamp(8, 100)).toList();
+    }
+    final result = <int>[];
+    for (int i = 0; i < targetCount; i++) {
+      final start = (i * samples.length) ~/ targetCount;
+      final end = math.max(start + 1, ((i + 1) * samples.length) ~/ targetCount);
+      int maxVal = 0;
+      for (int j = start; j < end && j < samples.length; j++) {
+        if (samples[j] > maxVal) maxVal = samples[j];
+      }
+      result.add(maxVal.clamp(8, 100));
+    }
+    return result;
+  }
+
+  Future<void> _toggleVoicePlayback(FamilyMessage msg) async {
+    if (_loadingAudioMessageId == msg.id) return;
+
+    if (_playingMessageId == msg.id && _isAudioPlaying) {
+      await _audioService.pauseAudio();
+      _playbackTimer?.cancel();
+      if (!mounted) return;
+      setState(() {
+        _isAudioPlaying = false;
+      });
+      return;
+    }
+
+    if (_playingMessageId == msg.id && !_isAudioPlaying) {
+      final resumed = await _audioService.playAudio(messageId: msg.id);
+      if (!mounted) return;
+      if (resumed) {
+        setState(() {
+          _isAudioPlaying = true;
+        });
+        _startPlaybackPolling();
+      }
+      return;
+    }
+
+    setState(() {
+      _loadingAudioMessageId = msg.id;
+    });
+
+    final base64Audio = await _commsRepository.fetchVoiceAudioBase64(
+      widget.device.fcmToken,
+      msg.id,
+      localIpAddress: _resolveEffectiveIp(),
+    );
+
+    if (!mounted) return;
+    if (base64Audio == null || base64Audio.isEmpty) {
+      setState(() {
+        _loadingAudioMessageId = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.strings.sendFailed),
+          backgroundColor: const Color(0xFFEF4444),
+        ),
+      );
+      return;
+    }
+
+    final started = await _audioService.playAudio(
+      messageId: msg.id,
+      audioBase64: base64Audio,
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _loadingAudioMessageId = null;
+      if (started) {
+        _playingMessageId = msg.id;
+        _isAudioPlaying = true;
+        _playbackPositionMs = 0;
+        _playbackDurationMs = msg.durationMs > 0 ? msg.durationMs : 1000;
+      }
+    });
+
+    if (started) {
+      _startPlaybackPolling();
+    }
+  }
+
+  void _startPlaybackPolling() {
+    _playbackTimer?.cancel();
+    _playbackTimer = Timer.periodic(
+      const Duration(milliseconds: 200),
+      (_) async {
+        if (!mounted) {
+          _playbackTimer?.cancel();
+          return;
+        }
+        final status = await _audioService.getPlaybackStatus();
+        if (!mounted) return;
+        if (!status.isPlaying && status.currentMessageId == null) {
+          _playbackTimer?.cancel();
+          setState(() {
+            _playingMessageId = null;
+            _isAudioPlaying = false;
+            _playbackPositionMs = 0;
+            _playbackDurationMs = 0;
+          });
+        } else {
+          setState(() {
+            _isAudioPlaying = status.isPlaying;
+            _playbackPositionMs = status.positionMs;
+            if (status.durationMs > 0) {
+              _playbackDurationMs = status.durationMs;
+            }
+          });
+          if (!status.isPlaying) {
+            _playbackTimer?.cancel();
+          }
+        }
+      },
+    );
+  }
+
+  Future<void> _stopAudioPlayback() async {
+    _playbackTimer?.cancel();
+    _playbackTimer = null;
+    if (_playingMessageId != null || _isAudioPlaying) {
+      await _audioService.stopAudio();
+      if (mounted) {
+        setState(() {
+          _playingMessageId = null;
+          _isAudioPlaying = false;
+          _playbackPositionMs = 0;
+          _playbackDurationMs = 0;
+        });
+      }
+    }
+  }
+
+  Future<void> _confirmDeleteMessage(FamilyMessage msg) async {
+    if (!msg.isFromParent) return;
+    final strings = context.strings;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        title: Text(
+          strings.deleteMessageTitle,
+          style: const TextStyle(color: Colors.white),
+        ),
+        content: Text(
+          strings.deleteMessageConfirm,
+          style: const TextStyle(color: Color(0xFF94A3B8)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(strings.cancel),
+          ),
+          TextButton(
+            key: const ValueKey('btn_confirm_delete_message'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(
+              strings.delete,
+              style: const TextStyle(color: Color(0xFFEF4444)),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    if (_playingMessageId == msg.id) {
+      await _stopAudioPlayback();
+    }
+
+    final deleted = await _commsRepository.deleteFamilyMessage(
+      widget.device.fcmToken,
+      msg.id,
+      localIpAddress: _resolveEffectiveIp(),
+    );
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(deleted ? strings.messageDeleted : strings.deleteFailed),
+        backgroundColor:
+            deleted ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+      ),
     );
   }
 
   @override
   void dispose() {
+    _pollTimer?.cancel();
+    _recordingTimer?.cancel();
+    _playbackTimer?.cancel();
+    if (_isRecording) {
+      unawaited(_audioService.cancelRecording());
+    }
+    unawaited(_audioService.stopAudio());
     _pulseController.dispose();
-    _commsRepository.dispose();
+    _textController.removeListener(_onTextChanged);
+    _textController.dispose();
+    _scrollController.dispose();
+    _commsRepository.removeListener(_onRepositoryChanged);
+    if (_ownsRepository) {
+      _commsRepository.dispose();
+    }
     super.dispose();
+  }
+
+  String _formatClockTime(int timestampMs) {
+    final dt = DateTime.fromMillisecondsSinceEpoch(timestampMs);
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '$hh:$mm';
   }
 
   @override
   Widget build(BuildContext context) {
-    final bool isEmulator = const String.fromEnvironment('USE_EMULATOR') == 'true' ||
-        widget.device.fcmToken == 'emulator' ||
-        widget.device.fcmToken.isEmpty;
+    final strings = context.strings;
+    final theme = Theme.of(context);
 
-    return ChangeNotifierProvider.value(
+    return ChangeNotifierProvider<CommsRepository>.value(
       value: _commsRepository,
-      child: Scaffold(
-        backgroundColor: const Color(0xFF0F172A),
-        appBar: AppBar(
-          title: Text(context.strings.walkieTalkieTitle),
-          backgroundColor: const Color(0xFF1E293B),
-          elevation: 0,
-        ),
-        body: Consumer<CommsRepository>(
-          builder: (context, repo, child) {
-            final isTalking = repo.isStreaming;
+      child: Consumer<CommsRepository>(
+        builder: (context, repo, _) {
+          final messages = repo.familyMessages;
+          final effectiveIp = _resolveEffectiveIp();
+          final isOnline = repo.isFamilyChatConnected;
 
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+          return Scaffold(
+            backgroundColor: theme.scaffoldBackgroundColor,
+            appBar: AppBar(
+              backgroundColor: const Color(0xFF1E293B),
+              elevation: 0,
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (repo.missedCallNotification != null) ...[
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEF4444).withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: const Color(0xFFEF4444).withOpacity(0.3)),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.notifications_active, color: Color(0xFFEF4444)),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  context.strings.missedCallTitle,
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  repo.missedCallNotification!,
-                                  style: const TextStyle(
-                                    color: Color(0xFF94A3B8),
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.close, color: Colors.white70),
-                            onPressed: () => repo.clearMissedNotification(),
-                          ),
-                        ],
-                      ),
+                  Text(
+                    widget.device.name,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
                     ),
-                    const SizedBox(height: 24),
-                  ],
-                  // Active Connection Header Card
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF1E1B4B), Color(0xFF0F172A)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: const Color(0xFF6366F1).withOpacity(0.2)),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xFF6366F1).withOpacity(0.1),
-                          blurRadius: 20,
-                          spreadRadius: 2,
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF6366F1).withOpacity(0.1),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(Icons.speaker_phone, color: Color(0xFF6366F1), size: 28),
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                widget.device.name,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Row(
-                                children: [
-                                  Container(
-                                    width: 8,
-                                    height: 8,
-                                    decoration: BoxDecoration(
-                                      color: isEmulator ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    isEmulator ? context.strings.channelSimulatedActive : context.strings.channelReady,
-                                    style: TextStyle(
-                                      color: isEmulator ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
+                    overflow: TextOverflow.ellipsis,
                   ),
-
-                  const SizedBox(height: 48),
-
-                  // Push-to-Talk button layout
-                  Center(
-                    child: GestureDetector(
-                      onTapDown: (_) async {
-                        debugPrint('Walkie-talkie button pressed (onTapDown)');
-                        await repo.startWalkieTalkieSession(
-                          childToken: widget.device.fcmToken,
-                          localSdpOffer: 'mock_sdp_offer',
-                          isEmulator: isEmulator,
-                        );
-                      },
-                      onTapUp: (_) async {
-                        debugPrint('Walkie-talkie button released (onTapUp)');
-                        await repo.closeSession(
-                          childToken: widget.device.fcmToken,
-                          isEmulator: isEmulator,
-                        );
-                      },
-                      onTapCancel: () async {
-                        debugPrint('Walkie-talkie button touch cancelled (onTapCancel)');
-                        await repo.closeSession(
-                          childToken: widget.device.fcmToken,
-                          isEmulator: isEmulator,
-                        );
-                      },
-                      child: AnimatedBuilder(
-                        animation: _pulseAnimation,
-                        builder: (context, child) {
-                          final double currentScale = isTalking ? _pulseAnimation.value : 1.0;
-                          return Container(
-                            width: 180,
-                            height: 180,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              boxShadow: [
-                                BoxShadow(
-                                  color: isTalking
-                                      ? const Color(0xFFEF4444).withOpacity(0.4)
-                                      : const Color(0xFF6366F1).withOpacity(0.3),
-                                  blurRadius: 30,
-                                  spreadRadius: isTalking ? 8 : 4,
-                                ),
-                              ],
-                            ),
-                            child: Transform.scale(
-                              scale: currentScale,
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  gradient: LinearGradient(
-                                    colors: isTalking
-                                        ? [const Color(0xFFEF4444), const Color(0xFFDC2626)]
-                                        : [const Color(0xFF6366F1), const Color(0xFF4F46E5)],
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                  ),
-                                  border: Border.all(color: Colors.white.withOpacity(0.2), width: 3),
-                                ),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(
-                                      isTalking ? Icons.mic : Icons.mic_none,
-                                      color: Colors.white,
-                                      size: 56,
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      isTalking ? context.strings.talking : context.strings.holdToTalk,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.bold,
-                                        letterSpacing: 1.0,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-
-                  const SizedBox(height: 48),
-
-                  // Waveform custom simulator display
-                  if (isTalking) ...[
-                    Center(
-                      child: Text(
-                        context.strings.audioStreaming,
-                        style: const TextStyle(
-                          color: Color(0xFFEF4444),
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: isOnline
+                              ? const Color(0xFF10B981)
+                              : const Color(0xFFF59E0B),
+                          shape: BoxShape.circle,
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 16),
-                  ],
-
-                  // Settings Card
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF1E293B).withOpacity(0.6),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: const Color(0xFF334155).withOpacity(0.5)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          context.strings.walkieTalkieRules,
-                          style: TextStyle(
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          isOnline
+                              ? '${strings.walkieTalkieTitle} • ${strings.online}'
+                              : '${strings.walkieTalkieTitle}${effectiveIp != null && effectiveIp.isNotEmpty ? ' • $effectiveIp' : ''}',
+                          style: const TextStyle(
                             color: Color(0xFF94A3B8),
                             fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 1.0,
+                            fontWeight: FontWeight.normal,
                           ),
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        const SizedBox(height: 16),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(
-                            context.strings.autoPlayVoiceTitle,
-                            style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Text(
-                            context.strings.autoPlayVoiceSubtitle,
-                            style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
-                          ),
-                          value: repo.autoPlayVoice,
-                          activeColor: const Color(0xFF6366F1),
-                          onChanged: (val) {
-                            repo.updateSettings(
-                              childToken: widget.device.fcmToken,
-                              childCanInitiateVal: repo.childCanInitiate,
-                              autoPlayVoiceVal: val,
-                            );
-                          },
-                        ),
-                        const Divider(color: Color(0xFF334155), height: 32),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(
-                            context.strings.childCanInitiateTitle,
-                            style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Text(
-                            context.strings.childCanInitiateSubtitle,
-                            style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
-                          ),
-                          value: repo.childCanInitiate,
-                          activeColor: const Color(0xFF6366F1),
-                          onChanged: (val) {
-                            repo.updateSettings(
-                              childToken: widget.device.fcmToken,
-                              childCanInitiateVal: val,
-                              autoPlayVoiceVal: repo.autoPlayVoice,
-                            );
-                          },
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            );
-          },
+              actions: [
+                IconButton(
+                  key: const ValueKey('btn_refresh_messages'),
+                  icon: const Icon(Icons.refresh_rounded),
+                  tooltip: strings.refresh,
+                  onPressed: () => _fetchMessages(silent: false),
+                ),
+              ],
+            ),
+            body: Column(
+              children: [
+                Expanded(
+                  child: _buildChatBody(context, repo, messages, strings),
+                ),
+                _buildComposer(context, strings),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildChatBody(
+    BuildContext context,
+    CommsRepository repo,
+    List<FamilyMessage> messages,
+    AppStrings strings,
+  ) {
+    if (messages.isEmpty && repo.isLoadingMessages) {
+      return const Center(
+        child: CircularProgressIndicator(color: Color(0xFF6366F1)),
+      );
+    }
+
+    if (messages.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF6366F1).withValues(alpha: 0.14),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.forum_rounded,
+                  color: Color(0xFF818CF8),
+                  size: 44,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                strings.noFamilyMessagesTitle,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                strings.noFamilyMessagesSubtitle,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Color(0xFF94A3B8),
+                  fontSize: 14,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ListView.builder(
+      key: const ValueKey('family_chat_list'),
+      controller: _scrollController,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+      itemCount: messages.length,
+      itemBuilder: (context, index) {
+        final msg = messages[index];
+        return _buildMessageBubble(context, msg, strings);
+      },
+    );
+  }
+
+  Widget _buildMessageBubble(
+    BuildContext context,
+    FamilyMessage msg,
+    AppStrings strings,
+  ) {
+    final isParent = msg.isFromParent;
+    final maxBubbleWidth = MediaQuery.of(context).size.width * 0.78;
+
+    final bubbleDecoration = BoxDecoration(
+      gradient: isParent
+          ? const LinearGradient(
+              colors: [Color(0xFF4F46E5), Color(0xFF6366F1)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            )
+          : null,
+      color: isParent ? null : const Color(0xFF1E293B),
+      border: isParent
+          ? null
+          : Border.all(color: const Color(0xFF334155), width: 1),
+      borderRadius: BorderRadius.only(
+        topLeft: const Radius.circular(18),
+        topRight: const Radius.circular(18),
+        bottomLeft: Radius.circular(isParent ? 18 : 4),
+        bottomRight: Radius.circular(isParent ? 4 : 18),
+      ),
+    );
+
+    return Align(
+      alignment: isParent ? Alignment.centerRight : Alignment.centerLeft,
+      child: GestureDetector(
+        onLongPress: isParent ? () => _confirmDeleteMessage(msg) : null,
+        child: Container(
+          key: ValueKey('msg_bubble_${msg.id}'),
+          margin: const EdgeInsets.only(bottom: 10),
+          constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: bubbleDecoration,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (msg.isVoice)
+                _buildVoiceContent(msg, isParent, strings)
+              else
+                Text(
+                  msg.text,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 15,
+                    height: 1.35,
+                  ),
+                ),
+              const SizedBox(height: 5),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _formatClockTime(msg.timestamp),
+                    style: TextStyle(
+                      color: isParent
+                          ? Colors.white.withValues(alpha: 0.75)
+                          : const Color(0xFF94A3B8),
+                      fontSize: 11,
+                    ),
+                  ),
+                  if (msg.isSending) ...[
+                    const SizedBox(width: 6),
+                    SizedBox(
+                      width: 11,
+                      height: 11,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.6,
+                        color: Colors.white.withValues(alpha: 0.85),
+                      ),
+                    ),
+                  ] else if (msg.localFailed) ...[
+                    const SizedBox(width: 6),
+                    const Icon(
+                      Icons.error_outline_rounded,
+                      color: Color(0xFFFCA5A5),
+                      size: 14,
+                    ),
+                  ],
+                  if (isParent) ...[
+                    const SizedBox(width: 8),
+                    InkWell(
+                      key: ValueKey('delete_msg_${msg.id}'),
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => _confirmDeleteMessage(msg),
+                      child: Padding(
+                        padding: const EdgeInsets.all(2),
+                        child: Icon(
+                          Icons.delete_outline_rounded,
+                          size: 15,
+                          color: Colors.white.withValues(alpha: 0.75),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _buildVoiceContent(
+    FamilyMessage msg,
+    bool isParent,
+    AppStrings strings,
+  ) {
+    final isLoading = _loadingAudioMessageId == msg.id;
+    final isThisPlaying = _playingMessageId == msg.id && _isAudioPlaying;
+    final isThisPaused = _playingMessageId == msg.id && !_isAudioPlaying;
+
+    final double progress;
+    if ((isThisPlaying || isThisPaused) && _playbackDurationMs > 0) {
+      progress = (_playbackPositionMs / _playbackDurationMs).clamp(0.0, 1.0);
+    } else {
+      progress = 0.0;
+    }
+
+    final bars = _resampleWaveform(msg.waveform, targetCount: 24);
+    final playedCount = (progress * bars.length).floor();
+
+    final durationLabel = (isThisPlaying || isThisPaused) && _playbackPositionMs > 0
+        ? FamilyMessage.formatDurationMs(_playbackPositionMs)
+        : msg.formattedDuration;
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          key: ValueKey('voice_play_${msg.id}'),
+          borderRadius: BorderRadius.circular(22),
+          onTap: () => _toggleVoicePlayback(msg),
+          child: Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: isParent
+                  ? Colors.white.withValues(alpha: 0.22)
+                  : const Color(0xFF6366F1).withValues(alpha: 0.22),
+              shape: BoxShape.circle,
+            ),
+            child: isLoading
+                ? const Padding(
+                    padding: EdgeInsets.all(9),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : Icon(
+                    isThisPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    color: Colors.white,
+                    size: 24,
+                  ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: 26,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: List.generate(bars.length, (i) {
+                  final val = bars[i].clamp(10, 100);
+                  final height = 4.0 + (val / 100.0) * 20.0;
+                  final isPlayed = i < playedCount;
+                  final Color barColor;
+                  if (isPlayed) {
+                    barColor = isParent
+                        ? Colors.white
+                        : const Color(0xFF818CF8);
+                  } else {
+                    barColor = isParent
+                        ? Colors.white.withValues(alpha: 0.42)
+                        : const Color(0xFF475569);
+                  }
+                  return Container(
+                    width: 2.5,
+                    height: height,
+                    margin: const EdgeInsets.symmetric(horizontal: 1.2),
+                    decoration: BoxDecoration(
+                      color: barColor,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  );
+                }),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '$durationLabel • ${strings.voiceMessageLabel}',
+              style: TextStyle(
+                color: isParent
+                    ? Colors.white.withValues(alpha: 0.85)
+                    : const Color(0xFF94A3B8),
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildComposer(BuildContext context, AppStrings strings) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: Color(0xFF1E293B),
+        border: Border(
+          top: BorderSide(color: Color(0xFF334155), width: 1),
+        ),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: SafeArea(
+        top: false,
+        child: _isRecording
+            ? _buildRecordingBar(strings)
+            : _buildIdleInputBar(strings),
+      ),
+    );
+  }
+
+  Widget _buildIdleInputBar(AppStrings strings) {
+    final hasText = _textController.text.trim().isNotEmpty;
+
+    return Row(
+      children: [
+        Expanded(
+          child: TextField(
+            key: const ValueKey('chat_text_input'),
+            controller: _textController,
+            textInputAction: TextInputAction.send,
+            onSubmitted: (_) => _sendTextMessage(),
+            maxLines: 4,
+            minLines: 1,
+            style: const TextStyle(color: Colors.white, fontSize: 15),
+            decoration: InputDecoration(
+              hintText: strings.chatInputHint,
+              hintStyle: const TextStyle(color: Color(0xFF64748B)),
+              filled: true,
+              fillColor: const Color(0xFF0F172A),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 10,
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(24),
+                borderSide: const BorderSide(color: Color(0xFF334155)),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(24),
+                borderSide: const BorderSide(color: Color(0xFF334155)),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(24),
+                borderSide: const BorderSide(color: Color(0xFF6366F1)),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        if (hasText)
+          Material(
+            color: const Color(0xFF6366F1),
+            shape: const CircleBorder(),
+            child: IconButton(
+              key: const ValueKey('btn_send_text'),
+              icon: const Icon(Icons.send_rounded, color: Colors.white),
+              onPressed: _sendTextMessage,
+            ),
+          )
+        else
+          Material(
+            color: const Color(0xFF6366F1),
+            shape: const CircleBorder(),
+            child: IconButton(
+              key: const ValueKey('btn_record_voice'),
+              tooltip: strings.tapMicToRecord,
+              icon: const Icon(Icons.mic_rounded, color: Colors.white),
+              onPressed: _startRecording,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildRecordingBar(AppStrings strings) {
+    final elapsedText = FamilyMessage.formatDurationMs(_recordingElapsedMs);
+    final recentSamples = _recordingAmplitudes.length > 14
+        ? _recordingAmplitudes.sublist(_recordingAmplitudes.length - 14)
+        : _recordingAmplitudes;
+
+    return Row(
+      key: const ValueKey('recording_bar'),
+      children: [
+        IconButton(
+          key: const ValueKey('btn_cancel_recording'),
+          icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFEF4444)),
+          tooltip: strings.cancel,
+          onPressed: _cancelRecording,
+        ),
+        ScaleTransition(
+          scale: _pulseAnimation,
+          child: Container(
+            width: 12,
+            height: 12,
+            decoration: const BoxDecoration(
+              color: Color(0xFFEF4444),
+              shape: BoxShape.circle,
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Text(
+          elapsedText,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 15,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: SizedBox(
+            height: 24,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: recentSamples.isEmpty
+                  ? [
+                      Flexible(
+                        child: Text(
+                          strings.recordingLabel,
+                          style: const TextStyle(
+                            color: Color(0xFFFCA5A5),
+                            fontSize: 13,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ]
+                  : recentSamples.map((amp) {
+                      final h = 4.0 + (amp.clamp(5, 100) / 100.0) * 18.0;
+                      return Container(
+                        width: 3,
+                        height: h,
+                        margin: const EdgeInsets.symmetric(horizontal: 1.5),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEF4444),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      );
+                    }).toList(),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Material(
+          color: const Color(0xFF10B981),
+          shape: const CircleBorder(),
+          child: IconButton(
+            key: const ValueKey('btn_send_voice'),
+            icon: const Icon(Icons.send_rounded, color: Colors.white),
+            onPressed: _stopAndSendRecording,
+          ),
+        ),
+      ],
     );
   }
 }
