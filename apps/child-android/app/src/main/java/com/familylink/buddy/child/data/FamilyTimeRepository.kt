@@ -5,6 +5,7 @@ import android.provider.Settings
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
+import com.familylink.buddy.child.R
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -217,7 +218,9 @@ class FamilyTimeRepository(private val context: Context) {
                 description = description,
                 emoji = emoji,
                 todayDate = todayDate,
-                categoryId = categoryId
+                categoryId = categoryId,
+                defaultBonusDescription = context.getString(R.string.time_bank_default_bonus),
+                defaultDeductDescription = context.getString(R.string.time_bank_default_deduct)
             )
             preferences[KEY_TIME_BANK_BALANCE] = updatedState.balance
             preferences[KEY_TIME_BANK_TODAY_DELTA] = updatedState.todayDeltaMinutes

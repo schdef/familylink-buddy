@@ -358,7 +358,7 @@ void main() {
       expect(withPortInIp!.ip, '192.168.1.42');
       expect(withPortInIp.port, 9091);
       expect(withPortInIp.deviceId, 'tok-xyz'); // fallback when deviceId missing
-      expect(withPortInIp.deviceName, 'Kind'); // fallback when deviceName empty
+      expect(withPortInIp.deviceName, 'Child'); // fallback when deviceName empty
 
       // Invalid port type in JSON defaults to 8085
       final invalidPortType = PairingQrPayload.tryParse(

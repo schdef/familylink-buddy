@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import '../l10n/app_strings.dart';
 import '../pairing/pairing_repository.dart';
 
 class P2PUpdaterService {
@@ -41,16 +42,16 @@ class P2PUpdaterService {
     String? authToken,
   }) async {
     if (kIsWeb) {
-      throw UnsupportedError('pushUpdateToChild is not supported on web');
+      throw UnsupportedError(AppStrings.current.p2pUpdateWebUnsupported);
     }
     final file = File(apkFilePath);
     if (!await file.exists()) {
-      throw FileSystemException('APK-Datei nicht gefunden', apkFilePath);
+      throw FileSystemException(AppStrings.current.apkFileNotFound, apkFilePath);
     }
 
     final totalBytes = await file.length();
     if (totalBytes <= 0) {
-      throw Exception('APK-Datei ist leer');
+      throw Exception(AppStrings.current.apkFileEmpty);
     }
 
     String token = authToken ?? '';
@@ -110,7 +111,7 @@ class P2PUpdaterService {
         return true;
       } else {
         throw HttpException(
-          'Upload fehlgeschlagen: Status ${response.statusCode} - ${response.body}',
+          AppStrings.current.apkUploadFailed(response.statusCode, response.body),
           uri: url,
         );
       }

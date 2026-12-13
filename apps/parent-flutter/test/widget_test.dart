@@ -52,7 +52,7 @@ void main() {
 
     // Verify Title and LAN indicator exist
     expect(find.text('Meine Kinder'), findsOneWidget);
-    expect(find.text('LAN Local'), findsOneWidget);
+    expect(find.text('LAN Lokal'), findsOneWidget);
 
     // Verify Empty state exists
     expect(find.text('Noch keine Kinder gekoppelt'), findsOneWidget);

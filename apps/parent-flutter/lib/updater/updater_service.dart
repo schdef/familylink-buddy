@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import '../l10n/app_strings.dart';
 import 'update_dialog.dart';
 
 enum InstallStatus {
@@ -159,7 +160,7 @@ class UpdaterService {
     http.Client? client,
   }) async {
     if (kIsWeb) {
-      return const InstallResult(InstallStatus.installFailed, 'Web platform does not support APK installation');
+      return InstallResult(InstallStatus.installFailed, AppStrings.current.webApkInstallUnsupported);
     }
     final httpClient = client ?? http.Client();
     try {
@@ -177,7 +178,7 @@ class UpdaterService {
       }
 
       if (file == null || !await file.exists()) {
-        return const InstallResult(InstallStatus.downloadFailed, 'Downloaded file not found');
+        return InstallResult(InstallStatus.downloadFailed, AppStrings.current.downloadedFileNotFound);
       }
 
       try {
@@ -185,7 +186,7 @@ class UpdaterService {
         if (result == true) {
           return const InstallResult(InstallStatus.success, null);
         } else {
-          return const InstallResult(InstallStatus.installFailed, 'Native installer returned false');
+          return InstallResult(InstallStatus.installFailed, AppStrings.current.nativeInstallerFailed);
         }
       } on PlatformException catch (pe) {
         if (pe.code == 'PERMISSION_REQUIRED') {
@@ -261,7 +262,10 @@ class UpdaterService {
         final response = await client.send(request).timeout(const Duration(seconds: 15));
 
         if (response.statusCode < 200 || response.statusCode >= 300) {
-          throw HttpException('Failed to download update: HTTP ${response.statusCode}', uri: uri);
+          throw HttpException(
+            AppStrings.current.downloadUpdateHttpFailed(response.statusCode),
+            uri: uri,
+          );
         }
 
         if (await file.exists()) {
@@ -318,7 +322,7 @@ class UpdaterService {
       }
       throw Exception(lastError.toString());
     }
-    throw const HttpException('All download candidates failed');
+    throw HttpException(AppStrings.current.allDownloadCandidatesFailed);
   }
 
   /// Displays the interactive update dialog to check, download, and install updates.

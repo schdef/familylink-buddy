@@ -934,7 +934,7 @@ fun PermanentAccessibilityCard(
                             onClick = {
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 val command = context.getString(R.string.perm_a11y_adb_command)
-                                val clip = ClipData.newPlainText("ADB Command", command)
+                                val clip = ClipData.newPlainText(context.getString(R.string.clipboard_label_adb_command), command)
                                 clipboard.setPrimaryClip(clip)
                                 Toast.makeText(context, context.getString(R.string.perm_a11y_copied_toast), Toast.LENGTH_SHORT).show()
                             },

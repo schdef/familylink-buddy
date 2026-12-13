@@ -40,8 +40,8 @@ import com.familylink.buddy.child.service.WifiAccessibilityHelperService
 import com.familylink.buddy.child.widget.FamilyBuddyWidget
 import kotlinx.coroutines.launch
 
-internal fun formatVolumeLabel(volume: Int, maxVolume: Int): String {
-    return if (volume >= 0) "$volume/$maxVolume" else "N/A"
+internal fun formatVolumeLabel(volume: Int, maxVolume: Int, unavailableFallback: String = "N/A"): String {
+    return if (volume >= 0) "$volume/$maxVolume" else unavailableFallback
 }
 
 internal fun formatShortToken(token: String, loadingFallback: String): String {
@@ -233,17 +233,18 @@ fun ParentMenuScreen(
                     color = Color.White
                 )
                 Spacer(modifier = Modifier.height(8.dp))
+                val unavailableLabel = stringResource(R.string.volume_unavailable)
                 VolumeRow(
                     label = stringResource(R.string.volume_media_label),
-                    value = formatVolumeLabel(volumeState.mediaVolume, volumeState.maxMediaVolume)
+                    value = formatVolumeLabel(volumeState.mediaVolume, volumeState.maxMediaVolume, unavailableLabel)
                 )
                 VolumeRow(
                     label = stringResource(R.string.volume_ringtone_label),
-                    value = formatVolumeLabel(volumeState.ringtoneVolume, volumeState.maxRingtoneVolume)
+                    value = formatVolumeLabel(volumeState.ringtoneVolume, volumeState.maxRingtoneVolume, unavailableLabel)
                 )
                 VolumeRow(
                     label = stringResource(R.string.volume_alarm_label),
-                    value = formatVolumeLabel(volumeState.alarmVolume, volumeState.maxAlarmVolume)
+                    value = formatVolumeLabel(volumeState.alarmVolume, volumeState.maxAlarmVolume, unavailableLabel)
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -274,7 +275,7 @@ fun ParentMenuScreen(
                         Button(
                             onClick = {
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                val clip = ClipData.newPlainText("FCM Device Token", token)
+                                val clip = ClipData.newPlainText(context.getString(R.string.clipboard_label_device_token), token)
                                 clipboard.setPrimaryClip(clip)
                                 Toast.makeText(context, context.getString(R.string.toast_copied), Toast.LENGTH_SHORT).show()
                             },

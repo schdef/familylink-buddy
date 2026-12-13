@@ -82,7 +82,7 @@ class _ScreenshotScreenState extends State<ScreenshotScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  item.formattedDateTime,
+                  item.localizedFormattedDateTime(strings),
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 15,
@@ -140,7 +140,7 @@ class _ScreenshotScreenState extends State<ScreenshotScreen> {
                         ],
                       ),
                       content: Text(
-                        strings.deleteScreenshotConfirm(item.formattedDateTime),
+                        strings.deleteScreenshotConfirm(item.localizedFormattedDateTime(strings)),
                         style: const TextStyle(
                           color: Color(0xFFCBD5E1),
                           fontSize: 14,
@@ -511,7 +511,7 @@ class _ScreenshotScreenState extends State<ScreenshotScreen> {
           ],
         ),
         content: Text(
-          strings.deleteScreenshotConfirm(item.formattedDateTime),
+          strings.deleteScreenshotConfirm(item.localizedFormattedDateTime(strings)),
           style: const TextStyle(
             color: Color(0xFFCBD5E1),
             fontSize: 14,
@@ -1418,7 +1418,7 @@ class _ScreenshotScreenState extends State<ScreenshotScreen> {
                                     borderRadius: BorderRadius.circular(8),
                                   ),
                                   child: Text(
-                                    latestScreenshot.formattedDateTime,
+                                    latestScreenshot.localizedFormattedDateTime(strings),
                                     style: const TextStyle(
                                       color: Color(0xFF94A3B8),
                                       fontSize: 11,
@@ -1888,7 +1888,7 @@ class _ScreenshotScreenState extends State<ScreenshotScreen> {
                                                 const SizedBox(height: 2),
                                               ],
                                               Text(
-                                                item.formattedTime,
+                                                item.localizedFormattedTime(strings),
                                                 style: const TextStyle(
                                                   color: Colors.white,
                                                   fontSize: 12,

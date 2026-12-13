@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.provider.Settings
+import com.familylink.buddy.child.R
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import org.json.JSONObject
@@ -144,6 +145,6 @@ object QrCodeGenerator {
                 ?: Build.MODEL
         } catch (_: Exception) {
             Build.MODEL
-        } ?: "Child Tablet"
+        } ?: context.getString(R.string.default_child_device_name)
     }
 }

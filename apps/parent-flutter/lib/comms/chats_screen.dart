@@ -663,7 +663,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              latest.isOutgoing ? 'You: ${latest.text}' : latest.text,
+                              latest.isOutgoing ? strings.chatOutgoingPreview(latest.text) : latest.text,
                               style: const TextStyle(
                                 color: Color(0xFF94A3B8),
                                 fontSize: 13,
@@ -804,7 +804,7 @@ class ChatConversationDetailScreen extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                   Text(
-                    '$appName • ${thread.messages.length} messages',
+                    '$appName • ${strings.chatMessagesCount(thread.messages.length)}',
                     style: const TextStyle(
                       color: Color(0xFF94A3B8),
                       fontSize: 11,

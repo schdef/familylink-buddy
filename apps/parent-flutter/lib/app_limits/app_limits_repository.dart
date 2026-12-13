@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../l10n/app_strings.dart';
 import '../pairing/device_rediscovery_coordinator.dart';
 import '../pairing/pairing_repository.dart';
 import 'app_limits_model.dart';
@@ -38,7 +39,12 @@ class AppLimitsRepository extends ChangeNotifier {
   })  : _httpClient = httpClient,
         _prefs = prefs,
         _rediscoveryCoordinator = rediscoveryCoordinator,
-        _pairingRepository = pairingRepository;
+        _pairingRepository = pairingRepository {
+    _state = AppLimitsState(
+      installedApps: defaultInstalledApps,
+      categories: buildDefaultCategories(),
+    );
+  }
 
   AppLimitsState get state => _state;
   List<AppOpeningRecord> get appHistory => _appHistory;
@@ -144,6 +150,47 @@ class AppLimitsRepository extends ChangeNotifier {
       appName: 'Spotify',
     ),
   ];
+
+  static List<AppCategoryRule> buildDefaultCategories({AppStrings? strings}) {
+    final s = strings ?? AppStrings.current;
+    return [
+      AppCategoryRule(
+        id: 'cat-games',
+        name: s.defaultCategoryGames,
+        packageNames: const [
+          'com.roblox.client',
+          'com.mojang.minecraftpe',
+          'com.supercell.brawlstars',
+        ],
+        dailyLimitMinutes: 60,
+        usedMinutes: 0,
+        bonusMinutes: 0,
+      ),
+      AppCategoryRule(
+        id: 'cat-videos',
+        name: s.defaultCategoryVideos,
+        packageNames: const [
+          'com.google.android.apps.youtube.kids',
+          'com.netflix.ninja',
+          'com.disney.disneyplus',
+        ],
+        dailyLimitMinutes: 45,
+        usedMinutes: 0,
+        bonusMinutes: 0,
+      ),
+      AppCategoryRule(
+        id: 'cat-learning',
+        name: s.defaultCategoryLearning,
+        packageNames: const [
+          'com.google.android.apps.chromecast.app',
+          'com.android.chrome',
+        ],
+        dailyLimitMinutes: 120,
+        usedMinutes: 0,
+        bonusMinutes: 0,
+      ),
+    ];
+  }
 
   static const List<AppCategoryRule> defaultCategories = [
     AppCategoryRule(
@@ -653,7 +700,7 @@ class AppLimitsRepository extends ChangeNotifier {
               AppCategoryRule.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList();
     } else if (categories.isEmpty) {
-      categories = List.from(defaultCategories);
+      categories = buildDefaultCategories();
     }
 
     // Calculate each category's usedMinutes by summing its member apps' usage

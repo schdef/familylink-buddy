@@ -13,6 +13,7 @@ import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import com.familylink.buddy.child.R
 import com.familylink.buddy.child.data.AudioPlaybackManager
 import com.familylink.buddy.child.data.ChatMessageRecord
 import com.familylink.buddy.child.data.CommunicationDatabaseHelper
@@ -181,7 +182,8 @@ class ChatNotificationListenerService : NotificationListenerService() {
             bigText: String?,
             normalText: String?,
             postTime: Long,
-            fallbackTimestamp: Long = System.currentTimeMillis()
+            fallbackTimestamp: Long = System.currentTimeMillis(),
+            defaultChatTitle: String = "Chat"
         ): ChatMessageRecord? {
             if (!SUPPORTED_PACKAGES.contains(packageName)) {
                 return null
@@ -192,7 +194,7 @@ class ChatNotificationListenerService : NotificationListenerService() {
             val senderOrChat = when {
                 !cleanConversationTitle.isNullOrBlank() -> cleanConversationTitle
                 !cleanRawTitle.isNullOrBlank() -> cleanRawTitle
-                else -> "Chat"
+                else -> defaultChatTitle
             }
 
             val cleanBigText = bigText?.trim()
@@ -229,7 +231,8 @@ class ChatNotificationListenerService : NotificationListenerService() {
         fun parseNotification(
             packageName: String,
             extras: Bundle?,
-            postTime: Long
+            postTime: Long,
+            defaultChatTitle: String = "Chat"
         ): ChatMessageRecord? {
             if (!SUPPORTED_PACKAGES.contains(packageName) || extras == null) {
                 return null
@@ -241,7 +244,8 @@ class ChatNotificationListenerService : NotificationListenerService() {
                 rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
                 bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
                 normalText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
-                postTime = postTime
+                postTime = postTime,
+                defaultChatTitle = defaultChatTitle
             )
         }
     }
@@ -270,7 +274,12 @@ class ChatNotificationListenerService : NotificationListenerService() {
         // Chat messaging notification processing
         if (!SUPPORTED_PACKAGES.contains(pkg)) return
 
-        val record = parseNotification(pkg, notification.extras, sbn.postTime)
+        val record = parseNotification(
+            packageName = pkg,
+            extras = notification.extras,
+            postTime = sbn.postTime,
+            defaultChatTitle = getString(R.string.chat_default_sender)
+        )
         if (record != null) {
             Log.d(TAG, "Captured incoming chat from ${record.appName} (${record.senderOrChat}): ${record.text.take(30)}...")
             try {

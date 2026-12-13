@@ -138,17 +138,13 @@ class ChatNotificationHelper(
             .setUsage(AudioAttributes.USAGE_NOTIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
-        val channelName = if (deviceName.isNotEmpty()) {
-            "Family Chat"
-        } else {
-            "Family Chat"
-        }
+        val channelName = activity.getString(R.string.family_chat_channel_name)
         val notifChannel = NotificationChannel(
             FAMILY_CHAT_CHANNEL_ID,
             channelName,
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Incoming messages from paired child devices"
+            description = activity.getString(R.string.family_chat_channel_desc)
             setSound(soundUri, audioAttrs)
             enableVibration(true)
         }
@@ -185,7 +181,7 @@ class ChatNotificationHelper(
         val title = when {
             senderLabel.isNotEmpty() -> senderLabel
             deviceName.isNotEmpty() -> deviceName
-            else -> "Family Chat"
+            else -> activity.getString(R.string.family_chat_fallback_title)
         }
         val text = bodyText.ifEmpty { title }
 

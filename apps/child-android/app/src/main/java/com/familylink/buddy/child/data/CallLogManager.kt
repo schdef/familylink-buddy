@@ -8,6 +8,7 @@ import android.provider.CallLog
 import android.provider.ContactsContract
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.familylink.buddy.child.R
 
 /**
  * Manages reading native call log history and syncing records into CommunicationDatabaseHelper.
@@ -72,9 +73,10 @@ object CallLogManager {
         contactName: String?,
         callLogType: Int,
         timestamp: Long,
-        durationSeconds: Long
+        durationSeconds: Long,
+        unknownNumberLabel: String = "Unknown"
     ): CallRecord {
-        val number = phoneNumber ?: "Unknown"
+        val number = phoneNumber ?: unknownNumberLabel
         val safeRawId = rawId ?: ""
         val callRecordId = if (safeRawId.isNotBlank()) {
             "call_$safeRawId"
@@ -134,9 +136,10 @@ object CallLogManager {
                 val dateIdx = cursor.getColumnIndex(CallLog.Calls.DATE)
                 val durIdx = cursor.getColumnIndex(CallLog.Calls.DURATION)
 
+                val unknownNumberLabel = context.getString(R.string.unknown_app)
                 while (cursor.moveToNext()) {
                     val rawId = if (idIdx >= 0) cursor.getString(idIdx) else ""
-                    val number = if (numIdx >= 0) cursor.getString(numIdx) ?: "Unknown" else "Unknown"
+                    val number = if (numIdx >= 0) cursor.getString(numIdx) ?: unknownNumberLabel else unknownNumberLabel
                     var cachedName = if (nameIdx >= 0) cursor.getString(nameIdx) else null
                     val type = if (typeIdx >= 0) cursor.getInt(typeIdx) else CallLog.Calls.INCOMING_TYPE
                     val date = if (dateIdx >= 0) cursor.getLong(dateIdx) else System.currentTimeMillis()
@@ -152,7 +155,8 @@ object CallLogManager {
                         contactName = cachedName,
                         callLogType = type,
                         timestamp = date,
-                        durationSeconds = duration
+                        durationSeconds = duration,
+                        unknownNumberLabel = unknownNumberLabel
                     )
 
                     dbHelper.insertCall(callRecord)

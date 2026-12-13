@@ -696,7 +696,7 @@ fun SetupWizardScreen(
                                         }
                                         context.startActivity(intent)
                                     } catch (e: Exception) {
-                                        Toast.makeText(context, "Could not open notification settings", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, context.getString(R.string.wizard_notification_toast_error), Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             },
@@ -1124,7 +1124,7 @@ fun SetupWizardScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "FamilyLink Buddy v${BuildConfig.VERSION_NAME}",
+                            text = stringResource(R.string.app_version_label, BuildConfig.VERSION_NAME),
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
                             color = Color.White

@@ -781,7 +781,7 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                 val recentTime = System.currentTimeMillis() - lastComposedChatTime < 15_000L
                 if (!textToSend.isNullOrBlank() && recentTime) {
                     val root = rootInActiveWindow
-                    val chatTitle = findConversationTitle(root) ?: "Active Chat"
+                    val chatTitle = findConversationTitle(root) ?: getString(R.string.chat_active_default_title)
                     val appName = ChatNotificationListenerService.getFriendlyAppName(pkg)
                     val recordId = "chat_out_${pkg}_${System.currentTimeMillis()}_${(textToSend.hashCode() and 0x7FFFFFFF)}"
 
@@ -1036,7 +1036,7 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                     rawPackage.contains("nexuslauncher", ignoreCase = true) ||
                     rawPackage.contains("trebuchet", ignoreCase = true) ||
                     rawPackage.contains("quickstep", ignoreCase = true) -> context.getString(R.string.label_home_screen)
-                    rawPackage.contains("systemui", ignoreCase = true) -> "System UI"
+                    rawPackage.contains("systemui", ignoreCase = true) -> context.getString(R.string.label_system_ui)
                     rawPackage == context.packageName -> "FamilyLink Buddy"
                     else -> rawPackage
                 }
@@ -1157,22 +1157,29 @@ class WifiAccessibilityHelperService : AccessibilityService() {
         /**
          * Maps Android AccessibilityService screenshot failure error codes to descriptive messages.
          */
-        fun describeScreenshotFailure(errorCode: Int): String {
+        fun describeScreenshotFailure(errorCode: Int, context: Context? = null): String {
             return when (errorCode) {
                 AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR ->
-                    "Screenshot internal system error (errorCode=$errorCode)"
+                    context?.getString(R.string.err_screenshot_internal, errorCode)
+                        ?: "Screenshot internal system error (errorCode=$errorCode)"
                 AccessibilityService.ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS ->
-                    "Accessibility screenshot access denied (errorCode=$errorCode)"
+                    context?.getString(R.string.err_screenshot_no_access, errorCode)
+                        ?: "Accessibility screenshot access denied (errorCode=$errorCode)"
                 AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT ->
-                    "Screenshot rate-limited, please try again (errorCode=$errorCode)"
+                    context?.getString(R.string.err_screenshot_rate_limited, errorCode)
+                        ?: "Screenshot rate-limited, please try again (errorCode=$errorCode)"
                 AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY ->
-                    "Invalid display for screenshot (errorCode=$errorCode)"
+                    context?.getString(R.string.err_screenshot_invalid_display, errorCode)
+                        ?: "Invalid display for screenshot (errorCode=$errorCode)"
                 AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_WINDOW ->
-                    "Invalid window for screenshot (errorCode=$errorCode)"
+                    context?.getString(R.string.err_screenshot_invalid_window, errorCode)
+                        ?: "Invalid window for screenshot (errorCode=$errorCode)"
                 AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW ->
-                    "Protected/secure screen cannot be captured (errorCode=$errorCode)"
+                    context?.getString(R.string.err_screenshot_secure_window, errorCode)
+                        ?: "Protected/secure screen cannot be captured (errorCode=$errorCode)"
                 else ->
-                    "Take screenshot failed (errorCode=$errorCode)"
+                    context?.getString(R.string.err_screenshot_unknown, errorCode)
+                        ?: "Take screenshot failed (errorCode=$errorCode)"
             }
         }
 
@@ -1180,19 +1187,24 @@ class WifiAccessibilityHelperService : AccessibilityService() {
          * Captures a screenshot using Android AccessibilityService API (API 30+).
          */
         fun captureScreenshot(
+            context: Context? = null,
             callback: (base64Jpeg: String?, foregroundApp: String, foregroundPackage: String, error: String?) -> Unit
         ) {
             val service = instance
             if (service == null) {
-                callback(null, "Unbekannt", "", "Accessibility Service is not connected")
+                val unknownApp = context?.getString(R.string.unknown_app) ?: "Unbekannt"
+                val notConnected = context?.getString(R.string.err_a11y_not_connected)
+                    ?: "Accessibility Service is not connected"
+                callback(null, unknownApp, "", notConnected)
                 return
             }
 
+            val resolvedContext = context ?: service
             val (foregroundApp, foregroundPackage) = try {
                 getForegroundAppInfo(service)
             } catch (t: Throwable) {
                 Log.w(TAG, "Failed to resolve foreground app info before screenshot", t)
-                Pair("Unbekannt", "")
+                Pair(resolvedContext.getString(R.string.unknown_app), "")
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1212,7 +1224,7 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                                         val colorSpace = screenshotResult.colorSpace
                                         hardwareBitmap = Bitmap.wrapHardwareBuffer(hardwareBuffer, colorSpace)
                                         if (hardwareBitmap == null) {
-                                            callback(null, foregroundApp, foregroundPackage, "Failed to wrap HardwareBuffer to Bitmap")
+                                            callback(null, foregroundApp, foregroundPackage, resolvedContext.getString(R.string.err_screenshot_wrap_bitmap))
                                             return@launch
                                         }
 
@@ -1223,7 +1235,7 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                                         hardwareBitmap = null
 
                                         if (softwareBitmap == null) {
-                                            callback(null, foregroundApp, foregroundPackage, "Failed to copy hardware buffer to software Bitmap")
+                                            callback(null, foregroundApp, foregroundPackage, resolvedContext.getString(R.string.err_screenshot_copy_bitmap))
                                             return@launch
                                         }
 
@@ -1248,7 +1260,7 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                                         finalBitmap = null
 
                                         if (!compressed) {
-                                            callback(null, foregroundApp, foregroundPackage, "Failed to compress screenshot JPEG")
+                                            callback(null, foregroundApp, foregroundPackage, resolvedContext.getString(R.string.err_screenshot_compress_jpeg))
                                             return@launch
                                         }
 
@@ -1257,7 +1269,7 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                                         callback(base64, foregroundApp, foregroundPackage, null)
                                     } catch (t: Throwable) {
                                         Log.e(TAG, "Error processing screenshot bitmap", t)
-                                        callback(null, foregroundApp, foregroundPackage, "Error processing screenshot: ${t.message}")
+                                        callback(null, foregroundApp, foregroundPackage, resolvedContext.getString(R.string.err_screenshot_processing, t.message ?: ""))
                                     } finally {
                                         try { hardwareBuffer?.close() } catch (_: Throwable) {}
                                         try {
@@ -1280,7 +1292,7 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                             }
 
                             override fun onFailure(errorCode: Int) {
-                                val failureMessage = describeScreenshotFailure(errorCode)
+                                val failureMessage = describeScreenshotFailure(errorCode, resolvedContext)
                                 Log.e(TAG, "takeScreenshot failed: $failureMessage")
                                 callback(null, foregroundApp, foregroundPackage, failureMessage)
                             }
@@ -1288,10 +1300,10 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                     )
                 } catch (t: Throwable) {
                     Log.e(TAG, "Throwable calling takeScreenshot", t)
-                    callback(null, foregroundApp, foregroundPackage, "Exception calling takeScreenshot: ${t.message}")
+                    callback(null, foregroundApp, foregroundPackage, resolvedContext.getString(R.string.err_screenshot_exception, t.message ?: ""))
                 }
             } else {
-                callback(null, foregroundApp, foregroundPackage, "Android 11+ required for background accessibility screenshot")
+                callback(null, foregroundApp, foregroundPackage, resolvedContext.getString(R.string.err_screenshot_android11_required))
             }
         }
 

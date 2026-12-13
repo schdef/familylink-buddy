@@ -38,6 +38,8 @@ void main() {
       expect(schedule.wakeupFormatted, '06:45');
       expect(schedule.bedtimeFormattedWithUnit, '20:30 Uhr');
       expect(schedule.wakeupFormattedWithUnit, '06:45 Uhr');
+      expect(schedule.localizedBedtimeFormattedWithUnit(const AppStringsEn()), '20:30');
+      expect(schedule.localizedWakeupFormattedWithUnit(const AppStringsEn()), '06:45');
     });
 
     test('toJson and fromJson round-trip', () {

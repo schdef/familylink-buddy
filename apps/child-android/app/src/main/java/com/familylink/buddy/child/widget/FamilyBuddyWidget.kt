@@ -211,12 +211,13 @@ class FamilyBuddyWidget : GlanceAppWidget() {
             if (data.baseLimitMinutes > 0 && data.timeBankDeltaMinutes != 0) {
                 val sign = if (data.timeBankDeltaMinutes > 0) "+" else "-"
                 val deltaColor = if (data.timeBankDeltaMinutes > 0) Color(0xFF10B981) else Color(0xFFEF4444)
+                val minuteUnit = context.getString(R.string.short_minute_unit)
                 Spacer(modifier = GlanceModifier.height(2.dp))
                 Text(
                     text = context.getString(
                         R.string.widget_pool_breakdown,
                         data.baseLimitMinutes,
-                        "$sign${kotlin.math.abs(data.timeBankDeltaMinutes)}m",
+                        "$sign${kotlin.math.abs(data.timeBankDeltaMinutes)} $minuteUnit",
                         limitMinutes
                     ),
                     style = TextStyle(
@@ -303,7 +304,8 @@ class FamilyBuddyWidget : GlanceAppWidget() {
                     )
                     if (todayDelta != 0) {
                         Spacer(modifier = GlanceModifier.width(8.dp))
-                        val deltaStr = if (todayDelta > 0) "+${todayDelta}m" else "${todayDelta}m"
+                        val minuteUnit = context.getString(R.string.short_minute_unit)
+                        val deltaStr = if (todayDelta > 0) "+$todayDelta $minuteUnit" else "$todayDelta $minuteUnit"
                         val deltaColor = if (todayDelta > 0) Color(0xFF10B981) else Color(0xFFEF4444)
                         Text(
                             text = deltaStr,

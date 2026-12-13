@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
 import com.familylink.buddy.child.InstallStatusReceiver
+import com.familylink.buddy.child.R
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -327,7 +328,7 @@ object PackageInstallerHelper {
             Log.e(TAG, "Cannot install APK: file is invalid or too small (${apkFile.length()} bytes)")
             return InstallAttemptResult(
                 status = InstallLaunchStatus.INVALID_APK,
-                errorMessage = "Invalid or incomplete APK (${apkFile.length()} bytes)"
+                errorMessage = context.getString(R.string.err_apk_invalid_size, apkFile.length())
             )
         }
 
@@ -335,7 +336,7 @@ object PackageInstallerHelper {
             Log.w(TAG, "Cannot install APK: REQUEST_INSTALL_PACKAGES permission not granted")
             return InstallAttemptResult(
                 status = InstallLaunchStatus.PERMISSION_REQUIRED,
-                errorMessage = "Install unknown apps permission is not granted"
+                errorMessage = context.getString(R.string.err_apk_install_permission)
             )
         }
 

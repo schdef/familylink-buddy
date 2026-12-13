@@ -1110,7 +1110,7 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
                   runSpacing: 4,
                   children: [
                     Text(
-                      '${strings.sharedDailyPool}: ${category.dailyLimitMinutes} Min.',
+                      '${strings.sharedDailyPool}: ${strings.minuteChipLabel(category.dailyLimitMinutes)}',
                       style: const TextStyle(
                         color: Color(0xFF94A3B8),
                         fontSize: 13,

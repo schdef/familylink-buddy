@@ -419,7 +419,7 @@ class _BedtimeScheduleScreenState extends State<BedtimeScheduleScreen> {
               Expanded(
                 child: _buildTimeTile(
                   title: strings.bedtimeOff,
-                  time: schedule.bedtimeFormattedWithUnit,
+                  time: schedule.localizedBedtimeFormattedWithUnit(strings),
                   icon: Icons.nightlight_round,
                   color: const Color(0xFFEF4444),
                   onTap: () => _pickTime(
@@ -433,7 +433,7 @@ class _BedtimeScheduleScreenState extends State<BedtimeScheduleScreen> {
               Expanded(
                 child: _buildTimeTile(
                   title: strings.wakeupOn,
-                  time: schedule.wakeupFormattedWithUnit,
+                  time: schedule.localizedWakeupFormattedWithUnit(strings),
                   icon: Icons.wb_sunny_rounded,
                   color: const Color(0xFF10B981),
                   onTap: () => _pickTime(

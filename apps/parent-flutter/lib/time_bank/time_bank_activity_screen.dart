@@ -176,7 +176,7 @@ class _TimeBankActivityScreenState extends State<TimeBankActivityScreen> {
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            '+${earned}m ⏳',
+                            '+$earned${strings.shortMinuteUnit} ⏳',
                             style: const TextStyle(
                               color: Color(0xFF10B981),
                               fontSize: 24,
@@ -201,7 +201,7 @@ class _TimeBankActivityScreenState extends State<TimeBankActivityScreen> {
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            '-${spent}m ⏳',
+                            '-$spent${strings.shortMinuteUnit} ⏳',
                             style: const TextStyle(
                               color: Color(0xFFEF4444),
                               fontSize: 24,
@@ -299,8 +299,8 @@ class _TimeBankActivityScreenState extends State<TimeBankActivityScreen> {
                                 ),
                                 Text(
                                   isPositive
-                                      ? '+${tx.amount}m'
-                                      : '${tx.amount}m',
+                                      ? '+${tx.amount}${strings.shortMinuteUnit}'
+                                      : '${tx.amount}${strings.shortMinuteUnit}',
                                   style: TextStyle(
                                     color: isPositive
                                         ? const Color(0xFF10B981)

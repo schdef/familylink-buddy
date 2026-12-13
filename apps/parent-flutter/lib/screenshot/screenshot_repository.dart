@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
+import '../l10n/app_strings.dart';
 import '../pairing/device_rediscovery_coordinator.dart';
 import '../pairing/pairing_repository.dart';
 import 'screenshot_model.dart';
@@ -111,10 +112,10 @@ class ScreenshotRepository extends ChangeNotifier {
   }
 
   /// Translates exceptions into friendly, actionable error messages.
-  static String formatError(dynamic e) {
+  static String formatError(dynamic e, {AppStrings? strings}) {
     if (e == null) return '';
     if (isPermissionDenied(e)) {
-      return 'Firestore-Berechtigung verweigert (permission-denied): Die Firestore Security Rules für "screenshots" (pairings/{childToken}/screenshots) müssen in der Firebase Console aktualisiert werden.';
+      return (strings ?? AppStrings.current).screenshotPermissionDeniedError;
     }
     return e.toString();
   }

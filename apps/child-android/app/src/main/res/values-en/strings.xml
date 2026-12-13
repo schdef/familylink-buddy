@@ -1,0 +1,444 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FamilyLink Buddy</string>
+    <string name="app_version_label">FamilyLink Buddy v%1$s</string>
+    <string name="widget_description">Displays remaining screen time and app usages in real-time.</string>
+
+    <!-- Widget Strings -->
+    <string name="widget_header">FamilyLink Buddy</string>
+    <string name="widget_sync">Sync: %1$s</string>
+    <string name="widget_min_left">%1$d min left</string>
+    <string name="widget_no_limits">No active app limits</string>
+    <string name="widget_app_remaining">%1$d min remaining</string>
+    <string name="widget_app_unlimited">Unlimited (%1$d min)</string>
+    <string name="widget_talk_action">💬 Chat</string>
+    <string name="widget_talk_action_unread">💬 Chat (%1$d)</string>
+    <string name="widget_coins_balance">⏳ %1$d Coins</string>
+    <string name="widget_tap_to_open">Tap to open! 🎮</string>
+    <string name="widget_pool_breakdown">Base %1$d min %2$s = %3$d min</string>
+    <string name="widget_app_usage_cap">%1$d/%2$d min · %3$d min left</string>
+    <string name="widget_app_pool_usage">%1$d min used · %2$d min left</string>
+    <string name="short_minute_unit">min</string>
+
+    <!-- Widget Preview Layout Strings -->
+    <string name="widget_preview_talk">🎙️ Talk</string>
+    <string name="widget_preview_sync">Synced: 12:00</string>
+    <string name="widget_preview_remaining_total">45 min left</string>
+    <string name="widget_preview_app1_remaining">15 min left</string>
+    <string name="widget_preview_app2_remaining">40 min left</string>
+
+    <!-- Overlay Strings -->
+    <string name="overlay_label">Locking</string>
+    <string name="overlay_size_btn">SIZE</string>
+    <string name="rocket_preparing">Preparing...</string>
+    <string name="rocket_launching">Liftoff!</string>
+    <string name="rocket_orbit">In Orbit!</string>
+    <string name="lock_reason_device">Device</string>
+    <string name="text_locked">LOCKED</string>
+
+    <!-- Notification Strings -->
+    <string name="notification_title">FamilyLink Buddy Active</string>
+    <string name="notification_text">Keeping widget up-to-date in real-time.</string>
+    <string name="notification_channel_name">Device Status (Background Service)</string>
+    <string name="notification_channel_desc">Runs the background sync engine for real-time widgets. Toggling this off hides the icon while retaining functionality.</string>
+
+    <!-- Companion Dashboard Strings -->
+    <string name="main_title">FamilyLink Buddy</string>
+    <string name="main_subtitle">Child Device Companion (MVP Mode)</string>
+    <string name="setup_wizard_btn">🛠️ Setup Wizard (Parent Setup)</string>
+    <string name="perm_title">Permission Required: Draw over other apps</string>
+    <string name="perm_desc">This allows the app to display a floating 3-minute warning countdown before locking.</string>
+    <string name="perm_btn">Grant Permission</string>
+    <string name="perm_usage_title">Usage Access Permission Required</string>
+    <string name="perm_usage_desc">This app requires access to usage statistics to display installed apps and screen time in the widget and enforce time limits.</string>
+    <string name="perm_usage_btn">Grant Access</string>
+    <string name="perm_camera_title">Camera Permission Required</string>
+    <string name="perm_camera_desc">This allows parents to remotely check the tablet surroundings from the parent app.</string>
+    <string name="perm_camera_btn">Grant Camera Permission</string>
+    <string name="main_remaining">Total Remaining Time: %1$d min</string>
+    <string name="main_limit">Daily Limit: %1$d min</string>
+    <string name="main_app_status">%1$s left (%2$d min used of %3$d min)</string>
+    <string name="main_control_panel">Mock Control Panel</string>
+
+    <!-- Mock Buttons -->
+    <string name="btn_add_time">+15 min</string>
+    <string name="btn_sub_time">-15 min</string>
+    <string name="btn_mock_alert">Mock 3 min Alert</string>
+    <string name="btn_mock_rocket">Mock Rocket Start</string>
+    <string name="btn_mock_comms">Test Chat Notification 💬</string>
+    <string name="btn_reset_data">Reset Mock Data</string>
+    <string name="main_sync_title">Real-Time Widget Sync</string>
+    <string name="main_sync_desc">Uses background service</string>
+
+    <!-- Volume Control Strings -->
+    <string name="volume_changed_title">Volume Changed</string>
+    <string name="volume_changed_body">%1$s set to %2$d (by parent)</string>
+    <string name="volume_changed_by_parent">Volume was changed by a parent</string>
+    <string name="volume_notif_channel_name">Remote Volume Control</string>
+    <string name="volume_stream_media">Media</string>
+    <string name="volume_stream_ringtone">Ringtone</string>
+    <string name="volume_stream_alarm">Alarm</string>
+    <string name="volume_stream_all">All</string>
+    <string name="volume_card_title">🔊 Volume</string>
+    <string name="volume_media_label">Media</string>
+    <string name="volume_ringtone_label">Ringtone</string>
+    <string name="volume_alarm_label">Alarm</string>
+    <string name="volume_unavailable">N/A</string>
+    <string name="volume_device_id_label">Device ID (for pairing)</string>
+    <string name="volume_copy_btn">Copy Device ID</string>
+    <string name="volume_loading_token">Loading token...</string>
+    <string name="toast_copied">Copied!</string>
+    <string name="pairing_code_label">6-digit code:</string>
+    <string name="clipboard_label_device_token">Device Token</string>
+    <string name="clipboard_label_adb_command">ADB Command</string>
+    <string name="default_child_device_name">Child Tablet</string>
+
+    <!-- Time Coins Strings -->
+    <string name="time_bank_card_title">⏳ My Time Account</string>
+    <string name="time_bank_balance">%1$d Time Coins</string>
+    <string name="time_bank_tasks_section">🌟 Tasks (Earn)</string>
+    <string name="time_bank_rewards_section">🎁 Rewards (Spend)</string>
+    <string name="time_bank_buy_btn">Buy (%1$d Coins)</string>
+    <string name="time_bank_welcome">Welcome to your Time Account! ⏳</string>
+    <string name="time_bank_zero_coins">Earn coins for awesome rewards! 🎁</string>
+    <string name="time_bank_pending">Waiting for parent...</string>
+    <string name="time_bank_completed">Done!</string>
+    <string name="time_bank_claimed">Claimed! 🎮</string>
+    <string name="time_bank_coins_label">Coins ⏳</string>
+    <string name="time_bank_low_coins">%1$d Coins left! ⏳ Recharge now?</string>
+    <string name="time_bank_task_start">%1$d min start</string>
+    <string name="time_bank_coins_reward">+%1$d Coins</string>
+    <string name="time_bank_no_rewards">No rewards available.</string>
+    <string name="time_bank_coins_cost">%1$d Coins</string>
+
+    <!-- Chat Strings -->
+    <string name="walkie_talkie_title">💬 Chat</string>
+    <string name="walkie_talkie_desc">Send text or voice messages with your parents here.</string>
+    <string name="walkie_talkie_btn">Open Chat 💬</string>
+    <string name="comms_overlay_title">Chat</string>
+    <string name="comms_overlay_connecting">Connecting...</string>
+    <string name="comms_overlay_listening">Parent is talking...</string>
+    <string name="comms_overlay_recording">You are talking...</string>
+    <string name="comms_overlay_idle">Ready</string>
+    <string name="comms_overlay_ok_btn">OK / Got it</string>
+    <string name="comms_overlay_hold_talk">Hold to Talk</string>
+    <string name="chat_active_default_title">Active Chat</string>
+    <string name="chat_default_sender">Chat</string>
+
+    <!-- Family Chat & Voice Walkie-Talkie Strings -->
+    <string name="comms_notif_channel_name">Family Chat Messages</string>
+    <string name="comms_notif_channel_desc">Alerts when your parent sends a chat or voice message.</string>
+    <string name="comms_notif_title_parent">Message from Parent</string>
+    <string name="comms_notif_voice_body">🎙️ Voice message (%1$s)</string>
+    <string name="comms_chat_title">Family Chat</string>
+    <string name="comms_chat_subtitle_online">Connected on Home Wi-Fi</string>
+    <string name="comms_chat_subtitle_recording">Recording voice note...</string>
+    <string name="comms_chat_subtitle_playing">Playing voice message...</string>
+    <string name="comms_chat_empty_title">Say hello to your parents!</string>
+    <string name="comms_chat_empty_desc">Send a text or tap the mic button below to record a voice message over home Wi-Fi.</string>
+    <string name="comms_sender_parent">Parent</string>
+    <string name="comms_sender_you">You</string>
+    <string name="comms_input_hint">Type a message...</string>
+    <string name="comms_btn_back_desc">Back</string>
+    <string name="comms_btn_send_desc">Send message</string>
+    <string name="comms_btn_mic_desc">Record voice message</string>
+    <string name="comms_btn_play_desc">Play voice message</string>
+    <string name="comms_btn_pause_desc">Pause voice message</string>
+    <string name="comms_btn_delete_desc">Delete message</string>
+    <string name="comms_recording_cancel">Cancel</string>
+    <string name="comms_recording_send">Send</string>
+    <string name="comms_recording_label">Recording</string>
+    <string name="comms_delete_dialog_title">Delete message?</string>
+    <string name="comms_delete_dialog_body">This message will be permanently deleted from the chat.</string>
+    <string name="comms_delete_dialog_confirm">Delete</string>
+    <string name="comms_mic_permission_denied">Microphone permission is needed to record voice messages.</string>
+    <string name="comms_recording_failed">Could not start voice recording.</string>
+    <string name="comms_audio_missing">Audio file is not available.</string>
+    <string name="comms_unread_badge">%1$d unread</string>
+    <string name="comms_edited_label">edited</string>
+    <string name="comms_btn_edit_desc">Edit message</string>
+    <string name="comms_btn_react_desc">React to message</string>
+    <string name="comms_edit_dialog_title">Edit message</string>
+    <string name="comms_edit_dialog_save">Save</string>
+    <string name="comms_action_react">React</string>
+    <string name="comms_action_edit">Edit</string>
+    <string name="comms_action_delete">Delete</string>
+
+    <!-- Accessibility Service Strings -->
+    <string name="accessibility_service_desc">Allows automated toggling of the Wi-Fi switch during bedtime</string>
+    <string name="pin_required_toast">Parent PIN required! 🔒</string>
+    <string name="app_blocked_toast">%1$s is blocked on this tablet</string>
+    <string name="app_limit_toast">Daily limit for \'%1$s\' (%2$d min) reached</string>
+    <string name="category_limit_toast">Time limit for \'%1$s\' reached for today</string>
+    <string name="toast_app_closed_by_parent">App was closed by parent</string>
+    <string name="toast_screen_locked_by_parent">Screen was locked by parent</string>
+    <string name="label_home_screen">Home Screen</string>
+    <string name="label_system_ui">System UI</string>
+    <string name="unknown_app">Unknown</string>
+    <string name="err_a11y_not_connected">Accessibility Service is not connected</string>
+    <string name="err_a11y_not_connected_detail">Accessibility Service is not connected (enabled in Settings but not running)</string>
+    <string name="msg_foreground_app_closed">Foreground app closed</string>
+
+    <!-- Remote Screenshot & Camera Error Strings -->
+    <string name="err_screenshot_internal">Screenshot internal system error (errorCode=%1$d)</string>
+    <string name="err_screenshot_no_access">Accessibility screenshot access denied (errorCode=%1$d)</string>
+    <string name="err_screenshot_rate_limited">Screenshot rate-limited, please try again (errorCode=%1$d)</string>
+    <string name="err_screenshot_invalid_display">Invalid display for screenshot (errorCode=%1$d)</string>
+    <string name="err_screenshot_invalid_window">Invalid window for screenshot (errorCode=%1$d)</string>
+    <string name="err_screenshot_secure_window">Protected/secure screen cannot be captured (errorCode=%1$d)</string>
+    <string name="err_screenshot_unknown">Take screenshot failed (errorCode=%1$d)</string>
+    <string name="err_screenshot_wrap_bitmap">Failed to wrap HardwareBuffer to Bitmap</string>
+    <string name="err_screenshot_copy_bitmap">Failed to copy hardware buffer to software Bitmap</string>
+    <string name="err_screenshot_compress_jpeg">Failed to compress screenshot JPEG</string>
+    <string name="err_screenshot_processing">Error processing screenshot: %1$s</string>
+    <string name="err_screenshot_exception">Exception calling takeScreenshot: %1$s</string>
+    <string name="err_screenshot_android11_required">Android 11+ required for background accessibility screenshot</string>
+    <string name="err_screenshot_timeout">Screenshot request timed out</string>
+    <string name="err_screenshot_unknown_generic">Unknown error capturing screenshot</string>
+
+    <string name="err_camera_capture_failed">Camera capture failed</string>
+    <string name="err_camera_timeout">Camera capture request timed out</string>
+    <string name="err_camera_unknown">Unknown error capturing camera photo</string>
+    <string name="err_camera_permission_denied">Camera permission not granted</string>
+    <string name="err_camera_manager_unavailable">CameraManager not available</string>
+    <string name="err_camera_none_available">No camera available on device</string>
+    <string name="err_camera_timeout_6s">Camera capture timed out after 6 seconds</string>
+    <string name="err_camera_no_image_planes">No image planes available</string>
+    <string name="err_camera_capture_failed_reason">Camera capture failed with reason: %1$d</string>
+    <string name="err_camera_session_config_failed">Camera capture session configuration failed</string>
+    <string name="err_camera_disconnected">Camera device disconnected</string>
+    <string name="err_camera_device_error">Camera device error: %1$d</string>
+
+    <!-- Auto-Updater Strings -->
+    <string name="update_dialog_title">Update Available 🚀</string>
+    <string name="update_dialog_desc">A new version of FamilyLink Buddy Child (%1$s) is available. Please install the update to continue.</string>
+    <string name="update_downloading">Downloading: %1$d%%</string>
+    <string name="update_starting_installer">Starting installer...</string>
+    <string name="btn_download_install">Download &amp; Install</string>
+    <string name="btn_check_updates">🚀 Check for Updates</string>
+    <string name="update_checking">Checking for updates...</string>
+    <string name="update_latest_title">App is Up to Date ✓</string>
+    <string name="update_latest_desc">You are running the latest version (%1$s).</string>
+    <string name="update_error_title">Update Check Failed</string>
+    <string name="update_error_desc">Could not connect to update server. Please check your internet connection.</string>
+    <string name="update_permission_required">Please allow \"Install unknown apps\" for FamilyLink Buddy to install updates.</string>
+    <string name="update_install_cancelled">App update installation was cancelled.</string>
+    <string name="update_install_failed">App update installation failed: %1$s</string>
+    <string name="update_invalid_apk">Downloaded update file is incomplete or invalid.</string>
+    <string name="update_download_failed">Could not download update. Please check your internet connection and try again.</string>
+    <string name="update_install_notif_channel_name">App Updates</string>
+    <string name="update_install_notif_title">FamilyLink Buddy Update Ready</string>
+    <string name="update_install_notif_body">Tap to confirm and install the downloaded update.</string>
+    <string name="err_apk_invalid_size">Invalid or incomplete APK (%1$d bytes)</string>
+    <string name="err_apk_install_permission">Install unknown apps permission is not granted</string>
+    <string name="btn_close">Close</string>
+
+    <!-- Permanent Accessibility & ADB Strings -->
+    <string name="perm_a11y_title">Permanent Accessibility (Survives Updates)</string>
+    <string name="perm_a11y_status_granted">Active (Permanently granted) ✓</string>
+    <string name="perm_a11y_status_optional">Optional (Recommended)</string>
+    <string name="perm_a11y_desc">Granting WRITE_SECURE_SETTINGS once via ADB ensures the accessibility service automatically re-enables and survives all future app updates.\n\nRun in terminal via USB / ADB:</string>
+    <string name="perm_a11y_adb_command">adb shell pm grant com.familylink.buddy.child android.permission.WRITE_SECURE_SETTINGS</string>
+    <string name="perm_a11y_copy_cmd">Copy ADB Command</string>
+    <string name="perm_a11y_copied_toast">ADB command copied to clipboard!</string>
+
+    <!-- Top Banner for Disabled Accessibility -->
+    <string name="banner_a11y_disabled">⚠️ Accessibility Service is disabled! Tap to re-enable.</string>
+
+    <!-- Setup Wizard Strings -->
+    <string name="setup_wizard_back">← Back</string>
+    <string name="setup_wizard_parent_mode">Parent Mode 🛡️</string>
+    <string name="setup_wizard_title">🛠️ Setup Wizard</string>
+    <string name="setup_wizard_subtitle">Set up in 5 easy steps for Android 13, 14 &amp; 15</string>
+    <string name="setup_wizard_complete">🎉 Fully configured!</string>
+    <string name="setup_wizard_progress">Progress: %1$d of %2$d completed</string>
+    <string name="setup_wizard_complete_desc">The tablet is optimally configured.</string>
+    <string name="setup_wizard_steps_desc">Follow the 5 steps below.</string>
+    <string name="wizard_step1_title">Unlock Security Settings</string>
+    <string name="wizard_step1_subtitle_a13">Important for Android 13, 14 &amp; 15</string>
+    <string name="wizard_step1_subtitle_legacy">Android &lt; 13: Automatically unlocked</string>
+    <string name="wizard_step1_desc">If Android blocks the accessibility service: Tap the button, then tap the 3 dots in the top right and select \'Allow restricted settings\'.</string>
+    <string name="wizard_step1_btn">Open App Info (3 dots ⋮)</string>
+    <string name="wizard_step1_btn_done">Done ✓</string>
+    <string name="wizard_step1_toast_error">Could not open App Info</string>
+    <string name="wizard_step2_title">Enable Accessibility Service</string>
+    <string name="wizard_step2_subtitle">Automatic Wi-Fi management at bedtime</string>
+    <string name="wizard_step2_desc">Allows the app to automatically toggle Wi-Fi during bedtime without root. Select \'FamilyLink Buddy\' in the list and enable the switch.</string>
+    <string name="wizard_step2_btn_active">✓ Enabled</string>
+    <string name="wizard_step2_btn_enable">Enable Accessibility Service</string>
+    <string name="wizard_step2_btn_fix">Fix in Settings</string>
+    <string name="wizard_step2_malfunctioning_subtitle">⚠️ Enabled in Settings, but not responding</string>
+    <string name="wizard_step2_malfunctioning_desc">The Accessibility Service is switched on in Android Settings, but is currently not responding. Tap \'Fix in Settings\', toggle \'FamilyLink Buddy\' OFF and back ON, then return here.</string>
+    <string name="wizard_step2_toast_error">Could not open accessibility settings</string>
+    <string name="wizard_step3_title">Disable Battery Optimization</string>
+    <string name="wizard_step3_subtitle">Reliable background operation</string>
+    <string name="wizard_step3_desc">Ensures the Android system does not stop the app and the time widget in the background after a few minutes.</string>
+    <string name="wizard_step3_btn_exempt">✓ Exempted</string>
+    <string name="wizard_step3_btn_disable">Disable Battery Optimization</string>
+    <string name="wizard_step3_toast_error">Could not open battery settings</string>
+    <string name="wizard_camera_card_title">Camera Permission (Silent Remote Camera)</string>
+    <string name="wizard_camera_title">Camera Permission</string>
+    <string name="wizard_camera_subtitle_required">Required for silent remote photos</string>
+    <string name="wizard_camera_subtitle_granted">Camera access granted ✓</string>
+    <string name="wizard_camera_active">Camera access is active ✓</string>
+    <string name="wizard_camera_inactive">Permission not granted</string>
+    <string name="wizard_camera_desc">Allows parents to take silent photos from the parent app to check the tablet surroundings.</string>
+    <string name="wizard_camera_btn_grant">Grant Camera Permission</string>
+    <string name="wizard_camera_btn_granted">✓ Granted</string>
+    <string name="wizard_step4_title">Connect Parent Phone</string>
+    <string name="wizard_step4_card_title">4. Connect Parent Phone</string>
+    <string name="wizard_step4_subtitle">Pairing via QR code or direct IP</string>
+    <string name="wizard_step4_desc">Scan this QR code with the parent app on your smartphone to set up secure control over your home network.</string>
+    <string name="wizard_step4_wifi_connected">Wi-Fi connected: %1$s : %2$d</string>
+    <string name="wizard_step4_no_wifi">No Wi-Fi connected! Please connect to home network.</string>
+    <string name="wizard_step4_code_label">6-digit code:</string>
+    <string name="wizard_step4_port_label">Port: %1$d</string>
+    <string name="wizard_step4_qr_desc">Pairing QR Code</string>
+    <string name="wizard_pin_title">Parent PIN &amp; Anti-Tamper</string>
+    <string name="wizard_pin_card_title">Parent PIN (Anti-Tamper Protection)</string>
+    <string name="wizard_pin_active">4-digit protection is active ✓</string>
+    <string name="wizard_pin_inactive">No PIN set</string>
+    <string name="wizard_pin_desc">Protects the app from tampering by your child. When a PIN is configured, attempting to disable the accessibility service in Android settings or open app settings requires the 4-digit PIN.</string>
+    <string name="wizard_pin_remove_btn">Remove PIN</string>
+    <string name="wizard_pin_setup_btn">Set up PIN (4 digits)</string>
+    <string name="wizard_pin_change_btn">Change PIN</string>
+    <string name="wizard_pin_removed_toast">Parent PIN removed</string>
+    <string name="wizard_pin_saved_toast">Parent PIN saved successfully! 🔒</string>
+    <string name="wizard_finish_done">Complete Setup ✓</string>
+    <string name="wizard_finish_back">Back to Main Screen</string>
+
+    <!-- Parent PIN Dialog Strings -->
+    <string name="pin_dialog_title_enter">Enter Parent PIN</string>
+    <string name="pin_dialog_title_set">Set New Parent PIN</string>
+    <string name="pin_dialog_title_confirm">Confirm PIN</string>
+    <string name="pin_dialog_subtitle_enter">Enter your 4-digit PIN to open settings.</string>
+    <string name="pin_dialog_subtitle_set">Choose a 4-digit PIN to prevent unauthorized changes by your child.</string>
+    <string name="pin_dialog_subtitle_confirm">Re-enter the 4-digit PIN to confirm.</string>
+    <string name="pin_dialog_error_wrong">Incorrect PIN! Please try again.</string>
+    <string name="pin_dialog_error_mismatch">PINs do not match! Please start over.</string>
+    <string name="btn_cancel">Cancel</string>
+
+    <!-- Setup Guide Checklist Strings -->
+    <string name="setup_guide_title">🛠️ Setup Guide</string>
+    <string name="setup_guide_subtitle">Important system permissions for bedtime &amp; background</string>
+    <string name="setup_progress_complete">🎉 Fully configured!</string>
+    <string name="setup_progress_count">Progress: %1$d of %2$d completed</string>
+    <string name="setup_guide_item1_title">Wi-Fi Bedtime Helper</string>
+    <string name="setup_guide_item1_subtitle">Accessibility Service</string>
+    <string name="setup_guide_item1_desc">Allows automatic toggling of the Wi-Fi switch at bedtime in quick settings without root.\n\nIf grayed out: Tap \'App Info\' -&gt; top right 3 dots (⋮) -&gt; \'Allow restricted settings\'. Then choose \'Enable\' here.</string>
+    <string name="setup_guide_item1_active">Enabled</string>
+    <string name="setup_guide_item1_enable">Enable</string>
+    <string name="setup_guide_item1_fix">Fix in Settings</string>
+    <string name="setup_guide_item1_malfunctioning_subtitle">⚠️ Enabled in Settings, but not responding</string>
+    <string name="setup_guide_item1_malfunctioning_desc">The Accessibility Service is enabled in Android Settings, but is not responding. Tap \'Fix in Settings\', toggle \'FamilyLink Buddy\' OFF and back ON, then return here.</string>
+    <string name="setup_guide_item1_app_info">App Info (3 dots)</string>
+    <string name="setup_guide_item2_title">Google Family Link: \'Always allow\'</string>
+    <string name="setup_guide_item2_subtitle">Important against bedtime pausing</string>
+    <string name="setup_guide_item2_desc">In the Family Link parent app under \'App limits\' -&gt; \'FamilyLink Buddy\', set to \'Always allow\'. Otherwise Google will pause the app during bedtime and it cannot toggle Wi-Fi.</string>
+    <string name="setup_guide_item2_confirmed">Confirmed ✓</string>
+    <string name="setup_guide_item2_mark">Mark as done</string>
+    <string name="setup_guide_item2_details">App Details</string>
+    <string name="setup_guide_item3_title">Disable Battery Optimization</string>
+    <string name="setup_guide_item3_subtitle">Uninterrupted background execution</string>
+    <string name="setup_guide_item3_desc">Ensures the Android system does not put the app and its time alarms to sleep or terminate them early.</string>
+    <string name="setup_guide_item3_disabled">Disabled</string>
+    <string name="setup_guide_item3_exempt">Exempt</string>
+    <string name="setup_guide_item4_title">Do Not Disturb Access (DND)</string>
+    <string name="setup_guide_item4_subtitle">Notification Policy</string>
+    <string name="setup_guide_item4_desc">Allows the app to mute ringtones and sounds for bedtime or manage DND status.</string>
+    <string name="setup_guide_item4_granted">Granted</string>
+    <string name="setup_guide_item4_grant">Grant</string>
+    <string name="setup_guide_close">Close</string>
+    <string name="setup_guide_later">Continue later</string>
+    <string name="setup_guide_open_full">Open full setup wizard ↗</string>
+    <string name="setup_toast_a11y_err">Could not open accessibility settings.</string>
+    <string name="setup_toast_battery_err">Could not open battery settings.</string>
+    <string name="setup_toast_dnd_err">Could not open Do Not Disturb settings.</string>
+
+    <!-- Communication Monitoring Setup Wizard -->
+    <string name="wizard_call_log_title">Call Log Monitoring</string>
+    <string name="wizard_call_log_active">Call Log Access Granted ✓</string>
+    <string name="wizard_call_log_inactive">Permission Required</string>
+    <string name="wizard_call_log_desc">Allows parents to view recent incoming and outgoing phone calls and durations locally.</string>
+    <string name="wizard_call_log_btn_grant">Grant Access</string>
+    <string name="wizard_call_log_btn_granted">✓ Granted</string>
+
+    <string name="wizard_notification_title">Chat &amp; Notification Monitoring</string>
+    <string name="wizard_notification_active">Notification Access Enabled ✓</string>
+    <string name="wizard_notification_inactive">Access Disabled</string>
+    <string name="wizard_notification_desc">Captures incoming chat messages from WhatsApp, Signal, Telegram, and Messages directly over local Wi-Fi.</string>
+    <string name="wizard_notification_btn_enable">Enable Access</string>
+    <string name="wizard_notification_btn_enabled">✓ Enabled</string>
+    <string name="wizard_notification_toast_error">Could not open notification settings</string>
+
+    <!-- Shared Pool Chart & Kid Dashboard Strings -->
+    <string name="dashboard_shared_pool_title">⏱️ Today\'s Screen Time</string>
+    <string name="chart_left_label">Left</string>
+    <string name="chart_limit_reached">Time\'s up!</string>
+    <string name="chart_pool_breakdown">Base %1$d min %2$s Time Bank = %3$d min</string>
+    <string name="chart_pool_base_only">Daily Pool: %1$d min</string>
+    <string name="chart_remaining_legend">Remaining (%1$d min)</string>
+    <string name="chart_app_used_short">%1$d min</string>
+    <string name="chart_app_cap_progress">%1$d min / %2$d min max</string>
+    <string name="chart_app_pool_progress">%1$d min used (shared pool)</string>
+    <string name="chart_app_cap_reached">App limit reached</string>
+    <string name="chart_app_left_badge">%1$d min left</string>
+    <string name="dashboard_empty_title">All Ready!</string>
+    <string name="dashboard_empty_desc">No daily app limits are active right now. Your parents can set limits anytime from the Parent App.</string>
+
+    <!-- Time Bank Visual Impact Card Strings -->
+    <string name="time_bank_today_plus">+%1$d min Time Bank</string>
+    <string name="time_bank_today_minus">%1$d min Time Bank</string>
+    <string name="time_bank_today_zero">0 min today</string>
+    <string name="time_bank_formula">Base %1$d min %2$s %3$d min = %4$d min available</string>
+    <string name="time_bank_recent_title">Recent Updates</string>
+    <string name="time_bank_no_history">No Time Bank changes yet today.</string>
+    <string name="time_bank_default_bonus">Bonus</string>
+    <string name="time_bank_default_deduct">Deduction</string>
+    <string name="time_bank_test_bonus">Test Bonus</string>
+    <string name="time_bank_test_deduct">Test Deduction</string>
+
+    <!-- Parent Menu & Clean Kid Home Strings -->
+    <string name="parent_menu_title">Parent &amp; Setup Menu</string>
+    <string name="parent_menu_subtitle">Protected settings, pairing &amp; diagnostics</string>
+    <string name="parent_menu_btn_desc">Parent Menu</string>
+    <string name="parent_menu_setup_section">Setup &amp; Permissions</string>
+    <string name="parent_menu_pairing_section">Device Pairing &amp; Volume</string>
+    <string name="parent_menu_updates_section">App Updates &amp; Service</string>
+    <string name="parent_menu_dev_tools">Developer &amp; Testing Tools</string>
+    <string name="perm_critical_banner">⚠️ Setup incomplete: %1$s missing</string>
+    <string name="perm_critical_banner_a11y_malfunctioning">⚠️ Accessibility not responding: toggle FamilyLink Buddy OFF and back ON in Settings</string>
+    <string name="perm_critical_banner_a11y_malfunctioning_and_missing">⚠️ Accessibility not responding (toggle OFF &amp; ON) &amp; missing: %1$s</string>
+    <string name="perm_critical_fix_btn">Fix</string>
+    <string name="perm_name_a11y">Accessibility</string>
+    <string name="perm_name_overlay">Overlay</string>
+    <string name="perm_name_usage">Usage Access</string>
+
+    <!-- Kid Alarm Clock Strings -->
+    <string name="kid_alarm_channel_name">Kid Alarm Clock</string>
+    <string name="kid_alarm_channel_desc">Plays the alarm clock configured by your parents.</string>
+    <string name="kid_alarm_default_label">Wake Up!</string>
+    <string name="kid_alarm_notification_title">⏰ Alarm Clock</string>
+    <string name="kid_alarm_btn_snooze">Snooze (%1$d min)</string>
+    <string name="kid_alarm_btn_dismiss">Dismiss</string>
+    <string name="kid_alarm_card_title">⏰ Alarm Clock</string>
+    <string name="kid_alarm_once">Once</string>
+    <string name="kid_alarm_every_day">Every day</string>
+    <string name="kid_alarm_school_days">School days</string>
+    <string name="kid_alarm_day_mon">Mon</string>
+    <string name="kid_alarm_day_tue">Tue</string>
+    <string name="kid_alarm_day_wed">Wed</string>
+    <string name="kid_alarm_day_thu">Thu</string>
+    <string name="kid_alarm_day_fri">Fri</string>
+    <string name="kid_alarm_day_sat">Sat</string>
+    <string name="kid_alarm_day_sun">Sun</string>
+
+    <!-- Wizard Alarm Reliability Strings -->
+    <string name="wizard_alarm_title">Alarm Clock Reliability</string>
+    <string name="wizard_alarm_active">Exact wakeup &amp; lock-screen display ready</string>
+    <string name="wizard_alarm_inactive">Permission missing — alarm may be delayed in sleep mode</string>
+    <string name="wizard_alarm_desc">Allows the Kid Alarm Clock to wake the tablet out of deep sleep on the exact minute and display over the lock screen.</string>
+    <string name="wizard_alarm_btn_granted">Ready</string>
+    <string name="wizard_alarm_btn_exact">Allow Exact Alarms</string>
+    <string name="wizard_alarm_btn_fullscreen">Allow Full-Screen</string>
+</resources>

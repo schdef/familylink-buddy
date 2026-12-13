@@ -94,16 +94,23 @@ void main() {
       expect(de.deviceNotFoundOnLan('123456'), contains('im lokalen WLAN nicht gefunden'));
     });
 
-    test('Unknown language codes fall back to English by default', () {
+    test('Unknown language codes fall back to German by default; English codes resolve to English', () {
       final fr = AppStrings.getStrings('fr');
-      expect(fr, isA<AppStringsEn>());
-      expect(fr.languageCode, 'en');
+      expect(fr, isA<AppStringsDe>());
+      expect(fr.languageCode, 'de');
 
       final es = AppStrings.getStrings('es');
-      expect(es, isA<AppStringsEn>());
+      expect(es, isA<AppStringsDe>());
 
       final empty = AppStrings.getStrings('');
-      expect(empty, isA<AppStringsEn>());
+      expect(empty, isA<AppStringsDe>());
+
+      final en = AppStrings.getStrings('en');
+      expect(en, isA<AppStringsEn>());
+      expect(en.languageCode, 'en');
+
+      final enUs = AppStrings.getStrings('en_US');
+      expect(enUs, isA<AppStringsEn>());
     });
 
     test('Manual locale override sets current strings and notifies listeners', () {
@@ -333,7 +340,20 @@ void main() {
           ),
         ),
       );
-      expect(resolvedFrFallback, isA<AppStringsEn>());
+      expect(resolvedFrFallback, isA<AppStringsDe>());
+    });
+
+    testWidgets('System locale defaults to German when non-English and resolves English for en_*', (tester) async {
+      AppStrings.manualLocale = null;
+
+      tester.platformDispatcher.localeTestValue = const Locale('fr', 'FR');
+      addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+      expect(AppStrings.currentLocale, const Locale('de'));
+      expect(AppStrings.current, isA<AppStringsDe>());
+
+      tester.platformDispatcher.localeTestValue = const Locale('en', 'US');
+      expect(AppStrings.currentLocale, const Locale('en'));
+      expect(AppStrings.current, isA<AppStringsEn>());
     });
 
     test('formatMinutes formats edge cases in EN and DE', () {
@@ -911,6 +931,27 @@ void main() {
         s.alarmPermissionWarningTitle,
         s.alarmExactPermissionMissingDesc,
         s.alarmFullScreenPermissionMissingDesc,
+        s.defaultChildDeviceName,
+        s.childEmulatorName,
+        s.defaultCategoryGames,
+        s.defaultCategoryVideos,
+        s.defaultCategoryLearning,
+        s.chatOutgoingPreview('Hi'),
+        s.chatMessagesCount(2),
+        s.callLogsHttpFailed(500),
+        s.chatLogsHttpFailed(502),
+        s.screenshotPermissionDeniedError,
+        s.shortMinuteUnit,
+        s.p2pUpdateWebUnsupported,
+        s.apkFileNotFound,
+        s.apkFileEmpty,
+        s.apkUploadFailed(500, 'err'),
+        s.webApkInstallUnsupported,
+        s.downloadedFileNotFound,
+        s.nativeInstallerFailed,
+        s.downloadUpdateHttpFailed(404),
+        s.allDownloadCandidatesFailed,
+        s.p2pApkOnlyAndroidDesktop,
       ];
 
       final enValues = collectAll(en);

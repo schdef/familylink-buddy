@@ -3,6 +3,7 @@ package com.familylink.buddy.child.data
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import com.familylink.buddy.child.R
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -213,10 +214,12 @@ class AppLimitsManager(
         // 1. Blacklist check
         if (rules.blacklistedPackages.contains(packageName)) {
             activeCategoryId = null
+            val message = appContext?.getString(R.string.app_blocked_toast, displayName)
+                ?: AppInterceptionResult.formatBlacklistMessage(displayName)
             return AppInterceptionResult.BlockedBlacklist(
                 packageName = packageName,
                 appName = displayName,
-                message = "$displayName ist auf diesem Tablet gesperrt"
+                message = message
             )
         }
 
@@ -229,12 +232,15 @@ class AppLimitsManager(
                 val appUsedSeconds = packageUsageTodaySeconds[packageName] ?: 0L
                 if (appUsedSeconds >= appCapMin * 60L) {
                     activeCategoryId = null
+                    val message = appContext?.getString(R.string.app_limit_toast, displayName, appCapMin)
+                        ?: AppInterceptionResult.formatAppLimitMessage(displayName, appCapMin)
                     return AppInterceptionResult.BlockedAppLimit(
                         packageName = packageName,
                         appName = displayName,
                         categoryId = matchingCategory.id,
                         categoryName = matchingCategory.name,
-                        appLimitMinutes = appCapMin
+                        appLimitMinutes = appCapMin,
+                        message = message
                     )
                 }
             }
@@ -244,10 +250,12 @@ class AppLimitsManager(
 
             if (usedSeconds >= totalAllowedSeconds) {
                 activeCategoryId = null
+                val message = appContext?.getString(R.string.category_limit_toast, matchingCategory.name)
+                    ?: AppInterceptionResult.formatCategoryLimitMessage(matchingCategory.name)
                 return AppInterceptionResult.BlockedCategoryLimit(
                     categoryId = matchingCategory.id,
                     categoryName = matchingCategory.name,
-                    message = "Zeitlimit für '${matchingCategory.name}' heute aufgebraucht"
+                    message = message
                 )
             } else {
                 activeCategoryId = matchingCategory.id
@@ -287,12 +295,15 @@ class AppLimitsManager(
         if (appCapMin != null && appCapMin > 0 && currentPkgSeconds >= appCapMin * 60L) {
             activeCategoryId = null
             val displayName = activeAppName?.takeIf { it.isNotBlank() } ?: pkg
+            val message = appContext?.getString(R.string.app_limit_toast, displayName, appCapMin)
+                ?: AppInterceptionResult.formatAppLimitMessage(displayName, appCapMin)
             return AppInterceptionResult.BlockedAppLimit(
                 packageName = pkg,
                 appName = displayName,
                 categoryId = cat.id,
                 categoryName = cat.name,
-                appLimitMinutes = appCapMin
+                appLimitMinutes = appCapMin,
+                message = message
             )
         }
 
@@ -300,10 +311,12 @@ class AppLimitsManager(
 
         if (currentCatSeconds >= totalAllowedSeconds) {
             activeCategoryId = null
+            val message = appContext?.getString(R.string.category_limit_toast, cat.name)
+                ?: AppInterceptionResult.formatCategoryLimitMessage(cat.name)
             return AppInterceptionResult.BlockedCategoryLimit(
                 categoryId = cat.id,
                 categoryName = cat.name,
-                message = "Zeitlimit für '${cat.name}' heute aufgebraucht"
+                message = message
             )
         }
 

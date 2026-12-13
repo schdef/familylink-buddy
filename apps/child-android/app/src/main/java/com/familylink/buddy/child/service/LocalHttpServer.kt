@@ -1549,7 +1549,7 @@ class LocalHttpServer(
                     resultBytes = bytes
                 },
                 onFailure = { error ->
-                    errorMessage = error.message ?: "Camera capture failed"
+                    errorMessage = error.message ?: context.getString(R.string.err_camera_capture_failed)
                 }
             )
             latch.countDown()
@@ -1564,7 +1564,7 @@ class LocalHttpServer(
         if (!completed) {
             val responseJson = JSONObject().apply {
                 put("status", "error")
-                put("message", "Camera capture request timed out")
+                put("message", context.getString(R.string.err_camera_timeout))
             }
             sendHttpResponse(writer, 500, "Internal Server Error", responseJson.toString())
             return
@@ -1584,7 +1584,7 @@ class LocalHttpServer(
         } else {
             val responseJson = JSONObject().apply {
                 put("status", "error")
-                put("message", errorMessage ?: "Unknown error capturing camera photo")
+                put("message", errorMessage ?: context.getString(R.string.err_camera_unknown))
             }
             sendHttpResponse(writer, 500, "Internal Server Error", responseJson.toString())
         }
@@ -1593,11 +1593,11 @@ class LocalHttpServer(
     private fun handleTakeScreenshot(writer: PrintWriter) {
         val latch = CountDownLatch(1)
         var resultBase64: String? = null
-        var resultForegroundApp = "Unbekannt"
+        var resultForegroundApp = context.getString(R.string.unknown_app)
         var resultForegroundPackage = ""
         var errorMessage: String? = null
 
-        WifiAccessibilityHelperService.captureScreenshot { base64, foregroundApp, foregroundPackage, error ->
+        WifiAccessibilityHelperService.captureScreenshot(context) { base64, foregroundApp, foregroundPackage, error ->
             resultBase64 = base64
             resultForegroundApp = foregroundApp
             resultForegroundPackage = foregroundPackage
@@ -1614,7 +1614,7 @@ class LocalHttpServer(
         if (!completed) {
             val responseJson = JSONObject().apply {
                 put("status", "error")
-                put("message", "Screenshot request timed out")
+                put("message", context.getString(R.string.err_screenshot_timeout))
             }
             sendHttpResponse(writer, 500, "Internal Server Error", responseJson.toString())
             return
@@ -1634,9 +1634,9 @@ class LocalHttpServer(
                 WifiAccessibilityHelperService.instance == null &&
                 SetupGuideHelper.isAccessibilityServiceConfiguredInSettings(context)
             ) {
-                "Accessibility Service is not connected (enabled in Settings but not running)"
+                context.getString(R.string.err_a11y_not_connected_detail)
             } else {
-                errorMessage ?: "Unknown error capturing screenshot"
+                errorMessage ?: context.getString(R.string.err_screenshot_unknown_generic)
             }
             val responseJson = JSONObject().apply {
                 put("status", "error")
@@ -1651,7 +1651,7 @@ class LocalHttpServer(
             WifiAccessibilityHelperService.closeCurrentApp(context)
             val responseJson = JSONObject().apply {
                 put("status", "success")
-                put("message", "Foreground app closed")
+                put("message", context.getString(R.string.msg_foreground_app_closed))
             }
             sendHttpResponse(writer, 200, "OK", responseJson.toString())
         } catch (e: Exception) {
@@ -2773,7 +2773,7 @@ class LocalHttpServer(
                 ?: Build.MODEL
         } catch (e: Exception) {
             Build.MODEL
-        } ?: "Child Tablet"
+        } ?: context.getString(R.string.default_child_device_name)
     }
 
     private fun sendHttpResponse(writer: PrintWriter, statusCode: Int, statusText: String, body: String) {

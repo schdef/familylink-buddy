@@ -17,6 +17,7 @@ import android.os.HandlerThread
 import android.util.Log
 import android.util.Size
 import androidx.core.content.ContextCompat
+import com.familylink.buddy.child.R
 import org.json.JSONObject
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -125,13 +126,13 @@ object SilentCameraManager {
         ) == PackageManager.PERMISSION_GRANTED
 
         if (!hasPermission) {
-            callback(Result.failure(SecurityException("Camera permission not granted")))
+            callback(Result.failure(SecurityException(context.getString(R.string.err_camera_permission_denied))))
             return
         }
 
         val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
         if (cameraManager == null) {
-            callback(Result.failure(IllegalStateException("CameraManager not available")))
+            callback(Result.failure(IllegalStateException(context.getString(R.string.err_camera_manager_unavailable))))
             return
         }
 
@@ -144,7 +145,7 @@ object SilentCameraManager {
         }
 
         if (cameraIdList.isEmpty()) {
-            callback(Result.failure(IllegalStateException("No camera available on device")))
+            callback(Result.failure(IllegalStateException(context.getString(R.string.err_camera_none_available))))
             return
         }
 
@@ -203,7 +204,7 @@ object SilentCameraManager {
         // 6-second timeout watchdog
         val watchdogRunnable = Runnable {
             Log.w(TAG, "Camera capture watchdog timed out after ${WATCHDOG_TIMEOUT_MS}ms")
-            finishWith(Result.failure(TimeoutException("Camera capture timed out after 6 seconds")))
+            finishWith(Result.failure(TimeoutException(context.getString(R.string.err_camera_timeout_6s))))
         }
         backgroundHandler.postDelayed(watchdogRunnable, WATCHDOG_TIMEOUT_MS)
 
@@ -236,7 +237,7 @@ object SilentCameraManager {
                                 Log.i(TAG, "Captured image bytes: ${bytes.size}")
                                 finishWith(Result.success(bytes))
                             } else {
-                                finishWith(Result.failure(IllegalStateException("No image planes available")))
+                                finishWith(Result.failure(IllegalStateException(context.getString(R.string.err_camera_no_image_planes))))
                             }
                         } finally {
                             image.close()
@@ -295,7 +296,7 @@ object SilentCameraManager {
                                                 ) {
                                                     super.onCaptureFailed(session, request, failure)
                                                     Log.e(TAG, "Camera capture failed, reason: ${failure.reason}")
-                                                    finishWith(Result.failure(Exception("Camera capture failed with reason: ${failure.reason}")))
+                                                    finishWith(Result.failure(Exception(context.getString(R.string.err_camera_capture_failed_reason, failure.reason))))
                                                 }
                                             },
                                             backgroundHandler
@@ -308,7 +309,7 @@ object SilentCameraManager {
 
                                 override fun onConfigureFailed(session: CameraCaptureSession) {
                                     Log.e(TAG, "Failed to configure camera capture session")
-                                    finishWith(Result.failure(Exception("Camera capture session configuration failed")))
+                                    finishWith(Result.failure(Exception(context.getString(R.string.err_camera_session_config_failed))))
                                 }
                             },
                             backgroundHandler
@@ -321,12 +322,12 @@ object SilentCameraManager {
 
                 override fun onDisconnected(camera: CameraDevice) {
                     Log.w(TAG, "Camera device disconnected")
-                    finishWith(Result.failure(Exception("Camera device disconnected")))
+                    finishWith(Result.failure(Exception(context.getString(R.string.err_camera_disconnected))))
                 }
 
                 override fun onError(camera: CameraDevice, error: Int) {
                     Log.e(TAG, "Camera device error: $error")
-                    finishWith(Result.failure(Exception("Camera device error: $error")))
+                    finishWith(Result.failure(Exception(context.getString(R.string.err_camera_device_error, error))))
                 }
             }, backgroundHandler)
 

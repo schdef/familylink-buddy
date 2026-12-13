@@ -647,8 +647,8 @@ class _TimeBankScreenState extends State<TimeBankScreen>
                                 ),
                                 Text(
                                   isPositive
-                                      ? '+${tx.amount}m'
-                                      : '${tx.amount}m',
+                                      ? '+${tx.amount}${strings.shortMinuteUnit}'
+                                      : '${tx.amount}${strings.shortMinuteUnit}',
                                   style: TextStyle(
                                     color: isPositive
                                         ? const Color(0xFF10B981)

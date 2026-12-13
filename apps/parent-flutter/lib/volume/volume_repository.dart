@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../comms/chat_notification_service.dart';
+import '../l10n/app_strings.dart';
 import '../pairing/device_rediscovery_coordinator.dart';
 import '../pairing/lan_discovery_service.dart';
 import '../pairing/pairing_repository.dart';
@@ -481,7 +482,7 @@ class VolumeRepository extends ChangeNotifier {
     if (devId.isEmpty) return;
     final devName = (_deviceName != null && _deviceName!.isNotEmpty)
         ? _deviceName!
-        : 'Child Tablet';
+        : AppStrings.current.defaultChildDeviceName;
     final service = _notificationService ?? ChatNotificationService.instance;
     await service.maybeNotifyFromReport(
       deviceId: devId,
@@ -578,41 +579,22 @@ class VolumeRepository extends ChangeNotifier {
   }
 
   static String getLastSeenText(DateTime? lastSeen, {DateTime? now, dynamic strings}) {
-    if (strings != null) {
-      if (lastSeen == null) return strings.lastSeenNever as String;
-      final referenceTime = now ?? DateTime.now();
-      final diff = referenceTime.difference(lastSeen);
-      if (diff.inSeconds < 10) {
-        return strings.lastSeenJustNow as String;
-      } else if (diff.inSeconds < 60) {
-        return strings.lastSeenSecondsAgo(diff.inSeconds) as String;
-      } else if (diff.inMinutes < 60) {
-        return strings.lastSeenMinutesAgo(diff.inMinutes) as String;
-      } else {
-        final hours = diff.inHours;
-        if (hours < 24) {
-          return strings.lastSeenHoursAgo(hours) as String;
-        } else {
-          return strings.lastSeenDaysAgo(diff.inDays) as String;
-        }
-      }
-    }
-
-    if (lastSeen == null) return 'Keine Verbindungshistorie';
+    final effectiveStrings = strings ?? AppStrings.current;
+    if (lastSeen == null) return effectiveStrings.lastSeenNever as String;
     final referenceTime = now ?? DateTime.now();
     final diff = referenceTime.difference(lastSeen);
     if (diff.inSeconds < 10) {
-      return 'Gerade eben aktiv';
+      return effectiveStrings.lastSeenJustNow as String;
     } else if (diff.inSeconds < 60) {
-      return 'Vor ${diff.inSeconds} Sek. aktiv';
+      return effectiveStrings.lastSeenSecondsAgo(diff.inSeconds) as String;
     } else if (diff.inMinutes < 60) {
-      return 'Vor ${diff.inMinutes} Min. aktiv';
+      return effectiveStrings.lastSeenMinutesAgo(diff.inMinutes) as String;
     } else {
       final hours = diff.inHours;
       if (hours < 24) {
-        return 'Vor $hours Std. aktiv';
+        return effectiveStrings.lastSeenHoursAgo(hours) as String;
       } else {
-        return 'Vor ${diff.inDays} Tagen aktiv';
+        return effectiveStrings.lastSeenDaysAgo(diff.inDays) as String;
       }
     }
   }

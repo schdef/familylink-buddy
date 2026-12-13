@@ -277,12 +277,13 @@ fun ParentPinDialog(
 @Composable
 private fun KeypadButton(
     key: String,
-    cancelLabel: String = "Cancel",
+    cancelLabel: String? = null,
     onClick: () -> Unit
 ) {
     val isAction = key == "CANCEL" || key == "BACK"
+    val resolvedCancelLabel = cancelLabel ?: stringResource(R.string.btn_cancel)
     val displayText = when (key) {
-        "CANCEL" -> cancelLabel
+        "CANCEL" -> resolvedCancelLabel
         "BACK" -> "⌫"
         else -> key
     }

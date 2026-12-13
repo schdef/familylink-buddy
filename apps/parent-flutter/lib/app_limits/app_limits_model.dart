@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import '../l10n/app_strings.dart';
 
 @immutable
 class InstalledAppInfo {
@@ -181,15 +182,17 @@ class AppCategoryRule {
   String get usedFormatted => formatMinutes(usedMinutes);
   String get totalAllowedFormatted => formatMinutes(totalAllowedMinutes);
 
-  static String formatMinutes(int minutes) {
-    if (minutes <= 0) return '0 Min.';
-    if (minutes < 60) return '$minutes Min.';
-    final hours = minutes ~/ 60;
-    final remainder = minutes % 60;
-    if (remainder == 0) {
-      return hours == 1 ? '1 Std.' : '$hours Std.';
-    }
-    return '$hours Std. $remainder Min.';
+  String localizedDailyLimitFormatted(AppStrings strings) =>
+      formatMinutes(dailyLimitMinutes, strings: strings);
+  String localizedRemainingFormatted(AppStrings strings) =>
+      formatMinutes(remainingMinutes, strings: strings);
+  String localizedUsedFormatted(AppStrings strings) =>
+      formatMinutes(usedMinutes, strings: strings);
+  String localizedTotalAllowedFormatted(AppStrings strings) =>
+      formatMinutes(totalAllowedMinutes, strings: strings);
+
+  static String formatMinutes(int minutes, {AppStrings? strings}) {
+    return (strings ?? AppStrings.current).formatMinutes(minutes);
   }
 
   Map<String, dynamic> toJson() => {

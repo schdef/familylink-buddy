@@ -234,12 +234,12 @@ sealed class AppInterceptionResult {
     data class BlockedBlacklist(
         val packageName: String,
         val appName: String,
-        val message: String = "$appName ist auf diesem Tablet gesperrt"
+        val message: String = formatBlacklistMessage(appName)
     ) : AppInterceptionResult()
     data class BlockedCategoryLimit(
         val categoryId: String,
         val categoryName: String,
-        val message: String = "Zeitlimit für '$categoryName' heute aufgebraucht"
+        val message: String = formatCategoryLimitMessage(categoryName)
     ) : AppInterceptionResult()
     data class BlockedAppLimit(
         val packageName: String,
@@ -247,6 +247,28 @@ sealed class AppInterceptionResult {
         val categoryId: String,
         val categoryName: String,
         val appLimitMinutes: Int,
-        val message: String = "Zeitlimit für '$appName' ($appLimitMinutes Min.) heute aufgebraucht"
+        val message: String = formatAppLimitMessage(appName, appLimitMinutes)
     ) : AppInterceptionResult()
+
+    companion object {
+        fun formatBlacklistMessage(
+            appName: String,
+            template: String? = null
+        ): String = if (template != null) String.format(template, appName) else "$appName ist auf diesem Tablet gesperrt"
+
+        fun formatCategoryLimitMessage(
+            categoryName: String,
+            template: String? = null
+        ): String = if (template != null) String.format(template, categoryName) else "Zeitlimit für '$categoryName' heute aufgebraucht"
+
+        fun formatAppLimitMessage(
+            appName: String,
+            appLimitMinutes: Int,
+            template: String? = null
+        ): String = if (template != null) {
+            String.format(template, appName, appLimitMinutes)
+        } else {
+            "Zeitlimit für '$appName' ($appLimitMinutes Min.) heute aufgebraucht"
+        }
+    }
 }

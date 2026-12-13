@@ -490,7 +490,7 @@ void main() {
 
       // Scanner screen should be visible
       expect(find.byType(MobileScanner), findsOneWidget);
-      expect(find.text('QR Code scannen'), findsOneWidget);
+      expect(find.text('QR-Code scannen'), findsOneWidget);
 
       // Tap back button
       final backButton = find.byIcon(Icons.arrow_back);

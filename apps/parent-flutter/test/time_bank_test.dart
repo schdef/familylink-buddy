@@ -241,7 +241,7 @@ void main() {
       expect(find.text('30'), findsOneWidget);
       expect(find.byKey(const ValueKey('today_impact_pill')), findsOneWidget);
       expect(find.text('+15 Min. mehr Zeit heute'), findsOneWidget);
-      expect(find.text('+15m'), findsOneWidget);
+      expect(find.text('+15 Min.'), findsOneWidget);
 
       final addBtn = find.byKey(const ValueKey('btn_add_time_bonus'));
       final reduceBtn = find.byKey(const ValueKey('btn_reduce_time'));
@@ -278,7 +278,7 @@ void main() {
       expect(repo.balance, 0);
       expect(repo.todayDeltaMinutes, -15);
       expect(find.text('-15 Min. weniger Zeit heute'), findsOneWidget);
-      expect(find.text('-30m'), findsOneWidget);
+      expect(find.text('-30 Min.'), findsOneWidget);
     });
 
     testWidgets('TimeBankActivityScreen displays positive in green and negative in red, and resolves category names', (tester) async {
@@ -321,10 +321,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('+20m'), findsOneWidget);
-      expect(find.text('-15m'), findsOneWidget);
-      expect(find.text('+20m ⏳'), findsOneWidget);
-      expect(find.text('-15m ⏳'), findsOneWidget);
+      expect(find.text('+20 Min.'), findsOneWidget);
+      expect(find.text('-15 Min.'), findsOneWidget);
+      expect(find.text('+20 Min. ⏳'), findsOneWidget);
+      expect(find.text('-15 Min. ⏳'), findsOneWidget);
       expect(find.text('Pool: Spiele'), findsOneWidget);
       expect(find.text('Pool: cat-deleted'), findsOneWidget);
     });

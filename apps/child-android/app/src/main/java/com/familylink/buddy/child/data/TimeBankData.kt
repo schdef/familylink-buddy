@@ -98,7 +98,9 @@ object TimeBankHelper {
         todayDate: String = currentDateString(),
         timestamp: Long = System.currentTimeMillis(),
         transactionId: String = UUID.randomUUID().toString(),
-        categoryId: String? = null
+        categoryId: String? = null,
+        defaultBonusDescription: String = "Bonus",
+        defaultDeductDescription: String = "Abzug"
     ): Pair<TimeBankState, List<TimeBankTransaction>> {
         val baseTodayDelta = currentState.effectiveTodayDelta(todayDate)
         val newTodayDelta = baseTodayDelta + amount
@@ -109,7 +111,7 @@ object TimeBankHelper {
             timestamp = timestamp,
             type = if (amount >= 0) "MANUAL_AWARD" else "MANUAL_DEDUCT",
             amount = amount,
-            description = description.ifBlank { if (amount >= 0) "Bonus" else "Abzug" },
+            description = description.ifBlank { if (amount >= 0) defaultBonusDescription else defaultDeductDescription },
             emoji = emoji.ifBlank { if (amount >= 0) "⏳" else "⚠️" },
             date = todayDate,
             categoryId = categoryId?.takeIf { it.isNotBlank() }

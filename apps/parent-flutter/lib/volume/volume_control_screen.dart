@@ -1461,7 +1461,7 @@ class _P2PUpdateDialogState extends State<_P2PUpdateDialog> {
     if (kIsWeb) {
       setState(() {
         _hasError = true;
-        _statusMessage = 'P2P APK update is only supported on Android / desktop app.';
+        _statusMessage = strings.p2pApkOnlyAndroidDesktop;
       });
       return;
     }
@@ -1506,7 +1506,7 @@ class _P2PUpdateDialogState extends State<_P2PUpdateDialog> {
     if (kIsWeb) {
       setState(() {
         _hasError = true;
-        _statusMessage = 'P2P APK update is only supported on Android / desktop app.';
+        _statusMessage = strings.p2pApkOnlyAndroidDesktop;
       });
       return;
     }

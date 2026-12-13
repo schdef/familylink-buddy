@@ -73,27 +73,38 @@ abstract class AppStrings {
     return current;
   }
 
-  /// Returns the currently active Locale (manual override or system locale).
-  static Locale get currentLocale {
-    if (_manualLocale != null) return _manualLocale!;
-    return PlatformDispatcher.instance.locale;
+  static Locale get _systemLocale {
+    try {
+      return WidgetsBinding.instance.platformDispatcher.locale;
+    } catch (_) {
+      return PlatformDispatcher.instance.locale;
+    }
   }
 
-  /// Returns current strings based on manual override or system locale (defaults to English if not German).
+  /// Returns the currently active Locale (manual override or system locale, defaulting to German if not English).
+  static Locale get currentLocale {
+    if (_manualLocale != null) return _manualLocale!;
+    final systemLang = _systemLocale.languageCode;
+    return systemLang.toLowerCase().startsWith('en')
+        ? const Locale('en')
+        : const Locale('de');
+  }
+
+  /// Returns current strings based on manual override or system locale (defaults to German if not English).
   static AppStrings get current {
     if (_manualLocale != null) {
       return getStrings(_manualLocale!.languageCode);
     }
-    final systemLang = PlatformDispatcher.instance.locale.languageCode;
+    final systemLang = _systemLocale.languageCode;
     return getStrings(systemLang);
   }
 
-  /// Resolves [AppStrings] by language code.
+  /// Resolves [AppStrings] by language code (defaults to German if not English).
   static AppStrings getStrings(String languageCode) {
-    if (languageCode.toLowerCase().startsWith('de')) {
-      return const AppStringsDe();
+    if (languageCode.toLowerCase().startsWith('en')) {
+      return const AppStringsEn();
     }
-    return const AppStringsEn();
+    return const AppStringsDe();
   }
 
   String get languageCode;
@@ -653,9 +664,34 @@ abstract class AppStrings {
   String get alarmPermissionWarningTitle;
   String get alarmExactPermissionMissingDesc;
   String get alarmFullScreenPermissionMissingDesc;
+
+  // ===========================================================================
+  // 12. ADDITIONAL LOCALIZED DEFAULTS & DIAGNOSTIC MESSAGES
+  // ===========================================================================
+  String get defaultChildDeviceName;
+  String get childEmulatorName;
+  String get defaultCategoryGames;
+  String get defaultCategoryVideos;
+  String get defaultCategoryLearning;
+  String chatOutgoingPreview(String text);
+  String chatMessagesCount(int count);
+  String callLogsHttpFailed(int statusCode);
+  String chatLogsHttpFailed(int statusCode);
+  String get screenshotPermissionDeniedError;
+  String get shortMinuteUnit;
+  String get p2pUpdateWebUnsupported;
+  String get apkFileNotFound;
+  String get apkFileEmpty;
+  String apkUploadFailed(int statusCode, String body);
+  String get webApkInstallUnsupported;
+  String get downloadedFileNotFound;
+  String get nativeInstallerFailed;
+  String downloadUpdateHttpFailed(int statusCode);
+  String get allDownloadCandidatesFailed;
+  String get p2pApkOnlyAndroidDesktop;
 }
 
-/// English localization implementation (Default).
+/// English localization implementation.
 class AppStringsEn extends AppStrings {
   const AppStringsEn();
 
@@ -1068,23 +1104,23 @@ class AppStringsEn extends AppStrings {
   @override
   String get appLimitsTitle => 'App Limits & Blocking';
   @override
-  String appBlockedInstant(String name) => '„$name“ was blocked immediately.';
+  String appBlockedInstant(String name) => '"$name" was blocked immediately.';
   @override
-  String appUnblocked(String name) => '„$name“ was unblocked.';
+  String appUnblocked(String name) => '"$name" was unblocked.';
   @override
-  String bonusAdded(int min, String category) => '+$min min bonus added for „$category“!';
+  String bonusAdded(int min, String category) => '+$min min bonus added for "$category"!';
   @override
   String get bonusSyncFailed => 'Bonus could not be synchronized.';
   @override
-  String categorySaved(String name) => 'Category „$name“ saved successfully.';
+  String categorySaved(String name) => 'Category "$name" saved successfully.';
   @override
   String get categorySaveFailed => 'Category could not be saved.';
   @override
   String get deleteCategoryTitle => 'Delete category?';
   @override
-  String deleteCategoryConfirm(String name) => 'Do you really want to remove category „$name“? Assigned apps will no longer have a shared group limit.';
+  String deleteCategoryConfirm(String name) => 'Do you really want to remove category "$name"? Assigned apps will no longer have a shared group limit.';
   @override
-  String categoryDeleted(String name) => 'Category „$name“ deleted.';
+  String categoryDeleted(String name) => 'Category "$name" deleted.';
   @override
   String get categoryDeleteFailed => 'Category could not be deleted.';
   @override
@@ -1133,8 +1169,8 @@ class AppStringsEn extends AppStrings {
   String get reduce15Min => '-15 min';
   @override
   String timeAdjusted(int min, String category) => min >= 0
-      ? '+$min min bonus added for „$category“!'
-      : '${min.abs()} min deducted from „$category“.';
+      ? '+$min min bonus added for "$category"!'
+      : '${min.abs()} min deducted from "$category".';
   @override
   String get sharedDailyPool => 'Shared Daily Pool';
   @override
@@ -1188,7 +1224,7 @@ class AppStringsEn extends AppStrings {
   @override
   String get saveCategoryButton => 'Save category';
   @override
-  String appUnblockConfirm(String name) => 'Do you really want to unblock „$name“?';
+  String appUnblockConfirm(String name) => 'Do you really want to unblock "$name"?';
   @override
   String get tabAppHistory => 'History';
   @override
@@ -1690,9 +1726,54 @@ class AppStringsEn extends AppStrings {
   @override
   String get alarmFullScreenPermissionMissingDesc =>
       'Full-screen alarm display is disabled on the child tablet. Open the Setup Wizard on the tablet to allow full-screen notifications so the alarm wakes the screen.';
+
+  // 12. Additional Localized Defaults & Diagnostic Messages
+  @override
+  String get defaultChildDeviceName => 'Child Tablet';
+  @override
+  String get childEmulatorName => 'Child (Emulator)';
+  @override
+  String get defaultCategoryGames => 'Games';
+  @override
+  String get defaultCategoryVideos => 'Videos';
+  @override
+  String get defaultCategoryLearning => 'Learning & Knowledge';
+  @override
+  String chatOutgoingPreview(String text) => 'You: $text';
+  @override
+  String chatMessagesCount(int count) => count == 1 ? '1 message' : '$count messages';
+  @override
+  String callLogsHttpFailed(int statusCode) => 'Call logs request failed with HTTP $statusCode';
+  @override
+  String chatLogsHttpFailed(int statusCode) => 'Chat logs request failed with HTTP $statusCode';
+  @override
+  String get screenshotPermissionDeniedError =>
+      'Screenshot permission denied (permission-denied): Ensure the Accessibility Service and local Wi-Fi connection are active on the child tablet.';
+  @override
+  String get shortMinuteUnit => 'm';
+  @override
+  String get p2pUpdateWebUnsupported => 'P2P APK update is not supported on web';
+  @override
+  String get apkFileNotFound => 'APK file not found';
+  @override
+  String get apkFileEmpty => 'APK file is empty';
+  @override
+  String apkUploadFailed(int statusCode, String body) => 'Upload failed: status $statusCode - $body';
+  @override
+  String get webApkInstallUnsupported => 'Web platform does not support APK installation';
+  @override
+  String get downloadedFileNotFound => 'Downloaded file not found';
+  @override
+  String get nativeInstallerFailed => 'Native installer returned false';
+  @override
+  String downloadUpdateHttpFailed(int statusCode) => 'Failed to download update: HTTP $statusCode';
+  @override
+  String get allDownloadCandidatesFailed => 'All download candidates failed';
+  @override
+  String get p2pApkOnlyAndroidDesktop => 'P2P APK update is only supported on Android / desktop app.';
 }
 
-/// German localization implementation.
+/// German localization implementation (Default).
 class AppStringsDe extends AppStrings {
   const AppStringsDe();
 
@@ -1703,7 +1784,7 @@ class AppStringsDe extends AppStrings {
   @override
   String get appName => 'FamilyLink Buddy Eltern';
   @override
-  String get appEdition => 'FamilyLink Buddy - Local-First Edition';
+  String get appEdition => 'FamilyLink Buddy – Lokale Edition';
   @override
   String appVersion(String version) => 'Version: $version';
   @override
@@ -1733,11 +1814,11 @@ class AppStringsDe extends AppStrings {
   @override
   String get settings => 'Einstellungen';
   @override
-  String get lanLocal => 'LAN Local';
+  String get lanLocal => 'LAN Lokal';
   @override
-  String get lanDirect => 'LAN Direct';
+  String get lanDirect => 'LAN Direkt';
   @override
-  String get cloudSync => 'Cloud Sync';
+  String get cloudSync => 'Cloud-Sync';
   @override
   String get connected => 'Verbunden';
   @override
@@ -1797,7 +1878,7 @@ class AppStringsDe extends AppStrings {
   @override
   String get pairDeviceTitle => 'Gerät koppeln (LAN / Local)';
   @override
-  String get scanQrCodeTitle => 'QR Code scannen';
+  String get scanQrCodeTitle => 'QR-Code scannen';
   @override
   String get pairChildLocally => 'Kinder-Gerät lokal koppeln';
   @override
@@ -1897,7 +1978,7 @@ class AppStringsDe extends AppStrings {
   @override
   String lastSeenDaysAgo(int d) => 'Vor $d Tagen aktiv';
   @override
-  String get p2pUpdateTitle => 'P2P Wi-Fi Update';
+  String get p2pUpdateTitle => 'P2P WLAN-Update';
   @override
   String get p2pUpdateDesc => 'Aktualisiere die Kinder-App blitzschnell direkt über das lokale Heimnetzwerk ohne Internet-Download auf dem Zielgerät.';
   @override
@@ -2728,4 +2809,49 @@ class AppStringsDe extends AppStrings {
   @override
   String get alarmFullScreenPermissionMissingDesc =>
       'Die Vollbild-Weckeranzeige ist auf dem Kinder-Tablet deaktiviert. Öffne den Einrichtungsassistenten auf dem Tablet und erlaube Vollbild-Benachrichtigungen, damit der Bildschirm aufwacht.';
+
+  // 12. Additional Localized Defaults & Diagnostic Messages
+  @override
+  String get defaultChildDeviceName => 'Kinder-Tablet';
+  @override
+  String get childEmulatorName => 'Kind (Emulator)';
+  @override
+  String get defaultCategoryGames => 'Spiele';
+  @override
+  String get defaultCategoryVideos => 'Videos';
+  @override
+  String get defaultCategoryLearning => 'Lernen & Wissen';
+  @override
+  String chatOutgoingPreview(String text) => 'Du: $text';
+  @override
+  String chatMessagesCount(int count) => count == 1 ? '1 Nachricht' : '$count Nachrichten';
+  @override
+  String callLogsHttpFailed(int statusCode) => 'Anruflisten-Anfrage fehlgeschlagen (HTTP $statusCode)';
+  @override
+  String chatLogsHttpFailed(int statusCode) => 'Chat-Anfrage fehlgeschlagen (HTTP $statusCode)';
+  @override
+  String get screenshotPermissionDeniedError =>
+      'Screenshot-Berechtigung verweigert (permission-denied): Stelle sicher, dass der Bedienungshilfen-Dienst (Accessibility Service) und die lokale WLAN-Verbindung auf dem Kinder-Tablet aktiv sind.';
+  @override
+  String get shortMinuteUnit => ' Min.';
+  @override
+  String get p2pUpdateWebUnsupported => 'P2P-APK-Update wird im Web nicht unterstützt';
+  @override
+  String get apkFileNotFound => 'APK-Datei nicht gefunden';
+  @override
+  String get apkFileEmpty => 'APK-Datei ist leer';
+  @override
+  String apkUploadFailed(int statusCode, String body) => 'Upload fehlgeschlagen: Status $statusCode - $body';
+  @override
+  String get webApkInstallUnsupported => 'Die Web-Plattform unterstützt keine APK-Installation';
+  @override
+  String get downloadedFileNotFound => 'Heruntergeladene Datei nicht gefunden';
+  @override
+  String get nativeInstallerFailed => 'Der Android-Installer hat einen Fehler gemeldet';
+  @override
+  String downloadUpdateHttpFailed(int statusCode) => 'Update-Download fehlgeschlagen: HTTP $statusCode';
+  @override
+  String get allDownloadCandidatesFailed => 'Alle Download-Quellen sind fehlgeschlagen';
+  @override
+  String get p2pApkOnlyAndroidDesktop => 'Das P2P-APK-Update wird nur in der Android- oder Desktop-App unterstützt.';
 }

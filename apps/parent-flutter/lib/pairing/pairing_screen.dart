@@ -25,7 +25,8 @@ class PairingScreen extends StatefulWidget {
 
 class _PairingScreenState extends State<PairingScreen> {
   final MobileScannerController _scannerController = MobileScannerController();
-  final _deviceNameController = TextEditingController(text: 'Child Tablet');
+  final _deviceNameController =
+      TextEditingController(text: AppStrings.current.defaultChildDeviceName);
   final _deviceTokenController = TextEditingController();
   final _pairingCodeController = TextEditingController();
   late final PairingRepository _repository;
@@ -723,7 +724,7 @@ class _PairingScreenState extends State<PairingScreen> {
                     // DEV OVERRIDES
                     OutlinedButton.icon(
                       onPressed: () {
-                        _deviceNameController.text = "Child (Emulator)";
+                        _deviceNameController.text = strings.childEmulatorName;
                         _deviceTokenController.text = "emulator";
                         _handleDirectPairing();
                       },

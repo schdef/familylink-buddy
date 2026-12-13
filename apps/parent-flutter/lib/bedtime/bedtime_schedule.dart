@@ -29,11 +29,19 @@ class BedtimeSchedule {
   String get wakeupFormatted =>
       '${wakeupHour.toString().padLeft(2, '0')}:${wakeupMinute.toString().padLeft(2, '0')}';
 
-  /// Formatted with German time suffix, e.g. "20:30 Uhr"
-  String get bedtimeFormattedWithUnit => '$bedtimeFormatted Uhr';
+  /// Formatted bedtime with localized time suffix, e.g. "20:30 Uhr" (DE) or "20:30" (EN)
+  String localizedBedtimeFormattedWithUnit(AppStrings strings) =>
+      '$bedtimeFormatted${strings.timeUnit}';
 
-  /// Formatted with German time suffix, e.g. "06:45 Uhr"
-  String get wakeupFormattedWithUnit => '$wakeupFormatted Uhr';
+  /// Formatted wakeup with localized time suffix, e.g. "06:45 Uhr" (DE) or "06:45" (EN)
+  String localizedWakeupFormattedWithUnit(AppStrings strings) =>
+      '$wakeupFormatted${strings.timeUnit}';
+
+  /// Formatted with current locale time suffix, e.g. "20:30 Uhr" (DE) or "20:30" (EN)
+  String get bedtimeFormattedWithUnit => localizedBedtimeFormattedWithUnit(AppStrings.current);
+
+  /// Formatted with current locale time suffix, e.g. "06:45 Uhr" (DE) or "06:45" (EN)
+  String get wakeupFormattedWithUnit => localizedWakeupFormattedWithUnit(AppStrings.current);
 
   /// Check whether a given ISO weekday (1 = Mon ... 7 = Sun) is active
   bool isDayActive(int weekday) => activeDays.contains(weekday);

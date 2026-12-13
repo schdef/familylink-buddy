@@ -1,3 +1,5 @@
+import '../l10n/app_strings.dart';
+
 class ScreenshotItem {
   final String id;
   final DateTime timestamp;
@@ -99,11 +101,13 @@ class ScreenshotItem {
     );
   }
 
-  String get formattedTime {
+  String get formattedTime => localizedFormattedTime(AppStrings.current);
+
+  String localizedFormattedTime(AppStrings strings) {
     final h = timestamp.hour.toString().padLeft(2, '0');
     final m = timestamp.minute.toString().padLeft(2, '0');
     final s = timestamp.second.toString().padLeft(2, '0');
-    return '$h:$m:$s Uhr';
+    return '$h:$m:$s${strings.timeUnit}';
   }
 
   String get formattedDate {
@@ -114,6 +118,9 @@ class ScreenshotItem {
   }
 
   String get formattedDateTime => '$formattedDate $formattedTime';
+
+  String localizedFormattedDateTime(AppStrings strings) =>
+      '$formattedDate ${localizedFormattedTime(strings)}';
 
   @override
   bool operator ==(Object other) =>

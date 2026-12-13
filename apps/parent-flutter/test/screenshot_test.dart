@@ -240,17 +240,20 @@ void main() {
   });
 
   group('Screenshot Error Translation Tests', () {
-    test('translates permission-denied errors to friendly guidance', () {
+    test('translates permission-denied errors to friendly localized guidance (DE & EN)', () {
       const rawError1 = 'cloud_firestore/permission-denied';
       final translated1 = ScreenshotRepository.formatError(rawError1);
       expect(translated1, contains('permission-denied'));
-      expect(translated1, contains('Firebase Console'));
-      expect(translated1, contains('screenshots'));
+      expect(translated1, contains('Bedienungshilfen-Dienst'));
 
       const rawError2 = '[cloud_firestore/permission-denied] Missing or insufficient permissions.';
       final translated2 = ScreenshotRepository.formatError(rawError2);
-      expect(translated2, contains('Firebase Console'));
-      expect(translated2, contains('pairings/{childToken}/screenshots'));
+      expect(translated2, contains('permission-denied'));
+      expect(translated2, contains('Bedienungshilfen-Dienst'));
+
+      final translatedEn = ScreenshotRepository.formatError(rawError1, strings: const AppStringsEn());
+      expect(translatedEn, contains('permission-denied'));
+      expect(translatedEn, contains('Accessibility Service'));
 
       expect(ScreenshotRepository.isPermissionDenied(rawError1), isTrue);
       expect(ScreenshotRepository.isPermissionDenied(rawError2), isTrue);
@@ -792,8 +795,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('LAN Direct'), findsOneWidget);
-      expect(find.text('Cloud Sync'), findsNothing);
+      expect(find.text('LAN Direkt'), findsOneWidget);
+      expect(find.text('Cloud-Sync'), findsNothing);
     });
 
     testWidgets('effectiveIp dynamically resolves from VolumeRepository when widget.localIpAddress is null', (tester) async {
@@ -809,18 +812,18 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Initially null -> Cloud Sync
-      expect(find.text('Cloud Sync'), findsOneWidget);
-      expect(find.text('LAN Direct'), findsNothing);
+      // Initially null -> Cloud-Sync
+      expect(find.text('Cloud-Sync'), findsOneWidget);
+      expect(find.text('LAN Direkt'), findsNothing);
 
       // Dynamically assign localIpAddress to VolumeRepository
       volumeRepo.localIpAddress = '192.168.1.88';
       volumeRepo.notifyListeners();
       await tester.pumpAndSettle();
 
-      // Now dynamically resolved -> LAN Direct
-      expect(find.text('LAN Direct'), findsOneWidget);
-      expect(find.text('Cloud Sync'), findsNothing);
+      // Now dynamically resolved -> LAN Direkt
+      expect(find.text('LAN Direkt'), findsOneWidget);
+      expect(find.text('Cloud-Sync'), findsNothing);
     });
 
     testWidgets('permission error renders dedicated informative banner with local-first diagnosis', (tester) async {

@@ -23,7 +23,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
-            android:text="FamilyLink Buddy"
+            android:text="@string/widget_header"
             android:textColor="@color/child_muted"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -32,7 +32,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
-            android:text="🎙️ Sprechen"
+            android:text="@string/widget_preview_talk"
             android:textColor="@color/child_primary"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -45,7 +45,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Synchronisiert: 12:00"
+            android:text="@string/widget_preview_sync"
             android:textColor="@color/child_muted_dim"
             android:textSize="10sp" />
     </LinearLayout>
@@ -58,7 +58,7 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="45 Min. verbleibend"
+        android:text="@string/widget_preview_remaining_total"
         android:textColor="@color/child_text"
         android:textSize="24sp"
         android:textStyle="bold" />
@@ -110,7 +110,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="15 Min. übrig"
+                    android:text="@string/widget_preview_app1_remaining"
                     android:textColor="@color/child_green"
                     android:textSize="11sp" />
             </LinearLayout>
@@ -154,7 +154,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="40 Min. übrig"
+                    android:text="@string/widget_preview_app2_remaining"
                     android:textColor="@color/child_green"
                     android:textSize="11sp" />
             </LinearLayout>

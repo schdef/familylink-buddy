@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FamilyLink Buddy Eltern</string>
+    <string name="family_chat_channel_name">Familienchat</string>
+    <string name="family_chat_channel_desc">Eingehende Nachrichten von gekoppelten Kindergeräten</string>
+    <string name="family_chat_fallback_title">Familienchat</string>
+</resources>

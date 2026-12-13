@@ -105,12 +105,18 @@ void main() {
       expect(rule.usageProgress, 1.0);
     });
 
-    test('formatMinutes produces expected human-readable strings', () {
+    test('formatMinutes produces expected human-readable strings in DE and EN', () {
       expect(AppCategoryRule.formatMinutes(0), '0 Min.');
       expect(AppCategoryRule.formatMinutes(15), '15 Min.');
       expect(AppCategoryRule.formatMinutes(60), '1 Std.');
       expect(AppCategoryRule.formatMinutes(90), '1 Std. 30 Min.');
       expect(AppCategoryRule.formatMinutes(120), '2 Std.');
+
+      const en = AppStringsEn();
+      expect(AppCategoryRule.formatMinutes(0, strings: en), '0 min');
+      expect(AppCategoryRule.formatMinutes(15, strings: en), '15 min');
+      expect(AppCategoryRule.formatMinutes(60, strings: en), '1 hr');
+      expect(AppCategoryRule.formatMinutes(95, strings: en), '1 hr 35 min');
     });
 
     test('toJson and fromJson round-trip', () {
@@ -535,7 +541,7 @@ void main() {
 
       expect(find.text('App-Limits & Sperren'), findsOneWidget);
       expect(find.text('Kind-Tablet'), findsOneWidget);
-      expect(find.text('LAN Direct'), findsOneWidget);
+      expect(find.text('LAN Direkt'), findsOneWidget);
       expect(find.byKey(const ValueKey('tab_blacklist')), findsOneWidget);
       expect(find.byKey(const ValueKey('tab_categories')), findsOneWidget);
     });

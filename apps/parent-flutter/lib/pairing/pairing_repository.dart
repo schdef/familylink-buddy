@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../l10n/app_strings.dart';
 
 class PairedDevice {
   final String id;
@@ -59,7 +60,7 @@ class PairedDevice {
 
   factory PairedDevice.fromJson(Map<String, dynamic> json) => PairedDevice(
     id: json['id'] as String?,
-    name: json['name'] as String? ?? 'Kind',
+    name: json['name'] as String? ?? AppStrings.current.defaultChildName,
     token: json['token'] as String? ?? json['fcmToken'] as String? ?? '',
     fcmToken: json['fcmToken'] as String?,
     lastSeen: DateTime.fromMillisecondsSinceEpoch(json['lastSeen'] as int? ?? 0),
@@ -140,7 +141,8 @@ class PairingQrPayload {
       try {
         final map = jsonDecode(trimmed) as Map<String, dynamic>;
         final deviceId = map['deviceId'] as String? ?? map['id'] as String? ?? '';
-        final deviceName = map['deviceName'] as String? ?? map['name'] as String? ?? 'Kind';
+        final deviceName =
+            map['deviceName'] as String? ?? map['name'] as String? ?? AppStrings.current.defaultChildName;
         var rawIp = map['ip'] as String? ?? map['ipAddress'] as String? ?? '';
         var rawPort = map['port'] is int
             ? map['port'] as int
@@ -158,7 +160,7 @@ class PairingQrPayload {
         return PairingQrPayload(
           version: version,
           deviceId: deviceId.isNotEmpty ? deviceId : token,
-          deviceName: deviceName.isNotEmpty ? deviceName : 'Kind',
+          deviceName: deviceName.isNotEmpty ? deviceName : AppStrings.current.defaultChildName,
           ip: rawIp,
           port: rawPort,
           token: token,
@@ -175,7 +177,7 @@ class PairingQrPayload {
       return PairingQrPayload(
         version: 1,
         deviceId: host,
-        deviceName: 'Kind',
+        deviceName: AppStrings.current.defaultChildName,
         ip: host,
         port: port,
         token: host,
@@ -185,7 +187,7 @@ class PairingQrPayload {
     return PairingQrPayload(
       version: 1,
       deviceId: trimmed,
-      deviceName: 'Kind',
+      deviceName: AppStrings.current.defaultChildName,
       ip: '',
       port: 8085,
       token: trimmed,
@@ -231,7 +233,7 @@ class PairingRepository {
     if (token == null || token.isEmpty) return null;
     return PairedDevice(
       id: prefs.getString(_keyDeviceId) ?? token,
-      name: prefs.getString(_keyDeviceName) ?? "Kind",
+      name: prefs.getString(_keyDeviceName) ?? AppStrings.current.defaultChildName,
       token: token,
       lastSeen: DateTime.fromMillisecondsSinceEpoch(
         prefs.getInt(_keyLastSeen) ?? 0,

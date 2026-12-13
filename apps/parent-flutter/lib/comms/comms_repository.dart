@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
+import '../l10n/app_strings.dart';
 import '../pairing/device_rediscovery_coordinator.dart';
 import '../pairing/pairing_repository.dart';
 import 'comms_models.dart';
@@ -384,10 +385,10 @@ class CommsRepository extends ChangeNotifier {
       final chatResp = results[1];
 
       if (callResp.statusCode < 200 || callResp.statusCode >= 300) {
-        throw _CommsHttpStatusException('Call logs request failed with HTTP ${callResp.statusCode}');
+        throw _CommsHttpStatusException(AppStrings.current.callLogsHttpFailed(callResp.statusCode));
       }
       if (chatResp.statusCode < 200 || chatResp.statusCode >= 300) {
-        throw _CommsHttpStatusException('Chat logs request failed with HTTP ${chatResp.statusCode}');
+        throw _CommsHttpStatusException(AppStrings.current.chatLogsHttpFailed(chatResp.statusCode));
       }
 
       // 1. Process Call Records

@@ -197,6 +197,8 @@ fun SharedPoolPieChartCard(
         PoolRemainingSeverity.HEALTHY -> Color(0xFF66FCF1)
     }
 
+    val minuteUnit = stringResource(R.string.short_minute_unit)
+
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -236,7 +238,7 @@ fun SharedPoolPieChartCard(
                         }
                     ) {
                         Text(
-                            text = if (isPositive) "+${timeBankDeltaMinutes}m" else "${timeBankDeltaMinutes}m",
+                            text = if (isPositive) "+${timeBankDeltaMinutes} $minuteUnit" else "${timeBankDeltaMinutes} $minuteUnit",
                             color = if (isPositive) Color(0xFF34D399) else Color(0xFFF87171),
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
@@ -318,7 +320,7 @@ fun SharedPoolPieChartCard(
                     modifier = Modifier.padding(horizontal = 24.dp)
                 ) {
                     Text(
-                        text = "${safeRemaining}m",
+                        text = "$safeRemaining $minuteUnit",
                         fontSize = 34.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = centerNumberColor
@@ -342,9 +344,9 @@ fun SharedPoolPieChartCard(
             // Base + Time Bank = Effective Total Subtitle
             val breakdownText = if (timeBankDeltaMinutes != 0) {
                 val deltaFormatted = if (timeBankDeltaMinutes > 0) {
-                    "+ ${timeBankDeltaMinutes}m"
+                    "+ ${timeBankDeltaMinutes} $minuteUnit"
                 } else {
-                    "- ${abs(timeBankDeltaMinutes)}m"
+                    "- ${abs(timeBankDeltaMinutes)} $minuteUnit"
                 }
                 stringResource(R.string.chart_pool_breakdown, baseMinutes, deltaFormatted, safeEffective)
             } else {
@@ -375,7 +377,7 @@ fun SharedPoolPieChartCard(
                 slices.filter { it.usedMinutes > 0 }.forEach { slice ->
                     LegendChip(
                         color = slice.color,
-                        label = "${slice.appName} (${slice.usedMinutes}m)"
+                        label = "${slice.appName} (${slice.usedMinutes} $minuteUnit)"
                     )
                 }
                 LegendChip(
@@ -750,6 +752,7 @@ fun TimeBankImpactCard(
                 val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
                 val defaultBonus = stringResource(R.string.time_bank_default_bonus)
                 val defaultDeduct = stringResource(R.string.time_bank_default_deduct)
+                val minuteUnit = stringResource(R.string.short_minute_unit)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     recent.forEach { tx ->
                         val isPositive = tx.amount >= 0
@@ -788,7 +791,7 @@ fun TimeBankImpactCard(
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (isPositive) "↑ +${tx.amount}m" else "↓ ${tx.amount}m",
+                                text = if (isPositive) "↑ +${tx.amount} $minuteUnit" else "↓ ${tx.amount} $minuteUnit",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isPositive) Color(0xFF34D399) else Color(0xFFF87171)

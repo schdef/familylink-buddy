@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'pairing/device_list_screen.dart';
@@ -60,9 +61,18 @@ class _FamilyLinkBuddyParentAppState extends State<FamilyLinkBuddyParentApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'FamilyLink Buddy Parent',
+      onGenerateTitle: (ctx) => AppStrings.of(ctx).appName,
       debugShowCheckedModeBanner: false,
       locale: AppStrings.currentLocale,
+      supportedLocales: const [
+        Locale('de'),
+        Locale('en'),
+      ],
+      localizationsDelegates: const [
+        _FallbackMaterialLocalizationsDelegate(),
+        _FallbackCupertinoLocalizationsDelegate(),
+        DefaultWidgetsLocalizations.delegate,
+      ],
       theme: ThemeData(
         brightness: Brightness.dark,
         primaryColor: const Color(0xFF6366F1),
@@ -132,4 +142,36 @@ class _InitialRouterState extends State<InitialRouter> {
     }
     return _targetScreen;
   }
+}
+
+class _FallbackMaterialLocalizationsDelegate
+    extends LocalizationsDelegate<MaterialLocalizations> {
+  const _FallbackMaterialLocalizationsDelegate();
+
+  @override
+  bool isSupported(Locale locale) =>
+      locale.languageCode == 'de' || locale.languageCode == 'en';
+
+  @override
+  Future<MaterialLocalizations> load(Locale locale) =>
+      DefaultMaterialLocalizations.load(locale);
+
+  @override
+  bool shouldReload(_FallbackMaterialLocalizationsDelegate old) => false;
+}
+
+class _FallbackCupertinoLocalizationsDelegate
+    extends LocalizationsDelegate<CupertinoLocalizations> {
+  const _FallbackCupertinoLocalizationsDelegate();
+
+  @override
+  bool isSupported(Locale locale) =>
+      locale.languageCode == 'de' || locale.languageCode == 'en';
+
+  @override
+  Future<CupertinoLocalizations> load(Locale locale) =>
+      DefaultCupertinoLocalizations.load(locale);
+
+  @override
+  bool shouldReload(_FallbackCupertinoLocalizationsDelegate old) => false;
 }
