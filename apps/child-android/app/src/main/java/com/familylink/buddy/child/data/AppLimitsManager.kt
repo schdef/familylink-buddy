@@ -88,7 +88,7 @@ class AppLimitsManager(
     }
 
     @Synchronized
-    fun checkMidnightReset(): Boolean {
+    fun checkMidnightReset(prefs: SharedPreferences? = null): Boolean {
         val today = currentDateProvider()
         if (today != lastEvaluationDate) {
             categoryUsageTodaySeconds.clear()
@@ -96,6 +96,7 @@ class AppLimitsManager(
             bonusMinutes.clear()
             globalTimeBankDeltaMinutes = 0
             lastEvaluationDate = today
+            persistPreferences(prefs, "checkMidnightReset")
             return true
         }
         return false

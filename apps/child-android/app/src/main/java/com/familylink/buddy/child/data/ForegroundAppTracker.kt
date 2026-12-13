@@ -74,6 +74,9 @@ object ForegroundAppTracker {
         val nonTransientWindows = windowCandidates.filter {
             it.packageName.isNotBlank() && !isTransientOverlayPackage(it.packageName)
         }
+        val hasActiveOrFocusedTransientOverlay = windowCandidates.any {
+            isTransientOverlayPackage(it.packageName) && (it.isActive || it.isFocused)
+        }
 
         if (nonTransientWindows.isNotEmpty()) {
             val (homeOrOwn, appWindows) = nonTransientWindows.partition { candidate ->
@@ -90,9 +93,12 @@ object ForegroundAppTracker {
             homeOrOwn.firstOrNull { it.isFocused && it.isActive }?.let { return it.packageName }
             homeOrOwn.firstOrNull { it.isFocused || it.isActive }?.let { return it.packageName }
 
-            // A transient overlay likely holds focus/active state over an underlying app window.
-            appWindows.firstOrNull()?.let { return it.packageName }
-            homeOrOwn.firstOrNull()?.let { return it.packageName }
+            // Only fall back to an inactive/unfocused underlying app window when an active or
+            // focused transient overlay window holds focus over it.
+            if (hasActiveOrFocusedTransientOverlay) {
+                appWindows.firstOrNull()?.let { return it.packageName }
+                homeOrOwn.firstOrNull()?.let { return it.packageName }
+            }
         }
 
         val cleanRoot = rootWindowPkg?.trim()?.takeIf {
@@ -100,15 +106,25 @@ object ForegroundAppTracker {
         }
         if (cleanRoot != null) return cleanRoot
 
-        return usageStatsPkg?.trim()?.takeIf {
+        val cleanUsageStats = usageStatsPkg?.trim()?.takeIf {
             it.isNotBlank() && !isTransientOverlayPackage(it)
+        }
+        if (cleanUsageStats != null) return cleanUsageStats
+
+        return if (!hasActiveOrFocusedTransientOverlay) {
+            nonTransientWindows
+                .firstOrNull { it.packageName == ownPackageName || isLauncher(it.packageName) }
+                ?.packageName
+        } else {
+            null
         }
     }
 
     /**
      * Processes [events] chronologically (`ACTIVITY_RESUMED=1`, `ACTIVITY_PAUSED=2`,
      * `ACTIVITY_STOPPED=23`) to find the most recently resumed non-transient package that has not
-     * been paused/stopped after its resume, or the latest resumed non-transient package as fallback.
+     * been paused/stopped after its resume. Only preserves a paused non-transient package when a
+     * transient overlay (`GMS`, `SystemUI`, IME, etc.) was subsequently `ACTIVITY_RESUMED` over it.
      */
     fun extractLatestForegroundFromUsageEvents(
         events: List<UsageEventSnapshot>,
@@ -118,33 +134,62 @@ object ForegroundAppTracker {
         if (events.isEmpty()) return null
 
         val sortedEvents = events
-            .filter { it.packageName.isNotBlank() && !isTransientOverlayPackage(it.packageName) }
+            .filter { it.packageName.isNotBlank() }
             .sortedWith(
                 compareBy<UsageEventSnapshot> { it.timestamp }
                     .thenBy { snapshot ->
-                        if (snapshot.packageName == ownPackageName || isLauncher(snapshot.packageName)) 0 else 1
+                        when {
+                            isTransientOverlayPackage(snapshot.packageName) -> 2
+                            snapshot.packageName == ownPackageName || isLauncher(snapshot.packageName) -> 0
+                            else -> 1
+                        }
                     }
             )
 
         if (sortedEvents.isEmpty()) return null
 
         val resumedOrder = LinkedHashSet<String>()
-        var latestResumed: String? = null
+        var lastPausedNonTransient: String? = null
+        var transientResumedOverPause = false
 
         for (event in sortedEvents) {
             val pkg = event.packageName.trim()
+            val isTransient = isTransientOverlayPackage(pkg)
             when (event.eventType) {
                 EVENT_ACTIVITY_RESUMED -> {
-                    resumedOrder.remove(pkg)
-                    resumedOrder.add(pkg)
-                    latestResumed = pkg
+                    if (isTransient) {
+                        if (resumedOrder.isEmpty() && lastPausedNonTransient != null) {
+                            transientResumedOverPause = true
+                        }
+                    } else {
+                        resumedOrder.remove(pkg)
+                        resumedOrder.add(pkg)
+                        lastPausedNonTransient = null
+                        transientResumedOverPause = false
+                    }
                 }
-                EVENT_ACTIVITY_PAUSED, EVENT_ACTIVITY_STOPPED -> {
-                    resumedOrder.remove(pkg)
+                EVENT_ACTIVITY_PAUSED -> {
+                    if (!isTransient) {
+                        val wasResumed = resumedOrder.remove(pkg)
+                        if (wasResumed || resumedOrder.isEmpty()) {
+                            lastPausedNonTransient = pkg
+                            transientResumedOverPause = false
+                        }
+                    }
+                }
+                EVENT_ACTIVITY_STOPPED -> {
+                    if (!isTransient) {
+                        resumedOrder.remove(pkg)
+                        if (lastPausedNonTransient == pkg) {
+                            lastPausedNonTransient = null
+                            transientResumedOverPause = false
+                        }
+                    }
                 }
             }
         }
 
-        return resumedOrder.lastOrNull() ?: latestResumed
+        return resumedOrder.lastOrNull()
+            ?: if (transientResumedOverPause) lastPausedNonTransient else null
     }
 }

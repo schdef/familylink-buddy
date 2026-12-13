@@ -213,6 +213,37 @@ class AppLimitsLogicTest {
     }
 
     @Test
+    fun testMidnightResetPersistsClearedStateToPreferences() {
+        val fakePrefs = FakeSharedPreferences()
+        var testDate = "2026-12-12"
+        val manager = AppLimitsManager(currentDateProvider = { testDate })
+        val gameCategory = CategoryConfig(
+            id = "games",
+            name = "Spiele",
+            dailyMinutes = 30,
+            packages = setOf("com.zeptolab.ctr.ads")
+        )
+        manager.updateRules(AppRules(categories = listOf(gameCategory)), fakePrefs)
+        manager.setCategoryUsageSeconds("games", 780L)
+        manager.setPackageUsageSeconds("com.zeptolab.ctr.ads", 780L)
+        manager.addBonusMinutes("games", 10, fakePrefs)
+        manager.adjustGlobalTimeBankDelta(-5, fakePrefs)
+
+        testDate = "2026-12-13"
+        assertTrue(manager.checkMidnightReset(fakePrefs))
+
+        // Reload into a brand-new manager from persisted prefs -> reset must survive process restart
+        val reloaded = AppLimitsManager(currentDateProvider = { testDate })
+        reloaded.loadFromPreferences(fakePrefs)
+        assertEquals("2026-12-13", fakePrefs.getString("key_last_date", null))
+        assertEquals(0L, reloaded.getCategoryUsageSeconds("games"))
+        assertEquals(0L, reloaded.getPackageUsageSeconds("com.zeptolab.ctr.ads"))
+        assertEquals(0, reloaded.getBonusMinutes("games"))
+        assertEquals(0, reloaded.getGlobalTimeBankDeltaMinutes())
+        assertEquals(1, reloaded.getRules().categories.size)
+    }
+
+    @Test
     fun testAppRulesSerializationAndDeserialization() {
         val original = AppRules(
             blacklistedPackages = setOf("com.google.android.apps.chromecast.app", "com.android.settings"),

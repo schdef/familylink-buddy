@@ -581,6 +581,7 @@ class MainActivity : ComponentActivity() {
 
                                 // Kid-Friendly Shared Pool Pie/Donut Chart + Per-App Progress
                                 val limitsManager = AppLimitsManager.getInstance(applicationContext)
+                                limitsManager.checkMidnightReset()
                                 val activeRules = remember(familyData) { limitsManager.getRules() }
 
                                 if (activeRules.categories.isNotEmpty()) {

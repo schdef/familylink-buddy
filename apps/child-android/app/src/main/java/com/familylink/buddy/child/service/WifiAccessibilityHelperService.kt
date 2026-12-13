@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
 import android.util.Log
@@ -75,8 +76,14 @@ class WifiAccessibilityHelperService : AccessibilityService() {
 
     private val tickerRunnable = object : Runnable {
         override fun run() {
+            if (instance !== this@WifiAccessibilityHelperService) {
+                stopLimitsTicker()
+                return
+            }
             onLimitsTimerTick()
-            tickerHandler.postDelayed(this, 1000L)
+            if (instance === this@WifiAccessibilityHelperService) {
+                tickerHandler.postDelayed(this, 1000L)
+            }
         }
     }
 
@@ -95,6 +102,10 @@ class WifiAccessibilityHelperService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        val old = instance
+        if (old != null && old !== this) {
+            old.stopLimitsTicker()
+        }
         instance = this
         _isConnectedFlow.value = true
         try {
@@ -607,20 +618,25 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                     snapshots.add(UsageEventSnapshot(pkg, event.eventType, event.timeStamp))
                 }
             }
+            val isLauncherCheck: (String) -> Boolean = { isLauncherPackage(this, it) }
             val fromEvents = ForegroundAppTracker.extractLatestForegroundFromUsageEvents(
                 events = snapshots,
                 ownPackageName = packageName,
-                isLauncher = { isLauncherPackage(this, it) }
+                isLauncher = isLauncherCheck
             )
             if (!fromEvents.isNullOrBlank()) return fromEvents
+            if (!shouldAllowUsageStatsFallback(snapshots)) return null
 
-            val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_BEST, now - 15_000L, now)
-            stats?.filter {
-                val pkg = it.packageName
-                !pkg.isNullOrBlank() &&
-                    it.lastTimeUsed > 0L &&
-                    !ForegroundAppTracker.isTransientOverlayPackage(pkg)
-            }?.maxByOrNull { it.lastTimeUsed }?.packageName
+            val windowStartMs = now - 15_000L
+            val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_BEST, windowStartMs, now)
+                ?.map { UsageStatsCandidate(it.packageName, it.lastTimeUsed) }
+                ?: emptyList()
+            selectRecentUsageStatsPackage(
+                candidates = stats,
+                windowStartMs = windowStartMs,
+                ownPackageName = packageName,
+                isLauncher = isLauncherCheck
+            )
         } catch (t: Throwable) {
             Log.w(TAG, "Failed resolving foreground package from UsageStatsManager", t)
             null
@@ -649,33 +665,44 @@ class WifiAccessibilityHelperService : AccessibilityService() {
 
     private fun onLimitsTimerTick() {
         try {
+            val nowElapsed = SystemClock.elapsedRealtime()
+            if (!shouldProcessLimitsTick(nowElapsed, lastLimitsTickElapsedMs)) {
+                return
+            }
+            lastLimitsTickElapsedMs = nowElapsed
+
             tickerCounter++
             val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
-            val isInteractive = powerManager?.isInteractive ?: true
+            val isPowerInteractive = powerManager?.isInteractive ?: true
+            val keyguardLocked = isKeyguardLocked(this)
+            val isEffectivelyInteractive = evaluateTickInteractivity(isPowerInteractive, keyguardLocked)
             val manager = AppLimitsManager.getInstance(this)
 
-            if (isInteractive) {
-                val resolvedPkg = resolveLiveForegroundPackage()
-                if (!resolvedPkg.isNullOrBlank()) {
-                    if (!ForegroundAppTracker.isTransientOverlayPackage(resolvedPkg)) {
-                        latestPackageName = resolvedPkg
-                    }
-                    if (resolvedPkg != manager.activePackageName || manager.activeCategoryId == null) {
-                        val preInterception = checkAndInterceptPackage(resolvedPkg)
-                        if (preInterception is AppInterceptionResult.BlockedBlacklist ||
-                            preInterception is AppInterceptionResult.BlockedAppLimit ||
-                            preInterception is AppInterceptionResult.BlockedCategoryLimit
-                        ) {
-                            persistAppLimits(manager)
-                            syncRepositoryAndWidget(manager)
-                            return
-                        }
+            val resolvedPkg = if (isEffectivelyInteractive) resolveLiveForegroundPackage() else null
+            val decision = evaluateLimitsTickState(isPowerInteractive, keyguardLocked, resolvedPkg)
+
+            if (decision.shouldClearActiveCategory) {
+                manager.onSystemOrLauncherActive(null)
+            } else {
+                val fgPkg = decision.foregroundPackage!!
+                if (!ForegroundAppTracker.isTransientOverlayPackage(fgPkg)) {
+                    latestPackageName = fgPkg
+                }
+                if (fgPkg != manager.activePackageName || manager.activeCategoryId == null) {
+                    val preInterception = checkAndInterceptPackage(fgPkg)
+                    if (preInterception is AppInterceptionResult.BlockedBlacklist ||
+                        preInterception is AppInterceptionResult.BlockedAppLimit ||
+                        preInterception is AppInterceptionResult.BlockedCategoryLimit
+                    ) {
+                        persistAppLimits(manager)
+                        syncRepositoryAndWidget(manager)
+                        return
                     }
                 }
             }
 
             val activeCatBeforeTick = manager.activeCategoryId
-            val result = manager.onTick(isInteractive)
+            val result = manager.onTick(decision.shouldTickActive)
             val hitLimit = result is AppInterceptionResult.BlockedAppLimit ||
                 result is AppInterceptionResult.BlockedCategoryLimit
 
@@ -699,7 +726,7 @@ class WifiAccessibilityHelperService : AccessibilityService() {
 
             val catToSync = manager.activeCategoryId ?: activeCatBeforeTick
             val catUsageSeconds = catToSync?.let { manager.getCategoryUsageSeconds(it) } ?: 0L
-            if (shouldSyncOnLimitsTick(hitLimit, catToSync, isInteractive, catUsageSeconds, tickerCounter)) {
+            if (shouldSyncOnLimitsTick(hitLimit, catToSync, decision.shouldTickActive, catUsageSeconds, tickerCounter)) {
                 syncRepositoryAndWidget(manager)
             }
 
@@ -829,6 +856,17 @@ class WifiAccessibilityHelperService : AccessibilityService() {
         return found?.text?.toString()?.trim()
     }
 
+    internal data class LimitsTickDecision(
+        val shouldTickActive: Boolean,
+        val shouldClearActiveCategory: Boolean,
+        val foregroundPackage: String?
+    )
+
+    internal data class UsageStatsCandidate(
+        val packageName: String?,
+        val lastTimeUsed: Long
+    )
+
     companion object {
         private const val TAG = "WifiAccessibility"
 
@@ -869,6 +907,87 @@ class WifiAccessibilityHelperService : AccessibilityService() {
 
         internal const val TOAST_DEDUP_WINDOW_MS = 1500L
         internal const val PENDING_WIFI_TOGGLE_TIMEOUT_MS = 15_000L
+        internal const val MIN_LIMITS_TICK_INTERVAL_MS = 900L
+
+        @Volatile
+        internal var lastLimitsTickElapsedMs: Long = -1L
+
+        /**
+         * Guards against duplicate or zombie accessibility timer ticks firing faster than [minIntervalMs].
+         */
+        internal fun shouldProcessLimitsTick(
+            nowElapsedMs: Long,
+            lastTickElapsedMs: Long,
+            minIntervalMs: Long = MIN_LIMITS_TICK_INTERVAL_MS
+        ): Boolean = lastTickElapsedMs < 0L || (nowElapsedMs - lastTickElapsedMs) >= minIntervalMs
+
+        /**
+         * Returns true only when the screen is interactive AND the keyguard/lock screen is unlocked.
+         */
+        internal fun evaluateTickInteractivity(
+            isPowerInteractive: Boolean,
+            isKeyguardLocked: Boolean
+        ): Boolean = isPowerInteractive && !isKeyguardLocked
+
+        /**
+         * Decides whether a limits timer tick should accumulate usage or pause/clear active category tracking.
+         */
+        internal fun evaluateLimitsTickState(
+            isPowerInteractive: Boolean,
+            isKeyguardLocked: Boolean,
+            resolvedForegroundPackage: String?
+        ): LimitsTickDecision {
+            if (!evaluateTickInteractivity(isPowerInteractive, isKeyguardLocked)) {
+                return LimitsTickDecision(
+                    shouldTickActive = false,
+                    shouldClearActiveCategory = true,
+                    foregroundPackage = null
+                )
+            }
+            val cleanPkg = resolvedForegroundPackage?.trim()?.takeIf { it.isNotBlank() }
+            if (cleanPkg == null) {
+                return LimitsTickDecision(
+                    shouldTickActive = false,
+                    shouldClearActiveCategory = true,
+                    foregroundPackage = null
+                )
+            }
+            return LimitsTickDecision(
+                shouldTickActive = true,
+                shouldClearActiveCategory = false,
+                foregroundPackage = cleanPkg
+            )
+        }
+
+        /**
+         * Only permits `queryUsageStats` fallback when recent `UsageEvents` had no non-transient lifecycle
+         * events (meaning UsageEvents didn't already observe the foreground app pause or stop).
+         */
+        internal fun shouldAllowUsageStatsFallback(events: List<UsageEventSnapshot>): Boolean =
+            events.none { it.packageName.isNotBlank() && !ForegroundAppTracker.isTransientOverlayPackage(it.packageName) }
+
+        /**
+         * Selects the most recently used non-transient, non-launcher, non-own package strictly within
+         * `[windowStartMs, now]` from `UsageStatsManager.queryUsageStats` candidates.
+         */
+        internal fun selectRecentUsageStatsPackage(
+            candidates: List<UsageStatsCandidate>,
+            windowStartMs: Long,
+            ownPackageName: String,
+            isLauncher: (String) -> Boolean
+        ): String? {
+            return candidates
+                .asSequence()
+                .mapNotNull { candidate ->
+                    val pkg = candidate.packageName?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    if (candidate.lastTimeUsed <= 0L || candidate.lastTimeUsed < windowStartMs) return@mapNotNull null
+                    if (ForegroundAppTracker.isTransientOverlayPackage(pkg)) return@mapNotNull null
+                    if (pkg == ownPackageName || isLauncher(pkg)) return@mapNotNull null
+                    pkg to candidate.lastTimeUsed
+                }
+                .maxByOrNull { it.second }
+                ?.first
+        }
 
         internal fun isSendActionFields(
             eventType: Int,

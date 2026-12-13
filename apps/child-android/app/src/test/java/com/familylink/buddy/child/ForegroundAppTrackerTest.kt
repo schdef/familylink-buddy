@@ -256,4 +256,92 @@ class ForegroundAppTrackerTest {
         assertTrue(limitHit is AppInterceptionResult.BlockedCategoryLimit)
         assertEquals(60L, manager.getCategoryUsageSeconds("games"))
     }
+
+    @Test
+    fun testExtractLatestForegroundDoesNotResurrectPausedOrStoppedApps() {
+        val pausedOnly = listOf(
+            UsageEventSnapshot("com.zeptolab.ctr.ads", ForegroundAppTracker.EVENT_ACTIVITY_RESUMED, 1000L),
+            UsageEventSnapshot("com.zeptolab.ctr.ads", ForegroundAppTracker.EVENT_ACTIVITY_PAUSED, 5000L)
+        )
+        assertNull(
+            ForegroundAppTracker.extractLatestForegroundFromUsageEvents(pausedOnly, ownPkg, isLauncher)
+        )
+
+        val pausedThenStopped = listOf(
+            UsageEventSnapshot("com.zeptolab.ctr.ads", ForegroundAppTracker.EVENT_ACTIVITY_RESUMED, 1000L),
+            UsageEventSnapshot("com.zeptolab.ctr.ads", ForegroundAppTracker.EVENT_ACTIVITY_PAUSED, 5000L),
+            UsageEventSnapshot("com.zeptolab.ctr.ads", ForegroundAppTracker.EVENT_ACTIVITY_STOPPED, 5500L)
+        )
+        assertNull(
+            ForegroundAppTracker.extractLatestForegroundFromUsageEvents(pausedThenStopped, ownPkg, isLauncher)
+        )
+
+        // Overlay appeared briefly after pause, then underlying game stopped -> must NOT resurrect
+        val overlayThenStopped = listOf(
+            UsageEventSnapshot("com.zeptolab.ctr.ads", ForegroundAppTracker.EVENT_ACTIVITY_RESUMED, 1000L),
+            UsageEventSnapshot("com.zeptolab.ctr.ads", ForegroundAppTracker.EVENT_ACTIVITY_PAUSED, 2000L),
+            UsageEventSnapshot("com.google.android.gms", ForegroundAppTracker.EVENT_ACTIVITY_RESUMED, 2050L),
+            UsageEventSnapshot("com.zeptolab.ctr.ads", ForegroundAppTracker.EVENT_ACTIVITY_STOPPED, 3000L)
+        )
+        assertNull(
+            ForegroundAppTracker.extractLatestForegroundFromUsageEvents(overlayThenStopped, ownPkg, isLauncher)
+        )
+
+        // Transient overlay events alone never resolve to a foreground app
+        val transientEventsOnly = listOf(
+            UsageEventSnapshot("com.android.systemui", ForegroundAppTracker.EVENT_ACTIVITY_RESUMED, 1000L),
+            UsageEventSnapshot("com.google.android.gms", ForegroundAppTracker.EVENT_ACTIVITY_RESUMED, 2000L)
+        )
+        assertNull(
+            ForegroundAppTracker.extractLatestForegroundFromUsageEvents(transientEventsOnly, ownPkg, isLauncher)
+        )
+    }
+
+    @Test
+    fun testResolveEffectiveForegroundDoesNotReturnInactiveBackgroundAppWithoutActiveOverlay() {
+        // Inactive/unfocused game window alone (e.g. Recents/background) must return null
+        val inactiveGameOnly = listOf(
+            ForegroundWindowCandidate("com.zeptolab.ctr.ads", isActive = false, isFocused = false)
+        )
+        assertNull(
+            ForegroundAppTracker.resolveEffectiveForegroundPackage(
+                windowCandidates = inactiveGameOnly,
+                rootWindowPkg = null,
+                usageStatsPkg = null,
+                ownPackageName = ownPkg,
+                isLauncher = isLauncher
+            )
+        )
+
+        // Inactive transient overlay does NOT qualify as active/focused overlay holding focus
+        val inactiveOverlayAndGame = listOf(
+            ForegroundWindowCandidate("com.google.android.gms", isActive = false, isFocused = false),
+            ForegroundWindowCandidate("com.zeptolab.ctr.ads", isActive = false, isFocused = false)
+        )
+        assertNull(
+            ForegroundAppTracker.resolveEffectiveForegroundPackage(
+                windowCandidates = inactiveOverlayAndGame,
+                rootWindowPkg = "com.android.systemui",
+                usageStatsPkg = null,
+                ownPackageName = ownPkg,
+                isLauncher = isLauncher
+            )
+        )
+
+        // Inactive game alongside inactive launcher returns launcher (not the game)
+        val inactiveGameAndLauncher = listOf(
+            ForegroundWindowCandidate("com.zeptolab.ctr.ads", isActive = false, isFocused = false),
+            ForegroundWindowCandidate("com.android.launcher3", isActive = false, isFocused = false)
+        )
+        assertEquals(
+            "com.android.launcher3",
+            ForegroundAppTracker.resolveEffectiveForegroundPackage(
+                windowCandidates = inactiveGameAndLauncher,
+                rootWindowPkg = null,
+                usageStatsPkg = null,
+                ownPackageName = ownPkg,
+                isLauncher = isLauncher
+            )
+        )
+    }
 }

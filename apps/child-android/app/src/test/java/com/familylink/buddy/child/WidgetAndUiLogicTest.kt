@@ -2,11 +2,17 @@ package com.familylink.buddy.child
 
 import android.view.accessibility.AccessibilityEvent
 import androidx.compose.ui.graphics.Color
+import com.familylink.buddy.child.data.AppInterceptionResult
+import com.familylink.buddy.child.data.AppLimitsManager
+import com.familylink.buddy.child.data.AppRules
 import com.familylink.buddy.child.data.AppUsage
 import com.familylink.buddy.child.data.BedtimeSchedule
+import com.familylink.buddy.child.data.CategoryConfig
 import com.familylink.buddy.child.data.FamilyChatMessage
 import com.familylink.buddy.child.data.FamilyTimeData
+import com.familylink.buddy.child.data.ForegroundAppTracker
 import com.familylink.buddy.child.data.InstalledAppsManager
+import com.familylink.buddy.child.data.UsageEventSnapshot
 import com.familylink.buddy.child.service.BedtimeScheduleReceiver
 import com.familylink.buddy.child.service.ChatNotificationListenerService
 import com.familylink.buddy.child.service.CommsActivity
@@ -246,6 +252,108 @@ class WidgetAndUiLogicTest {
         // 15s pending Wi-Fi toggle expiry
         assertFalse(WifiAccessibilityHelperService.isPendingWifiToggleExpired(16_000L, 1_000L))
         assertTrue(WifiAccessibilityHelperService.isPendingWifiToggleExpired(16_001L, 1_000L))
+
+        // AC-1: Sub-900ms duplicate/zombie tick rejection vs >=900ms acceptance
+        assertTrue(WifiAccessibilityHelperService.shouldProcessLimitsTick(1_000L, -1L))
+        assertFalse(WifiAccessibilityHelperService.shouldProcessLimitsTick(1_899L, 1_000L))
+        assertTrue(WifiAccessibilityHelperService.shouldProcessLimitsTick(1_900L, 1_000L))
+        assertTrue(WifiAccessibilityHelperService.shouldProcessLimitsTick(2_000L, 1_000L))
+
+        // AC-2: Keyguard lock screen and null/blank foreground pause active category cleanly
+        assertFalse(WifiAccessibilityHelperService.evaluateTickInteractivity(isPowerInteractive = false, isKeyguardLocked = false))
+        assertFalse(WifiAccessibilityHelperService.evaluateTickInteractivity(isPowerInteractive = true, isKeyguardLocked = true))
+        assertTrue(WifiAccessibilityHelperService.evaluateTickInteractivity(isPowerInteractive = true, isKeyguardLocked = false))
+
+        val lockedDecision = WifiAccessibilityHelperService.evaluateLimitsTickState(
+            isPowerInteractive = true,
+            isKeyguardLocked = true,
+            resolvedForegroundPackage = "com.zeptolab.ctr.ads"
+        )
+        assertFalse(lockedDecision.shouldTickActive)
+        assertTrue(lockedDecision.shouldClearActiveCategory)
+        assertNull(lockedDecision.foregroundPackage)
+
+        val unresolvedDecision = WifiAccessibilityHelperService.evaluateLimitsTickState(
+            isPowerInteractive = true,
+            isKeyguardLocked = false,
+            resolvedForegroundPackage = "   "
+        )
+        assertFalse(unresolvedDecision.shouldTickActive)
+        assertTrue(unresolvedDecision.shouldClearActiveCategory)
+        assertNull(unresolvedDecision.foregroundPackage)
+
+        val activeDecision = WifiAccessibilityHelperService.evaluateLimitsTickState(
+            isPowerInteractive = true,
+            isKeyguardLocked = false,
+            resolvedForegroundPackage = " com.zeptolab.ctr.ads "
+        )
+        assertTrue(activeDecision.shouldTickActive)
+        assertFalse(activeDecision.shouldClearActiveCategory)
+        assertEquals("com.zeptolab.ctr.ads", activeDecision.foregroundPackage)
+
+        // Verify manager clears activeCategoryId and stops ticking when decision clears active category
+        val limitsManager = AppLimitsManager { "2026-12-13" }
+        limitsManager.updateRules(
+            AppRules(
+                categories = listOf(
+                    CategoryConfig("games", "Games", dailyMinutes = 30, packages = setOf("com.zeptolab.ctr.ads"))
+                )
+            )
+        )
+        limitsManager.onPackageChanged("com.zeptolab.ctr.ads", "Cut the Rope")
+        assertEquals("games", limitsManager.activeCategoryId)
+        assertEquals(AppInterceptionResult.None, limitsManager.onTick(isScreenInteractive = true))
+        assertEquals(1L, limitsManager.getCategoryUsageSeconds("games"))
+
+        if (lockedDecision.shouldClearActiveCategory) {
+            limitsManager.onSystemOrLauncherActive(null)
+        }
+        assertNull(limitsManager.activeCategoryId)
+        assertEquals(AppInterceptionResult.None, limitsManager.onTick(lockedDecision.shouldTickActive))
+        assertEquals(1L, limitsManager.getCategoryUsageSeconds("games"))
+
+        // AC-3: UsageStats fallback gating & strict 15s recency filter
+        assertTrue(WifiAccessibilityHelperService.shouldAllowUsageStatsFallback(emptyList()))
+        assertTrue(
+            WifiAccessibilityHelperService.shouldAllowUsageStatsFallback(
+                listOf(UsageEventSnapshot("com.android.systemui", ForegroundAppTracker.EVENT_ACTIVITY_RESUMED, 5_000L))
+            )
+        )
+        assertFalse(
+            WifiAccessibilityHelperService.shouldAllowUsageStatsFallback(
+                listOf(UsageEventSnapshot("com.zeptolab.ctr.ads", ForegroundAppTracker.EVENT_ACTIVITY_PAUSED, 5_000L))
+            )
+        )
+
+        val windowStart = 100_000L - 15_000L
+        val launcherSet = setOf("com.android.launcher3")
+        assertEquals(
+            "com.zeptolab.ctr.ads",
+            WifiAccessibilityHelperService.selectRecentUsageStatsPackage(
+                candidates = listOf(
+                    WifiAccessibilityHelperService.UsageStatsCandidate("com.stale.game", windowStart - 1L),
+                    WifiAccessibilityHelperService.UsageStatsCandidate("com.android.systemui", 99_500L),
+                    WifiAccessibilityHelperService.UsageStatsCandidate("com.familylink.buddy.child", 99_400L),
+                    WifiAccessibilityHelperService.UsageStatsCandidate("com.android.launcher3", 99_300L),
+                    WifiAccessibilityHelperService.UsageStatsCandidate("com.zeptolab.ctr.ads", 90_000L),
+                    WifiAccessibilityHelperService.UsageStatsCandidate("com.older.valid", 86_000L)
+                ),
+                windowStartMs = windowStart,
+                ownPackageName = "com.familylink.buddy.child",
+                isLauncher = { launcherSet.contains(it) }
+            )
+        )
+        assertNull(
+            WifiAccessibilityHelperService.selectRecentUsageStatsPackage(
+                candidates = listOf(
+                    WifiAccessibilityHelperService.UsageStatsCandidate("com.zeptolab.ctr.ads", windowStart - 500L),
+                    WifiAccessibilityHelperService.UsageStatsCandidate("com.android.launcher3", 99_000L)
+                ),
+                windowStartMs = windowStart,
+                ownPackageName = "com.familylink.buddy.child",
+                isLauncher = { launcherSet.contains(it) }
+            )
+        )
     }
 
     // -------------------------------------------------------------------------
