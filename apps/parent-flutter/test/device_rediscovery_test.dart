@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:parent_app/alarm_clock/alarm_clock_repository.dart';
 import 'package:parent_app/app_limits/app_limits_repository.dart';
 import 'package:parent_app/bedtime/bedtime_repository.dart';
 import 'package:parent_app/comms/comms_repository.dart';
@@ -14,6 +15,7 @@ import 'package:parent_app/pairing/device_rediscovery_coordinator.dart';
 import 'package:parent_app/pairing/lan_discovery_service.dart';
 import 'package:parent_app/pairing/pairing_repository.dart';
 import 'package:parent_app/screenshot/screenshot_repository.dart';
+import 'package:parent_app/time_bank/time_bank_repository.dart';
 import 'package:parent_app/volume/volume_control_screen.dart';
 import 'package:parent_app/volume/volume_repository.dart';
 
@@ -542,6 +544,125 @@ void main() {
       bedtimeRepo.dispose();
       screenshotRepo.dispose();
       commsRepo.dispose();
+    });
+
+    test('TimeBankRepository and AlarmClockRepository rediscover on failure and update localIpAddress',
+        () async {
+      final paired = PairedDevice(
+        id: 'kid-tb-alarm-1',
+        name: 'Shared Tab 2',
+        token: 'tok-tb-alarm-1',
+        localIpAddress: '192.168.1.12',
+        lastSeen: DateTime.now(),
+      );
+      final pairingRepo = _FakePairingRepository(devices: [paired]);
+      final discovery = _CountingLanDiscoveryService(
+        onDiscover: ({
+          required String deviceId,
+          int port = 8085,
+          String? token,
+          String? preferredIp,
+        }) async =>
+            '192.168.178.124',
+      );
+      final coordinator = DeviceRediscoveryCoordinator(
+        discoveryService: discovery,
+        pairingRepository: pairingRepo,
+      );
+
+      final requestedHosts = <String>[];
+      final client = _MockHttpClient((req) async {
+        requestedHosts.add(req.url.host);
+        if (req.url.host == '192.168.1.12') {
+          throw Exception('Connection refused');
+        }
+        if (req.url.path == '/time_bank/state') {
+          return http.Response(
+            jsonEncode({'balance': 42, 'todayDeltaMinutes': 10}),
+            200,
+          );
+        }
+        if (req.url.path == '/get_alarm') {
+          return http.Response(
+            jsonEncode({'isEnabled': true, 'hour': 7, 'minute': 15}),
+            200,
+          );
+        }
+        return http.Response('OK', 200);
+      });
+
+      final timeBankRepo = TimeBankRepository(
+        httpClient: client,
+        rediscoveryCoordinator: coordinator,
+        pairingRepository: pairingRepo,
+      )..setDiscoveryDependencies(deviceId: 'kid-tb-alarm-1');
+
+      final alarmRepo = AlarmClockRepository(
+        httpClient: client,
+        rediscoveryCoordinator: coordinator,
+        pairingRepository: pairingRepo,
+      )..setDiscoveryDependencies(deviceId: 'kid-tb-alarm-1');
+
+      // Initial call fails on old IP -> triggers deduplicated rediscovery
+      expect(
+        await timeBankRepo.fetchState('tok-tb-alarm-1', localIpAddress: '192.168.1.12'),
+        isFalse,
+      );
+      await Future.delayed(const Duration(milliseconds: 30));
+
+      expect(timeBankRepo.localIpAddress, '192.168.178.124');
+      expect(alarmRepo.localIpAddress, '192.168.178.124');
+      expect(discovery.discoverCalls, 1);
+
+      // Subsequent calls route to the newly discovered IP even if caller passes old IP
+      expect(
+        await timeBankRepo.fetchState('tok-tb-alarm-1', localIpAddress: '192.168.1.12'),
+        isTrue,
+      );
+      expect(
+        await alarmRepo.fetchAlarm('tok-tb-alarm-1', localIpAddress: '192.168.1.12'),
+        isTrue,
+      );
+      expect(timeBankRepo.balance, 42);
+      expect(alarmRepo.config.isEnabled, isTrue);
+      expect(alarmRepo.config.minute, 15);
+      expect(requestedHosts.where((h) => h == '192.168.178.124').length, 2);
+
+      // Also verify AlarmClockRepository independently triggers rediscovery on failure
+      final alarmOnlyDiscovery = _CountingLanDiscoveryService(
+        onDiscover: ({
+          required String deviceId,
+          int port = 8085,
+          String? token,
+          String? preferredIp,
+        }) async =>
+            '192.168.178.125',
+      );
+      final alarmOnlyCoordinator = DeviceRediscoveryCoordinator(
+        discoveryService: alarmOnlyDiscovery,
+        pairingRepository: pairingRepo,
+      );
+      final alarmOnlyRepo = AlarmClockRepository(
+        httpClient: client,
+        rediscoveryCoordinator: alarmOnlyCoordinator,
+        pairingRepository: pairingRepo,
+      )..setDiscoveryDependencies(deviceId: 'kid-tb-alarm-1');
+
+      expect(
+        await alarmOnlyRepo.fetchAlarm('tok-tb-alarm-1', localIpAddress: '192.168.1.12'),
+        isFalse,
+      );
+      await Future.delayed(const Duration(milliseconds: 30));
+      expect(alarmOnlyRepo.localIpAddress, '192.168.178.125');
+      expect(alarmOnlyDiscovery.discoverCalls, 1);
+      expect(
+        await alarmOnlyRepo.fetchAlarm('tok-tb-alarm-1', localIpAddress: '192.168.1.12'),
+        isTrue,
+      );
+
+      timeBankRepo.dispose();
+      alarmRepo.dispose();
+      alarmOnlyRepo.dispose();
     });
 
     test('VolumeRepository triggers coordinator rediscovery on failure and updates localIpAddress', () async {

@@ -39,6 +39,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.familylink.buddy.child.BuildConfig
 import com.familylink.buddy.child.R
+import com.familylink.buddy.child.formatPairingCode
 import com.familylink.buddy.child.data.FamilyTimeRepository
 import com.familylink.buddy.child.data.QrCodeGenerator
 import com.familylink.buddy.child.data.SetupStateDetector
@@ -48,6 +49,11 @@ import kotlinx.coroutines.launch
 
 private const val PREFS_NAME = "setup_wizard_prefs"
 private const val KEY_RESTRICTED_SETTINGS_CONFIRMED = "key_restricted_settings_confirmed"
+
+internal fun isAlarmReady(
+    canScheduleExactAlarms: Boolean,
+    canUseFullScreenIntent: Boolean
+): Boolean = canScheduleExactAlarms && canUseFullScreenIntent
 
 /**
  * Intuitive, non-tech-friendly Setup Wizard Screen guiding parents through
@@ -165,7 +171,7 @@ fun SetupWizardScreen(
         deviceId = repository.getDeviceIdSync()
         deviceName = QrCodeGenerator.getDeviceName(context)
         localIp = QrCodeGenerator.getLocalIpAddress(context)
-        pairingCode = if (token.length >= 6) token.take(6).uppercase() else "123456"
+        pairingCode = formatPairingCode(token)
 
         val payload = QrCodeGenerator.createPairingPayload(
             deviceId = deviceId,
@@ -722,7 +728,7 @@ fun SetupWizardScreen(
             // ==========================================
             // Alarm Clock Reliability Card
             // ==========================================
-            val isAlarmReady = canScheduleExactAlarms && canUseFullScreenIntent
+            val isAlarmReady = isAlarmReady(canScheduleExactAlarms, canUseFullScreenIntent)
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),

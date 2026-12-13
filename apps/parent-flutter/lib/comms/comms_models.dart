@@ -251,6 +251,8 @@ class FamilyMessage {
   final int durationMs;
   final List<int> waveform;
   final int timestamp;
+  final int? editedAt;
+  final Map<String, String> reactions;
   final bool isSending;
   final bool localFailed;
 
@@ -262,12 +264,15 @@ class FamilyMessage {
     this.durationMs = 0,
     this.waveform = const [],
     required this.timestamp,
+    this.editedAt,
+    this.reactions = const {},
     this.isSending = false,
     this.localFailed = false,
   });
 
   bool get isFromParent => sender.toLowerCase().trim() == 'parent';
   bool get isVoice => type.toLowerCase().trim() == 'voice';
+  bool get isEdited => editedAt != null && editedAt! > 0;
   DateTime get dateTime => DateTime.fromMillisecondsSinceEpoch(timestamp);
 
   String get formattedDuration => formatDurationMs(durationMs);
@@ -288,6 +293,9 @@ class FamilyMessage {
     int? durationMs,
     List<int>? waveform,
     int? timestamp,
+    int? editedAt,
+    bool clearEditedAt = false,
+    Map<String, String>? reactions,
     bool? isSending,
     bool? localFailed,
   }) {
@@ -299,6 +307,8 @@ class FamilyMessage {
       durationMs: durationMs ?? this.durationMs,
       waveform: waveform ?? this.waveform,
       timestamp: timestamp ?? this.timestamp,
+      editedAt: clearEditedAt ? null : (editedAt ?? this.editedAt),
+      reactions: reactions ?? this.reactions,
       isSending: isSending ?? this.isSending,
       localFailed: localFailed ?? this.localFailed,
     );
@@ -323,6 +333,37 @@ class FamilyMessage {
     return const [];
   }
 
+  static int? _parseOptionalInt(dynamic raw) {
+    if (raw == null) return null;
+    final parsed = (raw is num) ? raw.toInt() : int.tryParse(raw.toString());
+    if (parsed == null || parsed <= 0) return null;
+    return parsed;
+  }
+
+  static Map<String, String> _parseReactions(dynamic raw) {
+    if (raw == null) return const {};
+    if (raw is Map) {
+      final result = <String, String>{};
+      raw.forEach((key, value) {
+        final k = key?.toString().trim() ?? '';
+        final v = value?.toString().trim() ?? '';
+        if (k.isNotEmpty && v.isNotEmpty) {
+          result[k] = v;
+        }
+      });
+      return Map.unmodifiable(result);
+    }
+    if (raw is String && raw.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          return _parseReactions(decoded);
+        }
+      } catch (_) {}
+    }
+    return const {};
+  }
+
   factory FamilyMessage.fromJson(Map<String, dynamic> json) {
     return FamilyMessage(
       id: json['id']?.toString() ?? '',
@@ -336,6 +377,8 @@ class FamilyMessage {
       timestamp: (json['timestamp'] is num)
           ? (json['timestamp'] as num).toInt()
           : (int.tryParse(json['timestamp']?.toString() ?? '') ?? 0),
+      editedAt: _parseOptionalInt(json['editedAt'] ?? json['edited_at']),
+      reactions: _parseReactions(json['reactions'] ?? json['reactionsJson']),
       isSending: json['isSending'] == true,
       localFailed: json['localFailed'] == true,
     );
@@ -349,6 +392,8 @@ class FamilyMessage {
         'durationMs': durationMs,
         'waveform': waveform,
         'timestamp': timestamp,
+        if (editedAt != null && editedAt! > 0) 'editedAt': editedAt,
+        'reactions': reactions,
       };
 
   @override
@@ -363,6 +408,8 @@ class FamilyMessage {
           durationMs == other.durationMs &&
           listEquals(waveform, other.waveform) &&
           timestamp == other.timestamp &&
+          editedAt == other.editedAt &&
+          mapEquals(reactions, other.reactions) &&
           isSending == other.isSending &&
           localFailed == other.localFailed;
 
@@ -375,10 +422,14 @@ class FamilyMessage {
       durationMs.hashCode ^
       Object.hashAll(waveform) ^
       timestamp.hashCode ^
+      (editedAt?.hashCode ?? 0) ^
+      Object.hashAllUnordered(
+        reactions.entries.map((e) => Object.hash(e.key, e.value)),
+      ) ^
       isSending.hashCode ^
       localFailed.hashCode;
 
   @override
   String toString() =>
-      'FamilyMessage(id: $id, sender: $sender, type: $type, durationMs: $durationMs, timestamp: $timestamp, text: $text)';
+      'FamilyMessage(id: $id, sender: $sender, type: $type, durationMs: $durationMs, timestamp: $timestamp, editedAt: $editedAt, reactions: $reactions, text: $text)';
 }

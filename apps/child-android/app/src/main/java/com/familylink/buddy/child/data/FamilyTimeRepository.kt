@@ -67,12 +67,10 @@ class FamilyTimeRepository(private val context: Context) {
 
     val bedtimeSchedule: Flow<BedtimeSchedule> = context.dataStore.data
         .map { preferences ->
-            val rawDaysStr = preferences[KEY_BEDTIME_ACTIVE_DAYS]
-            val activeDays = when {
-                rawDaysStr == null -> listOf(1, 2, 3, 4, 5, 6, 7)
-                rawDaysStr.isBlank() -> emptyList()
-                else -> rawDaysStr.split(",").mapNotNull { it.trim().toIntOrNull() }
-            }
+            val activeDays = parseActiveDaysCsv(
+                preferences[KEY_BEDTIME_ACTIVE_DAYS],
+                listOf(1, 2, 3, 4, 5, 6, 7)
+            )
             BedtimeSchedule(
                 isEnabled = preferences[KEY_BEDTIME_ENABLED] ?: false,
                 bedtimeHour = preferences[KEY_BEDTIME_HOUR] ?: 20,
@@ -86,12 +84,10 @@ class FamilyTimeRepository(private val context: Context) {
 
     val alarmClockConfig: Flow<AlarmClockConfig> = context.dataStore.data
         .map { preferences ->
-            val rawDaysStr = preferences[KEY_ALARM_ACTIVE_DAYS]
-            val activeDays = when {
-                rawDaysStr == null -> listOf(1, 2, 3, 4, 5)
-                rawDaysStr.isBlank() -> emptyList()
-                else -> rawDaysStr.split(",").mapNotNull { it.trim().toIntOrNull() }
-            }
+            val activeDays = parseActiveDaysCsv(
+                preferences[KEY_ALARM_ACTIVE_DAYS],
+                listOf(1, 2, 3, 4, 5)
+            )
             AlarmClockConfig(
                 isEnabled = preferences[KEY_ALARM_ENABLED] ?: false,
                 hour = preferences[KEY_ALARM_HOUR] ?: 7,
@@ -275,14 +271,11 @@ class FamilyTimeRepository(private val context: Context) {
             if (fallbackDeltaAmount == 0) {
                 return current
             }
-            val today = TimeBankHelper.currentDateString()
             val tbState = timeBankState.first()
-            val todayDelta = tbState.effectiveTodayDelta(today)
-            val updated = current.copy(
-                timeBankDeltaMinutes = todayDelta,
-                totalLimitMinutes = (current.baseLimitMinutes + todayDelta).coerceAtLeast(0),
-                totalRemainingMinutes = (current.totalRemainingMinutes + fallbackDeltaAmount).coerceAtLeast(0),
-                lastUpdatedMillis = System.currentTimeMillis()
+            val updated = computeFallbackTimeBankUpdate(
+                current = current,
+                timeBankState = tbState,
+                fallbackDeltaAmount = fallbackDeltaAmount
             )
             updateFamilyTimeData(updated)
             return updated
@@ -438,6 +431,39 @@ class FamilyTimeRepository(private val context: Context) {
         private val KEY_ALARM_SNOOZE_MINUTES = intPreferencesKey("alarm_clock_snooze_minutes")
         private val KEY_PARENT_PIN = stringPreferencesKey("parent_pin")
         private val KEY_SETUP_COMPLETED = booleanPreferencesKey("setup_completed")
+
+        /**
+         * Parses a comma-separated list of active weekday numbers (`1..7`), returning [defaultDays]
+         * when [rawDaysStr] is `null` or `emptyList()` when explicitly blank.
+         */
+        fun parseActiveDaysCsv(rawDaysStr: String?, defaultDays: List<Int>): List<Int> {
+            return when {
+                rawDaysStr == null -> defaultDays
+                rawDaysStr.isBlank() -> emptyList()
+                else -> rawDaysStr.split(",").mapNotNull { it.trim().toIntOrNull() }
+            }
+        }
+
+        /**
+         * Applies a fallback Time Bank delta directly to stored [FamilyTimeData] when no app
+         * limit categories are configured yet.
+         */
+        fun computeFallbackTimeBankUpdate(
+            current: FamilyTimeData,
+            timeBankState: TimeBankState,
+            fallbackDeltaAmount: Int,
+            todayDate: String = TimeBankHelper.currentDateString(),
+            nowMillis: Long = System.currentTimeMillis()
+        ): FamilyTimeData {
+            if (fallbackDeltaAmount == 0) return current
+            val todayDelta = timeBankState.effectiveTodayDelta(todayDate)
+            return current.copy(
+                timeBankDeltaMinutes = todayDelta,
+                totalLimitMinutes = (current.baseLimitMinutes + todayDelta).coerceAtLeast(0),
+                totalRemainingMinutes = (current.totalRemainingMinutes + fallbackDeltaAmount).coerceAtLeast(0),
+                lastUpdatedMillis = nowMillis
+            )
+        }
 
         fun computeSyncedFamilyTimeData(
             appLimitsManager: AppLimitsManager,

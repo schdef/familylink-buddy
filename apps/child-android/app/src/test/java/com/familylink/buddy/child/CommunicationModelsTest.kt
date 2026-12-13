@@ -1,8 +1,10 @@
 package com.familylink.buddy.child
 
+import com.familylink.buddy.child.data.AppOpeningRecord
 import com.familylink.buddy.child.data.CallRecord
 import com.familylink.buddy.child.data.CallType
 import com.familylink.buddy.child.data.ChatMessageRecord
+import com.familylink.buddy.child.data.FamilyChatMessage
 import com.familylink.buddy.child.data.parseCallRecords
 import com.familylink.buddy.child.data.parseChatMessageRecords
 import com.familylink.buddy.child.data.toJsonArray
@@ -215,5 +217,92 @@ class CommunicationModelsTest {
         val emptyArray = emptyList<ChatMessageRecord>().toJsonArray()
         assertEquals(0, emptyArray.length())
         assertTrue(parseChatMessageRecords(emptyArray).isEmpty())
+    }
+
+    @Test
+    fun testAppOpeningRecordSerializationAndLabelAlias() {
+        val record = AppOpeningRecord(
+            id = "app_1",
+            packageName = "com.roblox.client",
+            appLabel = "Roblox",
+            timestamp = 1731600000000L
+        )
+        val json = record.toJson()
+        assertEquals("app_1", json.getString("id"))
+        assertEquals("com.roblox.client", json.getString("packageName"))
+        assertEquals("Roblox", json.getString("label"))
+        assertEquals(1731600000000L, json.getLong("timestamp"))
+
+        val roundtrip = AppOpeningRecord.fromJson(json)
+        assertEquals(record, roundtrip)
+
+        // Fallback to "appLabel" when "label" is absent
+        val aliasJson = JSONObject()
+            .put("id", "app_2")
+            .put("packageName", "com.mojang.minecraftpe")
+            .put("appLabel", "Minecraft")
+            .put("timestamp", 1731600001000L)
+        val parsedAlias = AppOpeningRecord.fromJson(aliasJson)
+        assertEquals("Minecraft", parsedAlias.appLabel)
+
+        val listArray = listOf(record, parsedAlias).toJsonArray()
+        assertEquals(2, listArray.length())
+        assertEquals("Roblox", listArray.getJSONObject(0).getString("label"))
+    }
+
+    @Test
+    fun testParseCallAndChatRecordsSkipNonObjectEntries() {
+        val mixedCalls = JSONArray()
+            .put("not-an-object")
+            .put(42)
+            .put(JSONObject.NULL)
+            .put(CallRecord(id = "c1", phoneNumber = "123", callType = CallType.INCOMING, timestamp = 100L).toJson())
+        val parsedCalls = parseCallRecords(mixedCalls)
+        assertEquals(1, parsedCalls.size)
+        assertEquals("c1", parsedCalls[0].id)
+
+        val mixedChats = JSONArray()
+            .put("bad")
+            .put(true)
+            .put(ChatMessageRecord(id = "m1", appPackage = "pkg", appName = "App", senderOrChat = "Mom", text = "Hi", isOutgoing = false, timestamp = 200L).toJson())
+        val parsedChats = parseChatMessageRecords(mixedChats)
+        assertEquals(1, parsedChats.size)
+        assertEquals("m1", parsedChats[0].id)
+    }
+
+    @Test
+    fun testFamilyChatMessageFromJsonAndWaveformHelpers() {
+        val parsed = FamilyChatMessage.fromJson(
+            JSONObject()
+                .put("id", "../evil/msg_1")
+                .put("sender", " PARENT ")
+                .put("type", " VOICE ")
+                .put("text", "Voice note")
+                .put("audioFileName", "msg_1.m4a")
+                .put("durationMs", -100L)
+                .put("waveform", JSONArray(listOf(-5, 25, 150)))
+                .put("timestamp", 1731700000000L)
+        )
+        assertEquals("evilmsg_1", parsed.id)
+        assertEquals("parent", parsed.sender)
+        assertEquals("voice", parsed.type)
+        assertEquals("Voice note", parsed.text)
+        assertEquals("msg_1.m4a", parsed.audioFileName)
+        assertEquals(0L, parsed.durationMs)
+        assertEquals(listOf(0, 25, 100), parsed.waveform)
+        assertEquals(1731700000000L, parsed.timestamp)
+        assertEquals("[0,25,100]", parsed.waveformJsonString())
+
+        // Missing id generates non-blank UUID
+        val generatedIdMsg = FamilyChatMessage.fromJson(JSONObject().put("sender", "child").put("type", "text"))
+        assertTrue(generatedIdMsg.id.isNotBlank())
+        assertTrue(generatedIdMsg.waveform.isEmpty())
+        assertEquals("[]", generatedIdMsg.waveformJsonString())
+
+        // parseWaveformJson edges
+        assertTrue(FamilyChatMessage.parseWaveformJson(null).isEmpty())
+        assertTrue(FamilyChatMessage.parseWaveformJson("   ").isEmpty())
+        assertTrue(FamilyChatMessage.parseWaveformJson("{not-an-array").isEmpty())
+        assertEquals(listOf(0, 42, 100), FamilyChatMessage.parseWaveformJson("[-10, 42, 999]"))
     }
 }

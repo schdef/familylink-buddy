@@ -6,11 +6,13 @@ import com.familylink.buddy.child.data.TimeBankTransaction
 import com.familylink.buddy.child.data.BonusTask
 import com.familylink.buddy.child.data.RewardItem
 import com.familylink.buddy.child.data.RewardClaim
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.util.Calendar
 
 class TimeBankDataTest {
 
@@ -169,5 +171,87 @@ class TimeBankDataTest {
         assertFalse(TimeBankState(isEnabled = true, isChildVisible = false, balance = 20).shouldShowToChild)
         assertFalse(TimeBankState(isEnabled = false, isChildVisible = true, balance = 20).shouldShowToChild)
         assertTrue(TimeBankState(isEnabled = true, isChildVisible = true, balance = 0).shouldShowToChild)
+    }
+
+    @Test
+    fun testTransactionFromJsonDeserializeEdgesAndApplyAdjustmentFallbacksTruncation() {
+        // fromJsonObject defaults & categoryId blank/null handling
+        val minimal = TimeBankTransaction.fromJsonObject(JSONObject())
+        assertEquals("", minimal.id)
+        assertEquals(0L, minimal.timestamp)
+        assertEquals("MANUAL_AWARD", minimal.type)
+        assertEquals(0, minimal.amount)
+        assertEquals("⏳", minimal.emoji)
+        assertNull(minimal.categoryId)
+
+        val nullCat = TimeBankTransaction.fromJsonObject(
+            JSONObject().put("id", "t1").put("categoryId", JSONObject.NULL)
+        )
+        assertNull(nullCat.categoryId)
+
+        val blankCat = TimeBankTransaction.fromJsonObject(
+            JSONObject().put("id", "t2").put("categoryId", "   ")
+        )
+        assertNull(blankCat.categoryId)
+
+        // deserializeList edge inputs
+        assertTrue(TimeBankTransaction.deserializeList("").isEmpty())
+        assertTrue(TimeBankTransaction.deserializeList("   ").isEmpty())
+        assertTrue(TimeBankTransaction.deserializeList("[]").isEmpty())
+        assertTrue(TimeBankTransaction.deserializeList("{invalid-json").isEmpty())
+
+        // applyAdjustment blank description/emoji fallbacks & blank categoryId
+        val (_, posTxs) = TimeBankHelper.applyAdjustment(
+            currentState = TimeBankState(),
+            currentTransactions = emptyList(),
+            amount = 10,
+            description = "   ",
+            emoji = "",
+            todayDate = "2026-12-13",
+            timestamp = 100L,
+            transactionId = "pos-1",
+            categoryId = "   "
+        )
+        assertEquals("Bonus", posTxs[0].description)
+        assertEquals("⏳", posTxs[0].emoji)
+        assertNull(posTxs[0].categoryId)
+
+        val (_, negTxs) = TimeBankHelper.applyAdjustment(
+            currentState = TimeBankState(balance = 20),
+            currentTransactions = posTxs,
+            amount = -5,
+            description = "",
+            emoji = "  ",
+            todayDate = "2026-12-13",
+            timestamp = 200L,
+            transactionId = "neg-1"
+        )
+        assertEquals("Abzug", negTxs[0].description)
+        assertEquals("⚠️", negTxs[0].emoji)
+
+        // 50-item truncation via MAX_STORED_TRANSACTIONS
+        val existing50 = (1..TimeBankHelper.MAX_STORED_TRANSACTIONS).map { idx ->
+            TimeBankTransaction(id = "old-$idx", amount = 1, date = "2026-12-13")
+        }
+        val (_, truncated) = TimeBankHelper.applyAdjustment(
+            currentState = TimeBankState(balance = 50),
+            currentTransactions = existing50,
+            amount = 5,
+            description = "Newest",
+            emoji = "⭐",
+            todayDate = "2026-12-13",
+            timestamp = 300L,
+            transactionId = "newest"
+        )
+        assertEquals(TimeBankHelper.MAX_STORED_TRANSACTIONS, truncated.size)
+        assertEquals("newest", truncated.first().id)
+        assertEquals("old-49", truncated.last().id)
+
+        // currentDateString formatting
+        val cal = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 5, 14, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        assertEquals("2026-12-05", TimeBankHelper.currentDateString(cal.timeInMillis))
     }
 }

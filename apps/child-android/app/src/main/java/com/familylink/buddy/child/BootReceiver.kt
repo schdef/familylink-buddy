@@ -17,6 +17,24 @@ import com.familylink.buddy.child.service.WidgetUpdateService
 class BootReceiver : BroadcastReceiver() {
     companion object {
         private const val TAG = "BootReceiver"
+        internal const val ACTION_QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
+
+        /**
+         * Returns true if [action] should trigger background service and accessibility recovery.
+         */
+        fun isSupportedAction(action: String?): Boolean {
+            return action == Intent.ACTION_BOOT_COMPLETED ||
+                action == ACTION_QUICKBOOT_POWERON ||
+                action == Intent.ACTION_MY_PACKAGE_REPLACED
+        }
+
+        /**
+         * Returns true if [action] indicates the app package was replaced and stale install
+         * sessions/notifications should be cleared.
+         */
+        fun shouldResetInstallSessions(action: String?): Boolean {
+            return action == Intent.ACTION_MY_PACKAGE_REPLACED
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -24,11 +42,8 @@ class BootReceiver : BroadcastReceiver() {
         Log.i(TAG, "Received broadcast action: $action")
         val appContext = context.applicationContext ?: context
 
-        if (action == Intent.ACTION_BOOT_COMPLETED ||
-            action == "android.intent.action.QUICKBOOT_POWERON" ||
-            action == Intent.ACTION_MY_PACKAGE_REPLACED
-        ) {
-            if (action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+        if (isSupportedAction(action)) {
+            if (shouldResetInstallSessions(action)) {
                 PackageInstallerHelper.cancelInstallConfirmationNotification(appContext)
                 PackageInstallerHelper.clearAllActiveSessions(appContext)
             }

@@ -51,31 +51,14 @@ object UpdateManager {
     }
 
     /**
-     * Queries GitHub Releases API for the latest release.
+     * Parses a GitHub Releases JSON payload into a [ReleaseInfo] relative to [currentVersion],
+     * returning `null` if the payload is malformed JSON.
      */
-    suspend fun checkLatestRelease(
-        apiUrl: String = GITHUB_RELEASES_API_URL,
+    fun parseReleaseInfo(
+        jsonString: String,
         currentVersion: String = BuildConfig.VERSION_NAME
-    ): ReleaseInfo? = withContext(Dispatchers.IO) {
-        try {
-            val url = URL(apiUrl)
-            val connection = url.openConnection() as HttpURLConnection
-            connection.requestMethod = "GET"
-            connection.setRequestProperty("User-Agent", "FamilyLinkBuddy-Child")
-            connection.setRequestProperty("Accept", "application/vnd.github.v3+json")
-            connection.connectTimeout = 8000
-            connection.readTimeout = 8000
-
-            val responseCode = connection.responseCode
-            if (responseCode != HttpURLConnection.HTTP_OK) {
-                Log.w(TAG, "GitHub API returned status $responseCode")
-                connection.disconnect()
-                return@withContext null
-            }
-
-            val jsonString = connection.inputStream.bufferedReader().use { it.readText() }
-            connection.disconnect()
-
+    ): ReleaseInfo? {
+        return try {
             val json = JSONObject(jsonString)
             val tagName = json.optString("tag_name", "")
             val name = json.optString("name", tagName)
@@ -101,13 +84,55 @@ object UpdateManager {
             }
 
             val isNewer = isVersionNewer(tagName, currentVersion)
-            return@withContext ReleaseInfo(
+            ReleaseInfo(
                 tagName = tagName,
                 name = name,
                 body = body,
                 downloadUrl = downloadUrl,
                 isNewer = isNewer
             )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Returns true if [code] is an HTTP redirect status code (301, 302, 307, 308).
+     */
+    fun isRedirectStatusCode(code: Int): Boolean {
+        return code == HttpURLConnection.HTTP_MOVED_PERM ||
+            code == HttpURLConnection.HTTP_MOVED_TEMP ||
+            code == 307 ||
+            code == 308
+    }
+
+    /**
+     * Queries GitHub Releases API for the latest release.
+     */
+    suspend fun checkLatestRelease(
+        apiUrl: String = GITHUB_RELEASES_API_URL,
+        currentVersion: String = BuildConfig.VERSION_NAME
+    ): ReleaseInfo? = withContext(Dispatchers.IO) {
+        try {
+            val url = URL(apiUrl)
+            val connection = url.openConnection() as HttpURLConnection
+            connection.requestMethod = "GET"
+            connection.setRequestProperty("User-Agent", "FamilyLinkBuddy-Child")
+            connection.setRequestProperty("Accept", "application/vnd.github.v3+json")
+            connection.connectTimeout = 8000
+            connection.readTimeout = 8000
+
+            val responseCode = connection.responseCode
+            if (responseCode != HttpURLConnection.HTTP_OK) {
+                Log.w(TAG, "GitHub API returned status $responseCode")
+                connection.disconnect()
+                return@withContext null
+            }
+
+            val jsonString = connection.inputStream.bufferedReader().use { it.readText() }
+            connection.disconnect()
+
+            return@withContext parseReleaseInfo(jsonString, currentVersion)
         } catch (e: Exception) {
             Log.e(TAG, "Error checking latest release from GitHub", e)
             null
@@ -153,10 +178,7 @@ object UpdateManager {
                 connection.connect()
 
                 val code = connection.responseCode
-                if (code == HttpURLConnection.HTTP_MOVED_PERM ||
-                    code == HttpURLConnection.HTTP_MOVED_TEMP ||
-                    code == 307 || code == 308
-                ) {
+                if (isRedirectStatusCode(code)) {
                     val location = connection.getHeaderField("Location")
                     connection.disconnect()
                     if (!location.isNullOrBlank()) {

@@ -2,6 +2,8 @@ package com.familylink.buddy.child.service
 
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -19,6 +21,7 @@ import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
 import com.familylink.buddy.child.R
 import com.familylink.buddy.child.data.AccessibilityAutoRecovery
@@ -32,7 +35,10 @@ import com.familylink.buddy.child.data.BedtimeWifiPolicy
 import com.familylink.buddy.child.data.ChatMessageRecord
 import com.familylink.buddy.child.data.CommunicationDatabaseHelper
 import com.familylink.buddy.child.data.FamilyTimeRepository
+import com.familylink.buddy.child.data.ForegroundAppTracker
+import com.familylink.buddy.child.data.ForegroundWindowCandidate
 import com.familylink.buddy.child.data.SwitchClickDecision
+import com.familylink.buddy.child.data.UsageEventSnapshot
 import com.familylink.buddy.child.data.WifiAction
 import com.familylink.buddy.child.data.WifiSwitchNodeMatcher
 import com.familylink.buddy.child.widget.FamilyBuddyWidget
@@ -80,6 +86,9 @@ class WifiAccessibilityHelperService : AccessibilityService() {
             val action = intent?.action ?: return
             if (action == Intent.ACTION_USER_PRESENT || action == Intent.ACTION_SCREEN_ON) {
                 checkAndEnforceBedtimeWifi(forceToggleAttempt = true)
+                if (action == Intent.ACTION_USER_PRESENT) {
+                    tickerHandler.post { checkAndInterceptForeground(applicationContext) }
+                }
             }
         }
     }
@@ -96,6 +105,7 @@ class WifiAccessibilityHelperService : AccessibilityService() {
             AppLimitsManager.getInstance(this)
             startLimitsTicker()
             registerUnlockReceiver()
+            tickerHandler.post { checkAndInterceptForeground(applicationContext) }
             CoroutineScope(Dispatchers.IO).launch {
                 try {
                     val schedule = repository.bedtimeSchedule.first()
@@ -199,13 +209,15 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                     handleMessagingAccessibilityEvent(event, pkg)
                 }
 
-                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || latestPackageName == null) {
+                if (!ForegroundAppTracker.isTransientOverlayPackage(pkg) &&
+                    (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || latestPackageName == null)
+                ) {
                     latestPackageName = pkg
                 }
 
                 // Real-time app opening recording
                 if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-                    if (pkg != "com.android.systemui" &&
+                    if (!ForegroundAppTracker.isTransientOverlayPackage(pkg) &&
                         pkg != packageName &&
                         !isLauncherPackage(this, pkg) &&
                         !com.familylink.buddy.child.data.InstalledAppsManager.isAllowedExcludedApp(this, pkg)
@@ -253,11 +265,28 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                     (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
                         pkg == com.familylink.buddy.child.data.InstalledAppsManager.GOOGLE_SEARCH_PACKAGE)
                 ) {
-                    val interception = checkAndInterceptPackage(pkg)
-                    if (interception is AppInterceptionResult.BlockedBlacklist ||
-                        interception is AppInterceptionResult.BlockedCategoryLimit ||
-                        interception is AppInterceptionResult.BlockedAppLimit) {
-                        return
+                    if (ForegroundAppTracker.isTransientOverlayPackage(pkg)) {
+                        val livePkg = resolveLiveForegroundPackage()
+                        if (!livePkg.isNullOrBlank() && !ForegroundAppTracker.isTransientOverlayPackage(livePkg)) {
+                            val manager = AppLimitsManager.getInstance(this)
+                            if (livePkg == packageName || isLauncherPackage(this, livePkg)) {
+                                checkAndInterceptPackage(livePkg)
+                            } else if (manager.activePackageName != livePkg || manager.activeCategoryId == null) {
+                                val interception = checkAndInterceptPackage(livePkg)
+                                if (interception is AppInterceptionResult.BlockedBlacklist ||
+                                    interception is AppInterceptionResult.BlockedCategoryLimit ||
+                                    interception is AppInterceptionResult.BlockedAppLimit) {
+                                    return
+                                }
+                            }
+                        }
+                    } else {
+                        val interception = checkAndInterceptPackage(pkg)
+                        if (interception is AppInterceptionResult.BlockedBlacklist ||
+                            interception is AppInterceptionResult.BlockedCategoryLimit ||
+                            interception is AppInterceptionResult.BlockedAppLimit) {
+                            return
+                        }
                     }
                 }
             }
@@ -274,7 +303,7 @@ class WifiAccessibilityHelperService : AccessibilityService() {
         if (targetState == TARGET_STATE_NONE) return
 
         // Auto-expire pending requests older than 15 seconds
-        if (System.currentTimeMillis() - pendingRequestTimestamp > 15_000L) {
+        if (isPendingWifiToggleExpired(System.currentTimeMillis(), pendingRequestTimestamp)) {
             Log.w(TAG, "Pending Wi-Fi toggle request timed out; resetting state.")
             pendingTargetState = TARGET_STATE_NONE
             return
@@ -421,8 +450,13 @@ class WifiAccessibilityHelperService : AccessibilityService() {
             }
         }
 
-        // Ignore launcher, our own child app, and System UI
-        if (isLauncherPackage(this, pkg) || pkg == packageName || pkg == "com.android.systemui") {
+        // Do not wipe activeCategoryId when a transient overlay (SystemUI, IME, GMS, permissions) appears
+        if (ForegroundAppTracker.isTransientOverlayPackage(pkg)) {
+            return AppInterceptionResult.None
+        }
+
+        // Ignore launcher and our own child app (pauses active category timer)
+        if (isLauncherPackage(this, pkg) || pkg == packageName) {
             AppLimitsManager.getInstance(this).onSystemOrLauncherActive(pkg)
             return AppInterceptionResult.None
         }
@@ -472,7 +506,7 @@ class WifiAccessibilityHelperService : AccessibilityService() {
 
     private fun showInterceptionToast(message: String) {
         val now = System.currentTimeMillis()
-        if (now - lastToastTime < 1500L && lastToastMessage == message) {
+        if (shouldSuppressDuplicateToast(now, lastToastTime, lastToastMessage, message)) {
             return
         }
         lastToastTime = now
@@ -496,14 +530,151 @@ class WifiAccessibilityHelperService : AccessibilityService() {
         tickerHandler.removeCallbacks(tickerRunnable)
     }
 
+    /**
+     * Resolves the live foreground app package using interactive `TYPE_APPLICATION` windows,
+     * `rootInActiveWindow`, and `UsageStatsManager` fallback while filtering out transient overlays.
+     */
+    internal fun resolveLiveForegroundPackage(): String? {
+        val windowCandidates = try {
+            windows?.mapNotNull { window ->
+                if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                    val pkg = try {
+                        window.root?.packageName?.toString()
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    if (!pkg.isNullOrBlank()) {
+                        ForegroundWindowCandidate(
+                            packageName = pkg,
+                            isActive = window.isActive,
+                            isFocused = window.isFocused
+                        )
+                    } else {
+                        null
+                    }
+                } else {
+                    null
+                }
+            } ?: emptyList()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error reading accessibility windows", t)
+            emptyList()
+        }
+
+        val rootWindowPkg = try {
+            rootInActiveWindow?.packageName?.toString()
+        } catch (_: Throwable) {
+            null
+        }
+
+        val isLauncherCheck: (String) -> Boolean = { pkg -> isLauncherPackage(this, pkg) }
+        val fromWindowsOrRoot = ForegroundAppTracker.resolveEffectiveForegroundPackage(
+            windowCandidates = windowCandidates,
+            rootWindowPkg = rootWindowPkg,
+            usageStatsPkg = null,
+            ownPackageName = packageName,
+            isLauncher = isLauncherCheck
+        )
+        if (!fromWindowsOrRoot.isNullOrBlank()) {
+            return fromWindowsOrRoot
+        }
+
+        val usageStatsPkg = resolveForegroundFromUsageStats()
+        return ForegroundAppTracker.resolveEffectiveForegroundPackage(
+            windowCandidates = windowCandidates,
+            rootWindowPkg = rootWindowPkg,
+            usageStatsPkg = usageStatsPkg,
+            ownPackageName = packageName,
+            isLauncher = isLauncherCheck
+        )
+    }
+
+    private fun resolveForegroundFromUsageStats(): String? {
+        return try {
+            val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
+            val now = System.currentTimeMillis()
+            val events = usm.queryEvents(now - 120_000L, now)
+            val snapshots = mutableListOf<UsageEventSnapshot>()
+            val event = UsageEvents.Event()
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                val pkg = event.packageName
+                if (!pkg.isNullOrBlank() &&
+                    (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
+                        event.eventType == UsageEvents.Event.ACTIVITY_PAUSED ||
+                        event.eventType == UsageEvents.Event.ACTIVITY_STOPPED)
+                ) {
+                    snapshots.add(UsageEventSnapshot(pkg, event.eventType, event.timeStamp))
+                }
+            }
+            val fromEvents = ForegroundAppTracker.extractLatestForegroundFromUsageEvents(
+                events = snapshots,
+                ownPackageName = packageName,
+                isLauncher = { isLauncherPackage(this, it) }
+            )
+            if (!fromEvents.isNullOrBlank()) return fromEvents
+
+            val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_BEST, now - 15_000L, now)
+            stats?.filter {
+                val pkg = it.packageName
+                !pkg.isNullOrBlank() &&
+                    it.lastTimeUsed > 0L &&
+                    !ForegroundAppTracker.isTransientOverlayPackage(pkg)
+            }?.maxByOrNull { it.lastTimeUsed }?.packageName
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed resolving foreground package from UsageStatsManager", t)
+            null
+        }
+    }
+
+    private fun persistAppLimits(manager: AppLimitsManager) {
+        try {
+            val prefs = getSharedPreferences(AppLimitsManager.PREFS_NAME, Context.MODE_PRIVATE)
+            manager.saveToPreferences(prefs)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error during periodic limits persistence", e)
+        }
+    }
+
+    private fun syncRepositoryAndWidget(manager: AppLimitsManager) {
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                FamilyTimeRepository(applicationContext).syncFamilyTimeFromAppLimits(manager)
+                FamilyBuddyWidget().updateAll(applicationContext)
+            } catch (e: Exception) {
+                Log.w(TAG, "Error syncing FamilyTimeRepository / widget on tick", e)
+            }
+        }
+    }
+
     private fun onLimitsTimerTick() {
         try {
             tickerCounter++
             val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
             val isInteractive = powerManager?.isInteractive ?: true
             val manager = AppLimitsManager.getInstance(this)
-            val activeCatBeforeTick = manager.activeCategoryId
 
+            if (isInteractive) {
+                val resolvedPkg = resolveLiveForegroundPackage()
+                if (!resolvedPkg.isNullOrBlank()) {
+                    if (!ForegroundAppTracker.isTransientOverlayPackage(resolvedPkg)) {
+                        latestPackageName = resolvedPkg
+                    }
+                    if (resolvedPkg != manager.activePackageName || manager.activeCategoryId == null) {
+                        val preInterception = checkAndInterceptPackage(resolvedPkg)
+                        if (preInterception is AppInterceptionResult.BlockedBlacklist ||
+                            preInterception is AppInterceptionResult.BlockedAppLimit ||
+                            preInterception is AppInterceptionResult.BlockedCategoryLimit
+                        ) {
+                            persistAppLimits(manager)
+                            syncRepositoryAndWidget(manager)
+                            return
+                        }
+                    }
+                }
+            }
+
+            val activeCatBeforeTick = manager.activeCategoryId
             val result = manager.onTick(isInteractive)
             val hitLimit = result is AppInterceptionResult.BlockedAppLimit ||
                 result is AppInterceptionResult.BlockedCategoryLimit
@@ -522,28 +693,14 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                 else -> {}
             }
 
-            if (hitLimit || tickerCounter % 30 == 0L) {
-                try {
-                    val prefs = getSharedPreferences(AppLimitsManager.PREFS_NAME, Context.MODE_PRIVATE)
-                    manager.saveToPreferences(prefs)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error during periodic limits persistence", e)
-                }
+            if (hitLimit || tickerCounter % 15L == 0L) {
+                persistAppLimits(manager)
             }
 
             val catToSync = manager.activeCategoryId ?: activeCatBeforeTick
-            val crossedMinuteBoundary = catToSync != null &&
-                isInteractive &&
-                (manager.getCategoryUsageSeconds(catToSync) % 60L == 0L)
-            if (hitLimit || crossedMinuteBoundary) {
-                CoroutineScope(Dispatchers.IO).launch {
-                    try {
-                        FamilyTimeRepository(applicationContext).syncFamilyTimeFromAppLimits(manager)
-                        FamilyBuddyWidget().updateAll(applicationContext)
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Error syncing FamilyTimeRepository / widget on tick", e)
-                    }
-                }
+            val catUsageSeconds = catToSync?.let { manager.getCategoryUsageSeconds(it) } ?: 0L
+            if (shouldSyncOnLimitsTick(hitLimit, catToSync, isInteractive, catUsageSeconds, tickerCounter)) {
+                syncRepositoryAndWidget(manager)
             }
 
             if (tickerCounter % 15L == 0L) {
@@ -649,17 +806,13 @@ class WifiAccessibilityHelperService : AccessibilityService() {
     }
 
     private fun isSendAction(event: AccessibilityEvent): Boolean {
-        if (event.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED) return false
-        val desc = event.contentDescription?.toString()?.lowercase() ?: ""
-        val text = event.text.joinToString(" ").lowercase()
-        val isSendDesc = desc.contains("send") || desc.contains("senden") || text.contains("send") || text.contains("senden")
-        if (isSendDesc) return true
-
         val source = try { event.source } catch (_: Exception) { null }
-        val resId = source?.viewIdResourceName?.lowercase() ?: ""
-        if (resId.contains("send")) return true
-
-        return false
+        return isSendActionFields(
+            eventType = event.eventType,
+            contentDescription = event.contentDescription?.toString(),
+            eventTexts = event.text.map { it.toString() },
+            viewIdResourceName = source?.viewIdResourceName
+        )
     }
 
     private fun findConversationTitle(root: AccessibilityNodeInfo?): String? {
@@ -700,12 +853,85 @@ class WifiAccessibilityHelperService : AccessibilityService() {
 
         fun unlockAntiTamper(durationMillis: Long = 3 * 60 * 1000L) {
             parentUnlockExpiryTime = System.currentTimeMillis() + durationMillis
-            Log.i(TAG, "Anti-tamper temporarily unlocked for ${durationMillis / 1000}s")
+            try {
+                Log.i(TAG, "Anti-tamper temporarily unlocked for ${durationMillis / 1000}s")
+            } catch (_: Throwable) {
+            }
         }
 
         fun lockAntiTamper() {
             parentUnlockExpiryTime = 0L
-            Log.i(TAG, "Anti-tamper locked")
+            try {
+                Log.i(TAG, "Anti-tamper locked")
+            } catch (_: Throwable) {
+            }
+        }
+
+        internal const val TOAST_DEDUP_WINDOW_MS = 1500L
+        internal const val PENDING_WIFI_TOGGLE_TIMEOUT_MS = 15_000L
+
+        internal fun isSendActionFields(
+            eventType: Int,
+            contentDescription: String?,
+            eventTexts: List<String>,
+            viewIdResourceName: String?
+        ): Boolean {
+            if (eventType != AccessibilityEvent.TYPE_VIEW_CLICKED) return false
+            val desc = contentDescription?.lowercase() ?: ""
+            val text = eventTexts.joinToString(" ").lowercase()
+            val isSendDesc = desc.contains("send") || desc.contains("senden") ||
+                text.contains("send") || text.contains("senden")
+            if (isSendDesc) return true
+
+            val resId = viewIdResourceName?.lowercase() ?: ""
+            return resId.contains("send")
+        }
+
+        internal fun isLauncherPackageName(
+            packageName: String,
+            resolvedHomePackageName: String? = null
+        ): Boolean {
+            if (packageName.isBlank()) return false
+            if (packageName == com.familylink.buddy.child.data.InstalledAppsManager.GOOGLE_SEARCH_PACKAGE) {
+                return false
+            }
+            if (packageName.contains("launcher", ignoreCase = true) ||
+                packageName.contains("nexuslauncher", ignoreCase = true) ||
+                packageName.contains("trebuchet", ignoreCase = true) ||
+                packageName.contains("quickstep", ignoreCase = true)
+            ) {
+                return true
+            }
+            return resolvedHomePackageName == packageName
+        }
+
+        internal fun shouldSyncOnLimitsTick(
+            hitLimit: Boolean,
+            activeCategoryId: String?,
+            isInteractive: Boolean,
+            categoryUsageSeconds: Long,
+            tickerCounter: Long
+        ): Boolean {
+            val crossedMinuteBoundary = activeCategoryId != null &&
+                isInteractive &&
+                (categoryUsageSeconds % 60L == 0L)
+            return hitLimit || crossedMinuteBoundary || (activeCategoryId != null && tickerCounter % 30L == 0L)
+        }
+
+        internal fun shouldSuppressDuplicateToast(
+            nowMs: Long,
+            lastToastTimeMs: Long,
+            lastToastMessage: String?,
+            newMessage: String
+        ): Boolean {
+            return (nowMs - lastToastTimeMs) < TOAST_DEDUP_WINDOW_MS && lastToastMessage == newMessage
+        }
+
+        internal fun isPendingWifiToggleExpired(
+            nowMs: Long,
+            pendingRequestTimestampMs: Long
+        ): Boolean {
+            return (nowMs - pendingRequestTimestampMs) > PENDING_WIFI_TOGGLE_TIMEOUT_MS
         }
 
         fun updateAppRules(context: Context, rules: AppRules) {
@@ -725,7 +951,8 @@ class WifiAccessibilityHelperService : AccessibilityService() {
         fun checkAndInterceptForeground(@Suppress("UNUSED_PARAMETER") context: Context? = null) {
             val service = instance
             if (service != null) {
-                val currentPkg = latestPackageName ?: service.rootInActiveWindow?.packageName?.toString()
+                val currentPkg = service.resolveLiveForegroundPackage()
+                    ?: latestPackageName?.takeUnless { ForegroundAppTracker.isTransientOverlayPackage(it) }
                 if (!currentPkg.isNullOrBlank()) {
                     service.checkAndInterceptPackage(currentPkg)
                 }
@@ -776,9 +1003,14 @@ class WifiAccessibilityHelperService : AccessibilityService() {
          */
         fun getForegroundAppInfo(context: Context): Pair<String, String> {
             val service = instance
-            val rawPackage = service?.rootInActiveWindow?.packageName?.toString()
+            val rawPackage = service?.resolveLiveForegroundPackage()
                 ?.takeIf { it.isNotBlank() }
-                ?: latestPackageName
+                ?: service?.rootInActiveWindow?.packageName?.toString()?.takeIf {
+                    it.isNotBlank() && !ForegroundAppTracker.isTransientOverlayPackage(it)
+                }
+                ?: latestPackageName?.takeIf {
+                    it.isNotBlank() && !ForegroundAppTracker.isTransientOverlayPackage(it)
+                }
                 ?: context.packageName
 
             val pm = context.packageManager
@@ -819,13 +1051,10 @@ class WifiAccessibilityHelperService : AccessibilityService() {
             if (packageName == com.familylink.buddy.child.data.InstalledAppsManager.GOOGLE_SEARCH_PACKAGE) {
                 return false
             }
-            if (packageName.contains("launcher", ignoreCase = true) ||
-                packageName.contains("nexuslauncher", ignoreCase = true) ||
-                packageName.contains("trebuchet", ignoreCase = true) ||
-                packageName.contains("quickstep", ignoreCase = true)) {
+            if (isLauncherPackageName(packageName)) {
                 return true
             }
-            return try {
+            val resolvedHome = try {
                 val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                 val resolveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     context.packageManager.resolveActivity(
@@ -836,10 +1065,11 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                     @Suppress("DEPRECATION")
                     context.packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
                 }
-                resolveInfo?.activityInfo?.packageName == packageName
+                resolveInfo?.activityInfo?.packageName
             } catch (e: Exception) {
-                false
+                null
             }
+            return isLauncherPackageName(packageName, resolvedHome)
         }
 
         /**

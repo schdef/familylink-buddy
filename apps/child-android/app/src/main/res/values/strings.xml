@@ -10,7 +10,8 @@
     <string name="widget_no_limits">No active app limits</string>
     <string name="widget_app_remaining">%1$dm remaining</string>
     <string name="widget_app_unlimited">Unlimited (%1$dm)</string>
-    <string name="widget_talk_action">🎙️ Talk</string>
+    <string name="widget_talk_action">💬 Chat</string>
+    <string name="widget_talk_action_unread">💬 Chat (%1$d)</string>
     <string name="widget_coins_balance">⏳ %1$d Coins</string>
     <string name="widget_tap_to_open">Tap to open! 🎮</string>
     <string name="widget_pool_breakdown">Base %1$dm %2$s = %3$dm</string>
@@ -55,7 +56,7 @@
     <string name="btn_sub_time">-15 min</string>
     <string name="btn_mock_alert">Mock 3 min Alert</string>
     <string name="btn_mock_rocket">Mock Rocket Start</string>
-    <string name="btn_mock_comms">Mock Walkie-Talkie Call 🎙️</string>
+    <string name="btn_mock_comms">Test Chat Notification 💬</string>
     <string name="btn_reset_data">Reset Mock Data</string>
     <string name="main_sync_title">Real-Time Widget Sync</string>
     <string name="main_sync_desc">Uses background ForegroundService</string>
@@ -97,11 +98,11 @@
     <string name="time_bank_no_rewards">No rewards available.</string>
     <string name="time_bank_coins_cost">%1$d Coins</string>
 
-    <!-- Walkie-Talkie Strings -->
-    <string name="walkie_talkie_title">📡 Walkie-Talkie</string>
-    <string name="walkie_talkie_desc">Send or receive voice messages with your parents here.</string>
-    <string name="walkie_talkie_btn">Open Walkie-Talkie 🎙️</string>
-    <string name="comms_overlay_title">Walkie-Talkie</string>
+    <!-- Chat Strings -->
+    <string name="walkie_talkie_title">💬 Chat</string>
+    <string name="walkie_talkie_desc">Send text or voice messages with your parents here.</string>
+    <string name="walkie_talkie_btn">Open Chat 💬</string>
+    <string name="comms_overlay_title">Chat</string>
     <string name="comms_overlay_connecting">Connecting...</string>
     <string name="comms_overlay_listening">Parent is talking...</string>
     <string name="comms_overlay_recording">You are talking...</string>
@@ -138,6 +139,15 @@
     <string name="comms_mic_permission_denied">Microphone permission is needed to record voice messages.</string>
     <string name="comms_recording_failed">Could not start voice recording.</string>
     <string name="comms_audio_missing">Audio file is not available.</string>
+    <string name="comms_unread_badge">%1$d unread</string>
+    <string name="comms_edited_label">edited</string>
+    <string name="comms_btn_edit_desc">Edit message</string>
+    <string name="comms_btn_react_desc">React to message</string>
+    <string name="comms_edit_dialog_title">Edit message</string>
+    <string name="comms_edit_dialog_save">Save</string>
+    <string name="comms_action_react">React</string>
+    <string name="comms_action_edit">Edit</string>
+    <string name="comms_action_delete">Delete</string>
 
     <!-- Accessibility Service Strings -->
     <string name="accessibility_service_desc">Allows automated toggling of the Wi-Fi switch during bedtime</string>

@@ -58,6 +58,158 @@ class WidgetUpdateService : Service() {
         const val ACTION_STOP = "ACTION_STOP"
         const val ACTION_MOCK_ROCKET = "ACTION_MOCK_ROCKET"
         const val ACTION_COIN_AWARD = "com.familylink.buddy.child.ACTION_COIN_AWARD"
+
+        internal val DEFAULT_SYSTEM_PACKAGES = setOf(
+            "com.android.systemui",
+            "com.android.launcher",
+            "com.android.launcher3",
+            "com.google.android.apps.nexuslauncher",
+            "com.sec.android.app.launcher",   // Samsung
+            "com.miui.home",                   // Xiaomi
+            "com.huawei.android.launcher"      // Huawei
+        )
+
+        internal data class OverlayLockEvaluation(
+            val shouldShow: Boolean,
+            val foregroundLockedApp: AppUsage?,
+            val overlaySecondsRemaining: Int
+        )
+
+        internal fun evaluateOverlayLockState(
+            data: FamilyTimeData,
+            foregroundPkg: String?,
+            hasConfiguredCategoryLimits: Boolean,
+            isOverlayShown: Boolean,
+            previousLockedAppPackage: String?,
+            currentOverlaySecondsRemaining: Int
+        ): OverlayLockEvaluation {
+            val remaining = data.totalRemainingMinutes
+
+            val fgLockedApp = if (foregroundPkg != null) {
+                data.appUsages.firstOrNull {
+                    val effectiveLeft = minOf(it.remainingMinutes, remaining.coerceAtLeast(0))
+                    it.packageName == foregroundPkg && (it.remainingMinutes <= 0 || effectiveLeft <= 0)
+                }
+            } else {
+                null
+            }
+
+            val fgGoingToLockApp = if (foregroundPkg != null && fgLockedApp == null) {
+                data.appUsages.firstOrNull {
+                    val effectiveLeft = minOf(it.remainingMinutes, remaining.coerceAtLeast(0))
+                    it.packageName == foregroundPkg &&
+                        effectiveLeft <= 3 &&
+                        effectiveLeft > 0 &&
+                        (it.limitMinutes < 1440 || remaining <= 3)
+                }
+            } else {
+                null
+            }
+
+            val hasConfiguredLimits = data.totalLimitMinutes > 0 ||
+                hasConfiguredCategoryLimits ||
+                data.appUsages.any { it.limitMinutes < 1440 }
+
+            val shouldShow = hasConfiguredLimits &&
+                ((remaining <= 0) || (remaining <= 3 && remaining > 0) || (fgLockedApp != null) || (fgGoingToLockApp != null))
+
+            if (!shouldShow) {
+                return OverlayLockEvaluation(
+                    shouldShow = false,
+                    foregroundLockedApp = null,
+                    overlaySecondsRemaining = currentOverlaySecondsRemaining
+                )
+            }
+
+            return when {
+                fgLockedApp != null -> OverlayLockEvaluation(
+                    shouldShow = true,
+                    foregroundLockedApp = fgLockedApp,
+                    overlaySecondsRemaining = 0
+                )
+                remaining <= 0 -> OverlayLockEvaluation(
+                    shouldShow = true,
+                    foregroundLockedApp = null,
+                    overlaySecondsRemaining = 0
+                )
+                fgGoingToLockApp != null -> {
+                    val effectiveLeftMin = minOf(fgGoingToLockApp.remainingMinutes, remaining.coerceAtLeast(0))
+                    val nextSecs = if (!isOverlayShown || previousLockedAppPackage != fgGoingToLockApp.packageName) {
+                        effectiveLeftMin * 60
+                    } else {
+                        currentOverlaySecondsRemaining
+                    }
+                    OverlayLockEvaluation(
+                        shouldShow = true,
+                        foregroundLockedApp = fgGoingToLockApp,
+                        overlaySecondsRemaining = nextSecs
+                    )
+                }
+                else -> {
+                    val nextSecs = if (!isOverlayShown) {
+                        remaining * 60
+                    } else {
+                        currentOverlaySecondsRemaining
+                    }
+                    OverlayLockEvaluation(
+                        shouldShow = true,
+                        foregroundLockedApp = null,
+                        overlaySecondsRemaining = nextSecs
+                    )
+                }
+            }
+        }
+
+        internal fun getPresetDimensions(preset: Int, density: Float): Pair<Int, Int> {
+            val widthDp = when (preset) {
+                0 -> 160
+                2 -> 320
+                else -> 240
+            }
+            val heightDp = when (preset) {
+                0 -> 80
+                2 -> 160
+                else -> 120
+            }
+            return Pair((widthDp * density).toInt(), (heightDp * density).toInt())
+        }
+
+        internal fun nextSizePreset(current: Int): Int = (current + 1) % 3
+
+        internal fun parseDirectAppUsagesJson(jsonStr: String): List<AppUsage> {
+            val appUsages = mutableListOf<AppUsage>()
+            try {
+                val jsonArray = org.json.JSONArray(jsonStr)
+                for (i in 0 until jsonArray.length()) {
+                    val obj = jsonArray.getJSONObject(i)
+                    appUsages.add(
+                        AppUsage(
+                            packageName = obj.getString("packageName"),
+                            appName = obj.getString("appName"),
+                            usedMinutes = obj.getInt("usedMinutes"),
+                            limitMinutes = obj.getInt("limitMinutes")
+                        )
+                    )
+                }
+            } catch (_: Exception) {
+            }
+            return appUsages
+        }
+
+        internal fun selectForegroundPackage(
+            usageCandidates: List<Pair<String, Long>>,
+            ownPackageName: String,
+            homePackageName: String
+        ): String? {
+            return usageCandidates
+                .filter { (pkg, _) ->
+                    pkg !in DEFAULT_SYSTEM_PACKAGES &&
+                        pkg != ownPackageName &&
+                        pkg != homePackageName
+                }
+                .maxByOrNull { (_, lastTimeUsed) -> lastTimeUsed }
+                ?.first
+        }
     }
 
     private val serviceScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
@@ -290,81 +442,29 @@ class WidgetUpdateService : Service() {
         val stats = usageStatsManager.queryUsageStats(
             UsageStatsManager.INTERVAL_BEST, time - 10_000, time)
         
-        // Erweiterter Filter für System-Packages
-        val systemPackages = setOf(
-            "com.android.systemui",
-            "com.android.launcher",
-            "com.android.launcher3", 
-            "com.google.android.apps.nexuslauncher",
-            "com.sec.android.app.launcher",   // Samsung
-            "com.miui.home",                   // Xiaomi
-            "com.huawei.android.launcher",     // Huawei
-            packageName                        // eigene App
-        )
         val homePkg = getHomePackageName()
-        
-        return stats
-            ?.filter { it.packageName !in systemPackages && it.packageName != homePkg }
-            ?.maxByOrNull { it.lastTimeUsed }
-            ?.packageName
+        val candidates = stats?.map { it.packageName to it.lastTimeUsed } ?: emptyList()
+        return selectForegroundPackage(candidates, packageName, homePkg)
     }
 
     private fun checkForegroundAndLockState(data: FamilyTimeData) {
-        val remaining = data.totalRemainingMinutes
         val foregroundPkg = getForegroundPackageName()
+        val hasCategories = AppLimitsManager.getInstance(applicationContext).getRules().categories.isNotEmpty()
+        val previousAppPkg = foregroundLockedApp?.packageName
+        val previousRemaining = overlaySecondsRemaining
 
-        // Find if foreground app is locked (either by its own per-app cap or by shared pool exhaustion)
-        val fgLockedApp = if (foregroundPkg != null) {
-            data.appUsages.firstOrNull {
-                val effectiveLeft = minOf(it.remainingMinutes, remaining.coerceAtLeast(0))
-                it.packageName == foregroundPkg && (it.remainingMinutes <= 0 || effectiveLeft <= 0)
-            }
-        } else {
-            null
-        }
+        val evaluation = evaluateOverlayLockState(
+            data = data,
+            foregroundPkg = foregroundPkg,
+            hasConfiguredCategoryLimits = hasCategories,
+            isOverlayShown = isOverlayShown,
+            previousLockedAppPackage = previousAppPkg,
+            currentOverlaySecondsRemaining = previousRemaining
+        )
 
-        // Find if foreground app is going to be locked (effective remaining minutes <= 3 and > 0)
-        val fgGoingToLockApp = if (foregroundPkg != null && fgLockedApp == null) {
-            data.appUsages.firstOrNull {
-                val effectiveLeft = minOf(it.remainingMinutes, remaining.coerceAtLeast(0))
-                it.packageName == foregroundPkg &&
-                    effectiveLeft <= 3 &&
-                    effectiveLeft > 0 &&
-                    (it.limitMinutes < 1440 || remaining <= 3)
-            }
-        } else {
-            null
-        }
-
-        val hasConfiguredLimits = data.totalLimitMinutes > 0 ||
-            AppLimitsManager.getInstance(applicationContext).getRules().categories.isNotEmpty() ||
-            data.appUsages.any { it.limitMinutes < 1440 }
-
-        val shouldShow = hasConfiguredLimits &&
-            ((remaining <= 0) || (remaining <= 3 && remaining > 0) || (fgLockedApp != null) || (fgGoingToLockApp != null))
-
-        if (shouldShow) {
-            val previousAppPkg = foregroundLockedApp?.packageName
-            val previousRemaining = overlaySecondsRemaining
-
-            if (fgLockedApp != null) {
-                foregroundLockedApp = fgLockedApp
-                overlaySecondsRemaining = 0
-            } else if (remaining <= 0) {
-                foregroundLockedApp = null
-                overlaySecondsRemaining = 0
-            } else if (fgGoingToLockApp != null) {
-                foregroundLockedApp = fgGoingToLockApp
-                val effectiveLeftMin = minOf(fgGoingToLockApp.remainingMinutes, remaining.coerceAtLeast(0))
-                if (!isOverlayShown || previousAppPkg != fgGoingToLockApp.packageName) {
-                    overlaySecondsRemaining = effectiveLeftMin * 60
-                }
-            } else {
-                foregroundLockedApp = null
-                if (!isOverlayShown) {
-                    overlaySecondsRemaining = remaining * 60
-                }
-            }
+        if (evaluation.shouldShow) {
+            foregroundLockedApp = evaluation.foregroundLockedApp
+            overlaySecondsRemaining = evaluation.overlaySecondsRemaining
 
             if (!isOverlayShown) {
                 overlayTotalSeconds = overlaySecondsRemaining
@@ -521,22 +621,11 @@ class WidgetUpdateService : Service() {
     }
 
     private fun getPresetDimensions(preset: Int): Pair<Int, Int> {
-        val density = resources.displayMetrics.density
-        val widthDp = when (preset) {
-            0 -> 160
-            2 -> 320
-            else -> 240
-        }
-        val heightDp = when (preset) {
-            0 -> 80
-            2 -> 160
-            else -> 120
-        }
-        return Pair((widthDp * density).toInt(), (heightDp * density).toInt())
+        return getPresetDimensions(preset, resources.displayMetrics.density)
     }
 
     private fun cycleSizePreset() {
-        currentSizePreset = (currentSizePreset + 1) % 3
+        currentSizePreset = nextSizePreset(currentSizePreset)
         val (width, height) = getPresetDimensions(currentSizePreset)
         overlayParams?.width = width
         overlayParams?.height = height
@@ -948,23 +1037,7 @@ class WidgetUpdateService : Service() {
     }
 
     private fun updateScreenTimeData(remaining: Int, limit: Int, appUsagesJsonStr: String) {
-        val appUsages = mutableListOf<AppUsage>()
-        try {
-            val jsonArray = org.json.JSONArray(appUsagesJsonStr)
-            for (i in 0 until jsonArray.length()) {
-                val obj = jsonArray.getJSONObject(i)
-                appUsages.add(
-                    AppUsage(
-                        packageName = obj.getString("packageName"),
-                        appName = obj.getString("appName"),
-                        usedMinutes = obj.getInt("usedMinutes"),
-                        limitMinutes = obj.getInt("limitMinutes")
-                    )
-                )
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error parsing appUsages in direct update", e)
-        }
+        val appUsages = parseDirectAppUsagesJson(appUsagesJsonStr)
 
         val updatedData = FamilyTimeData(
             totalRemainingMinutes = remaining,

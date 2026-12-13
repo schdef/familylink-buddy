@@ -1,10 +1,17 @@
 package com.familylink.buddy.child
 
 import android.content.Intent
+import com.familylink.buddy.child.data.AlarmTriggerType
+import com.familylink.buddy.child.data.BedtimeEnforcementState
 import com.familylink.buddy.child.data.BedtimeSchedule
+import com.familylink.buddy.child.data.BedtimeWifiPolicy
+import com.familylink.buddy.child.data.ManualOverrideMode
+import com.familylink.buddy.child.data.WifiAction
 import com.familylink.buddy.child.service.BedtimeScheduleReceiver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Calendar
@@ -330,5 +337,221 @@ class BedtimeScheduleLogicTest {
         assertFalse(BedtimeScheduleReceiver.isRescheduleAction(BedtimeScheduleReceiver.ACTION_TRIGGER_WAKEUP))
         assertFalse(BedtimeScheduleReceiver.isRescheduleAction(null))
         assertFalse(BedtimeScheduleReceiver.isRescheduleAction("android.intent.action.SOME_OTHER_ACTION"))
+    }
+
+    @Test
+    fun testSameDayNonOvernightWakeupEqualTimesIsoDaysAndMalformedParsing() {
+        // Equal bedtime & wakeup -> isOvernight == true
+        val equalTimes = BedtimeSchedule(
+            isEnabled = true,
+            bedtimeHour = 21,
+            bedtimeMinute = 0,
+            wakeupHour = 21,
+            wakeupMinute = 0
+        )
+        assertTrue(equalTimes.isOvernight)
+
+        // Same-day non-overnight getNextWakeupMillis
+        val sameDay = BedtimeSchedule(
+            isEnabled = true,
+            bedtimeHour = 13,
+            bedtimeMinute = 0,
+            wakeupHour = 15,
+            wakeupMinute = 30,
+            activeDays = listOf(1, 3) // Mon, Wed
+        )
+        assertFalse(sameDay.isOvernight)
+
+        // Monday 14:00 -> next wakeup is Monday 15:30
+        val monAfternoon = Calendar.getInstance().apply {
+            set(2026, Calendar.OCTOBER, 19, 14, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val expectedMonWakeup = (monAfternoon.clone() as Calendar).apply {
+            set(Calendar.HOUR_OF_DAY, 15)
+            set(Calendar.MINUTE, 30)
+        }
+        assertEquals(expectedMonWakeup.timeInMillis, sameDay.getNextWakeupMillis(monAfternoon.timeInMillis))
+
+        // Monday 16:00 (after Mon 15:30) -> skips Tue (2) -> Wednesday 15:30
+        val monEvening = (monAfternoon.clone() as Calendar).apply {
+            set(Calendar.HOUR_OF_DAY, 16)
+        }
+        val expectedWedWakeup = (monAfternoon.clone() as Calendar).apply {
+            add(Calendar.DAY_OF_YEAR, 2)
+            set(Calendar.HOUR_OF_DAY, 15)
+            set(Calendar.MINUTE, 30)
+        }
+        assertEquals(expectedWedWakeup.timeInMillis, sameDay.getNextWakeupMillis(monEvening.timeInMillis))
+
+        // isoToCalendarDay(2..5)
+        assertEquals(Calendar.TUESDAY, BedtimeSchedule.isoToCalendarDay(2))
+        assertEquals(Calendar.WEDNESDAY, BedtimeSchedule.isoToCalendarDay(3))
+        assertEquals(Calendar.THURSDAY, BedtimeSchedule.isoToCalendarDay(4))
+        assertEquals(Calendar.FRIDAY, BedtimeSchedule.isoToCalendarDay(5))
+
+        // Malformed fromJson & fromMap fallbacks
+        assertEquals(BedtimeSchedule(), BedtimeSchedule.fromJson(""))
+        assertEquals(BedtimeSchedule(), BedtimeSchedule.fromJson("   "))
+        assertEquals(BedtimeSchedule(), BedtimeSchedule.fromJson("{not-json"))
+        assertEquals(BedtimeSchedule(), BedtimeSchedule.fromJson("""{"activeDays":[]}"""))
+        assertEquals(
+            BedtimeSchedule(),
+            BedtimeSchedule.fromMap(mapOf("activeDays" to listOf("bad", null)))
+        )
+    }
+
+    @Test
+    fun testBedtimeWifiPolicyRemainingBranches() {
+        val schedule = BedtimeSchedule(
+            isEnabled = true,
+            bedtimeHour = 20,
+            bedtimeMinute = 30,
+            wakeupHour = 6,
+            wakeupMinute = 45,
+            activeDays = listOf(1, 2, 3, 4, 5, 6, 7),
+            isCurrentlyBlocked = true
+        )
+        val mondayNight = Calendar.getInstance().apply {
+            set(2026, Calendar.OCTOBER, 19, 22, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val mondayDay = Calendar.getInstance().apply {
+            set(2026, Calendar.OCTOBER, 19, 14, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val tuesdayMorning = Calendar.getInstance().apply {
+            set(2026, Calendar.OCTOBER, 20, 8, 15, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        // 1. evaluateOnScheduleUpdate with canShowWifiPanel = false (disabling & outside window)
+        val disableLocked = BedtimeWifiPolicy.evaluateOnScheduleUpdate(
+            previous = schedule,
+            incoming = schedule.copy(isEnabled = false),
+            currentState = BedtimeEnforcementState(),
+            isWifiCurrentlyOn = false,
+            canShowWifiPanel = false,
+            nowMillis = mondayNight
+        )
+        assertEquals(WifiAction.NONE, disableLocked.wifiAction)
+        assertTrue(disableLocked.updatedSchedule.isCurrentlyBlocked)
+        assertTrue(disableLocked.updatedEnforcementState.pendingWifiRestore)
+        assertTrue(disableLocked.shouldCancelAlarms)
+
+        val outsideLocked = BedtimeWifiPolicy.evaluateOnScheduleUpdate(
+            previous = schedule,
+            incoming = schedule,
+            currentState = BedtimeEnforcementState(),
+            isWifiCurrentlyOn = false,
+            canShowWifiPanel = false,
+            nowMillis = mondayDay
+        )
+        assertEquals(WifiAction.NONE, outsideLocked.wifiAction)
+        assertTrue(outsideLocked.updatedSchedule.isCurrentlyBlocked)
+        assertTrue(outsideLocked.updatedEnforcementState.pendingWifiRestore)
+        assertTrue(outsideLocked.shouldScheduleAlarms)
+
+        // 2. evaluateOnScheduleUpdate preserves MANUAL_BLOCK when disabling or updating outside window
+        val manualState = BedtimeEnforcementState(overrideMode = ManualOverrideMode.MANUAL_BLOCK)
+        val preserveDisable = BedtimeWifiPolicy.evaluateOnScheduleUpdate(
+            previous = schedule,
+            incoming = schedule.copy(isEnabled = false),
+            currentState = manualState,
+            isWifiCurrentlyOn = false,
+            canShowWifiPanel = true,
+            nowMillis = mondayDay
+        )
+        assertEquals(WifiAction.NONE, preserveDisable.wifiAction)
+        assertTrue(preserveDisable.updatedSchedule.isCurrentlyBlocked)
+        assertEquals(ManualOverrideMode.MANUAL_BLOCK, preserveDisable.updatedEnforcementState.overrideMode)
+
+        val preserveEnabledOutside = BedtimeWifiPolicy.evaluateOnScheduleUpdate(
+            previous = schedule,
+            incoming = schedule,
+            currentState = manualState,
+            isWifiCurrentlyOn = false,
+            canShowWifiPanel = true,
+            nowMillis = mondayDay
+        )
+        assertEquals(WifiAction.NONE, preserveEnabledOutside.wifiAction)
+        assertTrue(preserveEnabledOutside.updatedSchedule.isCurrentlyBlocked)
+        assertEquals(ManualOverrideMode.MANUAL_BLOCK, preserveEnabledOutside.updatedEnforcementState.overrideMode)
+
+        // 3. evaluateOnAlarmTrigger: delayed BEDTIME past wakeup while blocked restores or defers
+        val delayedUnlocked = BedtimeWifiPolicy.evaluateOnAlarmTrigger(
+            triggerType = AlarmTriggerType.BEDTIME,
+            schedule = schedule,
+            currentState = BedtimeEnforcementState(),
+            isWifiCurrentlyOn = false,
+            canShowWifiPanel = true,
+            nowMillis = tuesdayMorning
+        )
+        assertEquals(WifiAction.TURN_ON, delayedUnlocked.wifiAction)
+        assertFalse(delayedUnlocked.updatedSchedule.isCurrentlyBlocked)
+
+        val delayedLocked = BedtimeWifiPolicy.evaluateOnAlarmTrigger(
+            triggerType = AlarmTriggerType.BEDTIME,
+            schedule = schedule,
+            currentState = BedtimeEnforcementState(),
+            isWifiCurrentlyOn = false,
+            canShowWifiPanel = false,
+            nowMillis = tuesdayMorning
+        )
+        assertEquals(WifiAction.NONE, delayedLocked.wifiAction)
+        assertTrue(delayedLocked.updatedSchedule.isCurrentlyBlocked)
+        assertTrue(delayedLocked.updatedEnforcementState.pendingWifiRestore)
+
+        // WAKEUP while stillInBedtime == true -> no-op, schedules next alarm with buffer
+        val earlyWakeup = BedtimeWifiPolicy.evaluateOnAlarmTrigger(
+            triggerType = AlarmTriggerType.WAKEUP,
+            schedule = schedule,
+            currentState = BedtimeEnforcementState(),
+            isWifiCurrentlyOn = false,
+            canShowWifiPanel = true,
+            nowMillis = mondayNight
+        )
+        assertEquals(WifiAction.NONE, earlyWakeup.wifiAction)
+        assertTrue(earlyWakeup.shouldScheduleAlarms)
+        assertEquals(mondayNight + BedtimeWifiPolicy.ALARM_RESCHEDULE_BUFFER_MS, earlyWakeup.minWakeupFromMillis)
+
+        // 4. evaluateOnManualToggle when disabled
+        val disabledSchedule = schedule.copy(isEnabled = false, isCurrentlyBlocked = false)
+        val manualOffDisabled = BedtimeWifiPolicy.evaluateOnManualToggle(disabledSchedule, turnOn = false, nowMillis = mondayNight)
+        assertEquals(WifiAction.TURN_OFF, manualOffDisabled.wifiAction)
+        assertTrue(manualOffDisabled.updatedSchedule.isCurrentlyBlocked)
+        assertEquals(ManualOverrideMode.MANUAL_BLOCK, manualOffDisabled.updatedEnforcementState.overrideMode)
+
+        val manualOnDisabled = BedtimeWifiPolicy.evaluateOnManualToggle(disabledSchedule.copy(isCurrentlyBlocked = true), turnOn = true, nowMillis = mondayNight)
+        assertEquals(WifiAction.TURN_ON, manualOnDisabled.wifiAction)
+        assertFalse(manualOnDisabled.updatedSchedule.isCurrentlyBlocked)
+        assertEquals(ManualOverrideMode.NONE, manualOnDisabled.updatedEnforcementState.overrideMode)
+
+        // 5. evaluatePeriodicEnforcement sync inside window when Wi-Fi already off & stale MANUAL_ALLOW_WINDOW clear outside window
+        val syncInside = BedtimeWifiPolicy.evaluatePeriodicEnforcement(
+            schedule = schedule.copy(isCurrentlyBlocked = false),
+            currentState = BedtimeEnforcementState(),
+            isWifiCurrentlyOn = false,
+            canShowWifiPanel = true,
+            nowMillis = mondayNight
+        )
+        assertNotNull(syncInside)
+        assertEquals(WifiAction.NONE, syncInside!!.wifiAction)
+        assertTrue(syncInside.updatedSchedule.isCurrentlyBlocked)
+        assertEquals(ManualOverrideMode.NONE, syncInside.updatedEnforcementState.overrideMode)
+
+        val clearStaleAllow = BedtimeWifiPolicy.evaluatePeriodicEnforcement(
+            schedule = schedule.copy(isCurrentlyBlocked = false),
+            currentState = BedtimeEnforcementState(
+                overrideMode = ManualOverrideMode.MANUAL_ALLOW_WINDOW,
+                overrideWindowStartMillis = 12345L
+            ),
+            isWifiCurrentlyOn = true,
+            canShowWifiPanel = true,
+            nowMillis = mondayDay
+        )
+        assertNotNull(clearStaleAllow)
+        assertEquals(WifiAction.NONE, clearStaleAllow!!.wifiAction)
+        assertEquals(BedtimeEnforcementState(), clearStaleAllow.updatedEnforcementState)
     }
 }

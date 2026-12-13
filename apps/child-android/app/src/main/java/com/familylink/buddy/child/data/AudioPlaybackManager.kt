@@ -92,6 +92,41 @@ object AudioPlaybackManager {
         val artist: String? = null
     )
 
+    /**
+     * Pure decision helper returning true when cached media metadata should be cleared
+     * because no active playback controller exists and system audio is inactive.
+     */
+    fun shouldClearMediaInfo(
+        controllers: List<PlaybackControllerInfo>,
+        isAudioActive: Boolean
+    ): Boolean {
+        if (controllers.isEmpty()) return !isAudioActive
+        val hasActiveController = controllers.any { it.playbackState in ACTIVE_PLAYBACK_STATES }
+        return !isAudioActive && !hasActiveController
+    }
+
+    /**
+     * Pure DND safety check for volume adjustments. On Android M+, modifying [AudioManager.STREAM_RING]
+     * requires Notification Policy (Do Not Disturb) access.
+     */
+    fun canModifyStreamVolume(
+        streamType: Int,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+        isNotificationPolicyAccessGranted: Boolean
+    ): Boolean {
+        if (streamType == AudioManager.STREAM_RING && sdkInt >= Build.VERSION_CODES.M) {
+            return isNotificationPolicyAccessGranted
+        }
+        return true
+    }
+
+    /**
+     * Clamps a requested volume [level] into `[0, maxVolume]`.
+     */
+    fun clampVolumeLevel(level: Int, maxVolume: Int): Int {
+        return level.coerceIn(0, maxVolume.coerceAtLeast(0))
+    }
+
     fun selectTargetControllerInfo(
         controllers: List<PlaybackControllerInfo>,
         currentPackage: String?,
@@ -131,11 +166,18 @@ object AudioPlaybackManager {
             }
 
             val isAudioActive = isMusicActive(context)
+            val controllerInfos = controllers.orEmpty().map { controller ->
+                PlaybackControllerInfo(
+                    packageName = controller.packageName ?: "",
+                    playbackState = controller.playbackState?.state ?: PlaybackState.STATE_NONE
+                )
+            }
 
+            if (shouldClearMediaInfo(controllerInfos, isAudioActive)) {
+                clearMediaInfo()
+                return
+            }
             if (controllers.isNullOrEmpty()) {
-                if (!isAudioActive) {
-                    clearMediaInfo()
-                }
                 return
             }
 
@@ -153,12 +195,6 @@ object AudioPlaybackManager {
             }
             if (targetController == null && isAudioActive) {
                 targetController = controllers.firstOrNull()
-            }
-
-            val hasActiveController = controllers.any { it.playbackState?.state in ACTIVE_PLAYBACK_STATES }
-            if (!isAudioActive && !hasActiveController) {
-                clearMediaInfo()
-                return
             }
 
             if (targetController != null) {
@@ -328,16 +364,19 @@ object AudioPlaybackManager {
         flags: Int = AudioManager.FLAG_SHOW_UI
     ) {
         try {
-            if (streamType == AudioManager.STREAM_RING && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val dndGranted = if (streamType == AudioManager.STREAM_RING && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                if (notificationManager?.isNotificationPolicyAccessGranted != true) {
-                    Log.w(TAG, "Skipping STREAM_RING: DND access not granted")
-                    return
-                }
+                notificationManager?.isNotificationPolicyAccessGranted == true
+            } else {
+                true
+            }
+            if (!canModifyStreamVolume(streamType, Build.VERSION.SDK_INT, dndGranted)) {
+                Log.w(TAG, "Skipping STREAM_RING: DND access not granted")
+                return
             }
 
             val max = audioManager.getStreamMaxVolume(streamType)
-            val clamped = level.coerceIn(0, max)
+            val clamped = clampVolumeLevel(level, max)
             val currentVol = audioManager.getStreamVolume(streamType)
             val isCurrentlyMuted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 audioManager.isStreamMute(streamType) || currentVol == 0

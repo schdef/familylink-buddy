@@ -1,6 +1,7 @@
 package com.familylink.buddy.child.service
 
 import android.Manifest
+import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.RingtoneManager
@@ -31,6 +32,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,6 +56,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -86,16 +91,21 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.glance.appwidget.updateAll
 import androidx.lifecycle.lifecycleScope
 import com.familylink.buddy.child.R
 import com.familylink.buddy.child.data.CommunicationDatabaseHelper
 import com.familylink.buddy.child.data.FamilyChatMessage
 import com.familylink.buddy.child.data.WalkieTalkieAudioManager
+import com.familylink.buddy.child.widget.FamilyBuddyWidget
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -113,6 +123,8 @@ class CommsActivity : ComponentActivity() {
     companion object {
         private const val TAG = "CommsActivity"
 
+        val QUICK_CHAT_REACTIONS = listOf("❤️", "😂", "👍", "😮", "😢", "🙏")
+
         @Volatile
         var isForegroundActive: Boolean = false
             private set
@@ -125,6 +137,61 @@ class CommsActivity : ComponentActivity() {
                 SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestampMs))
             } catch (_: Throwable) {
                 ""
+            }
+        }
+
+        /**
+         * Resolves a safe local `.m4a` file inside [audioDir] for a voice [message], returning
+         * `null` for non-voice messages or path-traversal attempts escaping [audioDir].
+         */
+        internal fun resolveAudioFileForMessage(audioDir: File, message: FamilyChatMessage): File? {
+            if (message.type != "voice") return null
+            val fileName = message.audioFileName.ifBlank {
+                "${FamilyChatMessage.sanitizeMessageId(message.id)}.m4a"
+            }
+            val candidate = File(audioDir, fileName)
+            val dirCanonical = audioDir.canonicalPath
+            return if (candidate.canonicalPath.startsWith(dirCanonical + File.separator)) candidate else null
+        }
+
+        /**
+         * Computes normalized `0f..1f` playback progress for a voice message bubble.
+         */
+        internal fun computePlaybackProgress(
+            isActivePlayback: Boolean,
+            playbackPositionMs: Long,
+            playbackDurationMs: Long,
+            messageDurationMs: Long
+        ): Float {
+            val effectiveTotalMs = playbackDurationMs.takeIf { it > 0L } ?: messageDurationMs
+            return if (isActivePlayback && effectiveTotalMs > 0L) {
+                (playbackPositionMs.toFloat() / effectiveTotalMs.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+        }
+
+        /**
+         * Marks all parent messages as read for the child viewer, cancels the chat notification,
+         * and refreshes the home-screen widget badge.
+         */
+        fun markChildChatRead(
+            context: Context,
+            dbHelper: CommunicationDatabaseHelper,
+            latestTimestamp: Long = 0L
+        ) {
+            val targetTs = maxOf(System.currentTimeMillis(), latestTimestamp)
+            dbHelper.markFamilyMessagesRead("child", targetTs)
+            try {
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                manager?.cancel(LocalHttpServer.FAMILY_CHAT_NOTIFICATION_ID)
+            } catch (_: Throwable) {}
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    FamilyBuddyWidget().updateAll(context.applicationContext)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Failed updating widget after marking child chat read", t)
+                }
             }
         }
     }
@@ -175,6 +242,8 @@ class CommsActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         isForegroundActive = true
+        val latestParentTs = dbHelper.getLatestMessageFromSender("parent")?.timestamp ?: 0L
+        markChildChatRead(applicationContext, dbHelper, latestParentTs)
     }
 
     override fun onPause() {
@@ -223,6 +292,9 @@ fun FamilyChatScreen(
     var composerText by remember { mutableStateOf("") }
     var activeRecordingId by remember { mutableStateOf<String?>(null) }
     var pendingRecordAfterPermission by remember { mutableStateOf(false) }
+    var messagePendingAction by remember { mutableStateOf<FamilyChatMessage?>(null) }
+    var messagePendingEdit by remember { mutableStateOf<FamilyChatMessage?>(null) }
+    var editDraftText by remember { mutableStateOf("") }
     var messagePendingDelete by remember { mutableStateOf<FamilyChatMessage?>(null) }
 
     val isRecording by audioManager.isRecording.collectAsState()
@@ -268,7 +340,12 @@ fun FamilyChatScreen(
     LaunchedEffect(dbHelper) {
         messages = dbHelper.getFamilyMessages(200)
         dbHelper.familyMessagesUpdatedFlow.collect {
-            messages = dbHelper.getFamilyMessages(200)
+            val latest = dbHelper.getFamilyMessages(200)
+            messages = latest
+            if (CommsActivity.isForegroundActive && dbHelper.getUnreadCountForViewer("child") > 0) {
+                val latestParentTs = latest.lastOrNull { it.sender == "parent" }?.timestamp ?: 0L
+                CommsActivity.markChildChatRead(context, dbHelper, latestParentTs)
+            }
         }
     }
 
@@ -341,6 +418,19 @@ fun FamilyChatScreen(
                                     } else {
                                         audioManager.playOrPause(msg.id, audioFile, msg.durationMs)
                                     }
+                                },
+                                onOpenActions = {
+                                    messagePendingAction = msg
+                                },
+                                onRequestEdit = {
+                                    if (msg.sender == "child" && msg.type == "text") {
+                                        editDraftText = msg.text
+                                        messagePendingEdit = msg
+                                    }
+                                },
+                                onToggleReaction = { emoji ->
+                                    dbHelper.toggleFamilyMessageReaction(msg.id, "child", emoji)
+                                    messages = dbHelper.getFamilyMessages(200)
                                 },
                                 onRequestDelete = {
                                     if (msg.sender == "child") {
@@ -418,6 +508,79 @@ fun FamilyChatScreen(
         }
     }
 
+    val pendingAction = messagePendingAction
+    if (pendingAction != null) {
+        MessageActionsDialog(
+            message = pendingAction,
+            onDismiss = { messagePendingAction = null },
+            onSelectReaction = { emoji ->
+                dbHelper.toggleFamilyMessageReaction(pendingAction.id, "child", emoji)
+                messages = dbHelper.getFamilyMessages(200)
+                messagePendingAction = null
+            },
+            onRequestEdit = {
+                editDraftText = pendingAction.text
+                messagePendingEdit = pendingAction
+                messagePendingAction = null
+            },
+            onRequestDelete = {
+                messagePendingDelete = pendingAction
+                messagePendingAction = null
+            }
+        )
+    }
+
+    val pendingEdit = messagePendingEdit
+    if (pendingEdit != null) {
+        AlertDialog(
+            onDismissRequest = { messagePendingEdit = null },
+            containerColor = Color(0xFF161F28),
+            titleContentColor = Color.White,
+            textContentColor = Color(0xFFC5C6C7),
+            title = { Text(stringResource(R.string.comms_edit_dialog_title), fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = editDraftText,
+                    onValueChange = { editDraftText = it },
+                    singleLine = false,
+                    maxLines = 4,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color(0xFF1F2833),
+                        unfocusedContainerColor = Color(0xFF1F2833),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = Color(0xFF6366F1),
+                        unfocusedBorderColor = Color(0xFF334155),
+                        cursorColor = Color(0xFF66FCF1)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmed = editDraftText.trim()
+                        if (trimmed.isNotEmpty()) {
+                            dbHelper.editFamilyMessage(pendingEdit.id, "child", trimmed)
+                            messages = dbHelper.getFamilyMessages(200)
+                            messagePendingEdit = null
+                        }
+                    },
+                    enabled = editDraftText.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6366F1))
+                ) {
+                    Text(stringResource(R.string.comms_edit_dialog_save), color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { messagePendingEdit = null }) {
+                    Text(stringResource(R.string.comms_recording_cancel), color = Color(0xFF94A3B8))
+                }
+            }
+        )
+    }
+
     val pendingDelete = messagePendingDelete
     if (pendingDelete != null) {
         AlertDialog(
@@ -460,12 +623,7 @@ fun FamilyChatScreen(
 
 private fun resolveAudioFileForMessage(context: Context, message: FamilyChatMessage): File? {
     if (message.type != "voice") return null
-    val audioDir = WalkieTalkieAudioManager.getAudioDir(context)
-    val fileName = message.audioFileName.ifBlank {
-        "${FamilyChatMessage.sanitizeMessageId(message.id)}.m4a"
-    }
-    val candidate = File(audioDir, fileName)
-    return if (candidate.canonicalPath.startsWith(audioDir.canonicalPath)) candidate else null
+    return CommsActivity.resolveAudioFileForMessage(WalkieTalkieAudioManager.getAudioDir(context), message)
 }
 
 @Composable
@@ -568,7 +726,7 @@ private fun FamilyChatEmptyState(modifier: Modifier = Modifier) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun FamilyChatBubbleItem(
     message: FamilyChatMessage,
@@ -577,6 +735,9 @@ private fun FamilyChatBubbleItem(
     playbackPositionMs: Long,
     playbackDurationMs: Long,
     onTogglePlay: () -> Unit,
+    onOpenActions: () -> Unit,
+    onRequestEdit: () -> Unit,
+    onToggleReaction: (String) -> Unit,
     onRequestDelete: () -> Unit
 ) {
     val isChild = message.sender == "child"
@@ -592,9 +753,9 @@ private fun FamilyChatBubbleItem(
         Color(0xFF45A29E).copy(alpha = 0.35f)
     }
 
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isChild) Arrangement.End else Arrangement.Start
+        horizontalAlignment = if (isChild) Alignment.End else Alignment.Start
     ) {
         Column(
             modifier = Modifier
@@ -606,11 +767,11 @@ private fun FamilyChatBubbleItem(
                     onClick = {
                         if (message.type == "voice") {
                             onTogglePlay()
+                        } else {
+                            onOpenActions()
                         }
                     },
-                    onLongClick = {
-                        if (isChild) onRequestDelete()
-                    }
+                    onLongClick = { onOpenActions() }
                 )
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
@@ -631,11 +792,40 @@ private fun FamilyChatBubbleItem(
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (message.editedAt != null) {
+                        Text(
+                            text = stringResource(R.string.comms_edited_label),
+                            color = if (isChild) Color(0xFFC7D2FE) else Color(0xFF94A3B8),
+                            fontSize = 10.sp,
+                            fontStyle = FontStyle.Italic
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                    }
                     Text(
                         text = CommsActivity.formatMessageTime(message.timestamp),
                         color = if (isChild) Color(0xFFC7D2FE) else Color(0xFF94A3B8),
                         fontSize = 11.sp
                     )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = stringResource(R.string.comms_btn_react_desc),
+                        tint = (if (isChild) Color(0xFFE0E7FF) else Color(0xFF94A3B8)).copy(alpha = 0.85f),
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clickable { onOpenActions() }
+                    )
+                    if (isChild && message.type == "text") {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = stringResource(R.string.comms_btn_edit_desc),
+                            tint = Color(0xFFE0E7FF).copy(alpha = 0.78f),
+                            modifier = Modifier
+                                .size(15.dp)
+                                .clickable { onRequestEdit() }
+                        )
+                    }
                     if (isChild) {
                         Spacer(modifier = Modifier.width(6.dp))
                         Icon(
@@ -672,7 +862,147 @@ private fun FamilyChatBubbleItem(
                 )
             }
         }
+
+        if (message.reactions.isNotEmpty()) {
+            val groupedReactions = message.reactions.entries.groupBy { it.value }
+            Spacer(modifier = Modifier.height(4.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                groupedReactions.forEach { (emoji, entries) ->
+                    val reactedByChild = message.reactions["child"] == emoji
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (reactedByChild) Color(0xFF4F46E5).copy(alpha = 0.45f) else Color(0xFF1F2833)
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (reactedByChild) Color(0xFF818CF8) else Color(0xFF334155),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable { onToggleReaction(emoji) }
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(text = emoji, fontSize = 13.sp)
+                        if (entries.size > 1) {
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = entries.size.toString(),
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
+}
+
+@Composable
+private fun MessageActionsDialog(
+    message: FamilyChatMessage,
+    onDismiss: () -> Unit,
+    onSelectReaction: (String) -> Unit,
+    onRequestEdit: () -> Unit,
+    onRequestDelete: () -> Unit
+) {
+    val isChild = message.sender == "child"
+    val myReaction = message.reactions["child"]
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF161F28),
+        titleContentColor = Color.White,
+        textContentColor = Color(0xFFC5C6C7),
+        title = {
+            Text(
+                text = stringResource(R.string.comms_action_react),
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    CommsActivity.QUICK_CHAT_REACTIONS.forEach { emoji ->
+                        val selected = myReaction == emoji
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (selected) Color(0xFF6366F1).copy(alpha = 0.45f) else Color(0xFF1F2833)
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (selected) Color(0xFF818CF8) else Color(0xFF334155),
+                                    shape = CircleShape
+                                )
+                                .clickable { onSelectReaction(emoji) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(text = emoji, fontSize = 20.sp)
+                        }
+                    }
+                }
+
+                if (isChild && message.type == "text") {
+                    TextButton(
+                        onClick = onRequestEdit,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = null,
+                            tint = Color(0xFF818CF8),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.comms_action_edit),
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                if (isChild) {
+                    TextButton(
+                        onClick = onRequestDelete,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = null,
+                            tint = Color(0xFFEF4444),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.comms_action_delete),
+                            color = Color(0xFFEF4444),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.comms_recording_cancel), color = Color(0xFF94A3B8))
+            }
+        }
+    )
 }
 
 @Composable
@@ -696,11 +1026,12 @@ private fun VoiceBubbleBody(
         }
     }
     val effectiveTotalMs = playbackDurationMs.takeIf { it > 0L } ?: durationMs
-    val progress = if (isActivePlayback && effectiveTotalMs > 0L) {
-        (playbackPositionMs.toFloat() / effectiveTotalMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
+    val progress = CommsActivity.computePlaybackProgress(
+        isActivePlayback = isActivePlayback,
+        playbackPositionMs = playbackPositionMs,
+        playbackDurationMs = playbackDurationMs,
+        messageDurationMs = durationMs
+    )
 
     Row(
         verticalAlignment = Alignment.CenterVertically,

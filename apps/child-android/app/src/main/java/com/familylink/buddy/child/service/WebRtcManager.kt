@@ -25,6 +25,21 @@ class WebRtcManager(
     private val context: Context,
     private val coroutineScope: CoroutineScope
 ) {
+    data class ParsedIceCandidate(
+        val sdpMid: String,
+        val sdpMLineIndex: Int,
+        val candidate: String
+    )
+
+    enum class SignalingAction {
+        OFFER,
+        ANSWER,
+        ICE_CANDIDATE,
+        CLOSE,
+        SIMULATED_OFFER,
+        IGNORED
+    }
+
     companion object {
         private const val TAG = "WebRtcManager"
         @Volatile
@@ -32,6 +47,112 @@ class WebRtcManager(
 
         @Volatile
         var isWebRtcInitialized = false
+
+        /**
+         * Parses an `ICE_CANDIDATE` signaling map into a structured [ParsedIceCandidate].
+         */
+        fun parseIceCandidateMessage(data: Map<String, Any>): ParsedIceCandidate {
+            val sdpMid = data["sdpMid"] as? String ?: ""
+            val sdpMLineIndex = (data["sdpMLineIndex"] as? Number)?.toInt() ?: 0
+            val candidateSdp = data["candidate"] as? String ?: ""
+            return ParsedIceCandidate(sdpMid, sdpMLineIndex, candidateSdp)
+        }
+
+        /**
+         * Builds the outgoing SDP response payload map (`OFFER` / `ANSWER`).
+         */
+        fun buildSdpResponsePayload(
+            type: String,
+            sdp: String,
+            sessionId: String,
+            timestamp: Long = System.currentTimeMillis()
+        ): Map<String, Any> {
+            return mapOf(
+                "type" to type,
+                "sdp" to sdp,
+                "sessionId" to sessionId,
+                "timestamp" to timestamp
+            )
+        }
+
+        /**
+         * Builds the outgoing `ICE_CANDIDATE` signaling payload map.
+         */
+        fun buildIceCandidatePayload(
+            sdpMid: String,
+            sdpMLineIndex: Int,
+            candidateSdp: String,
+            sessionId: String,
+            timestamp: Long = System.currentTimeMillis()
+        ): Map<String, Any> {
+            return mapOf(
+                "type" to "ICE_CANDIDATE",
+                "sdpMid" to sdpMid,
+                "sdpMLineIndex" to sdpMLineIndex,
+                "candidate" to candidateSdp,
+                "sessionId" to sessionId,
+                "timestamp" to timestamp
+            )
+        }
+
+        /**
+         * Returns true when both [deviceToken] and [sessionId] are non-empty so signaling can start.
+         */
+        fun canStartListeningToSignaling(deviceToken: String, sessionId: String): Boolean {
+            return deviceToken.isNotEmpty() && sessionId.isNotEmpty()
+        }
+
+        /**
+         * Pure dispatcher for incoming WebRTC signaling payloads.
+         */
+        fun routeSignalingMessage(
+            data: Map<String, Any>,
+            isSimulating: Boolean,
+            onOffer: (String) -> Unit = {},
+            onAnswer: (String) -> Unit = {},
+            onIceCandidate: (ParsedIceCandidate) -> Unit = {},
+            onClose: () -> Unit = {},
+            onSimulatedOffer: () -> Unit = {}
+        ): SignalingAction {
+            val type = data["type"] as? String ?: return SignalingAction.IGNORED
+
+            if (isSimulating) {
+                return when (type) {
+                    "OFFER" -> {
+                        onSimulatedOffer()
+                        SignalingAction.SIMULATED_OFFER
+                    }
+                    "CLOSE" -> {
+                        onClose()
+                        SignalingAction.CLOSE
+                    }
+                    else -> SignalingAction.IGNORED
+                }
+            }
+
+            return when (type) {
+                "OFFER" -> {
+                    val sdp = data["sdp"] as? String ?: return SignalingAction.IGNORED
+                    onOffer(sdp)
+                    SignalingAction.OFFER
+                }
+                "ANSWER" -> {
+                    val sdp = data["sdp"] as? String ?: return SignalingAction.IGNORED
+                    onAnswer(sdp)
+                    SignalingAction.ANSWER
+                }
+                "ICE_CANDIDATE" -> {
+                    val parsed = parseIceCandidateMessage(data)
+                    onIceCandidate(parsed)
+                    SignalingAction.ICE_CANDIDATE
+                }
+                "CLOSE" -> {
+                    onClose()
+                    SignalingAction.CLOSE
+                }
+                else -> SignalingAction.IGNORED
+            }
+        }
 
         /**
          * Pure helper to detect Android Emulator builds for walkie-talkie simulation fallback.
@@ -158,7 +279,7 @@ class WebRtcManager(
      * Set up local signaling session
      */
     fun startListeningToSignaling(deviceToken: String, sessionId: String) {
-        if (deviceToken.isEmpty() || sessionId.isEmpty()) return
+        if (!canStartListeningToSignaling(deviceToken, sessionId)) return
         this.deviceToken = deviceToken
         closeActiveSession()
         activeSessionId = sessionId
@@ -170,30 +291,21 @@ class WebRtcManager(
         val type = data["type"] as? String ?: return
         Log.d(TAG, "Incoming signaling payload: type=$type")
 
-        if (isSimulating) {
-            handleSimulatedSignaling(type, data)
-            return
-        }
-
-        when (type) {
-            "OFFER" -> {
-                val sdp = data["sdp"] as? String ?: return
-                handleWebRtcOffer(sdp)
+        routeSignalingMessage(
+            data = data,
+            isSimulating = isSimulating,
+            onOffer = { sdp -> handleWebRtcOffer(sdp) },
+            onAnswer = { sdp -> handleWebRtcAnswer(sdp) },
+            onIceCandidate = { parsed ->
+                addIceCandidate(parsed.sdpMid, parsed.sdpMLineIndex, parsed.candidate)
+            },
+            onClose = { closeActiveSession() },
+            onSimulatedOffer = {
+                Log.d(TAG, "Simulated Offer: establishing local media mockup stream")
+                onStreamStateChanged?.invoke(true)
+                playSimulatedAudioStream()
             }
-            "ANSWER" -> {
-                val sdp = data["sdp"] as? String ?: return
-                handleWebRtcAnswer(sdp)
-            }
-            "ICE_CANDIDATE" -> {
-                val sdpMid = data["sdpMid"] as? String ?: ""
-                val sdpMLineIndex = (data["sdpMLineIndex"] as? Number)?.toInt() ?: 0
-                val candidateSdp = data["candidate"] as? String ?: ""
-                addIceCandidate(sdpMid, sdpMLineIndex, candidateSdp)
-            }
-            "CLOSE" -> {
-                closeActiveSession()
-            }
-        }
+        )
     }
 
     private fun handleWebRtcOffer(sdp: String) {
@@ -279,44 +391,24 @@ class WebRtcManager(
 
     private fun sendSdpResponse(type: String, sdp: String) {
         val sessionId = activeSessionId ?: return
-        val updates = mapOf(
-            "type" to type,
-            "sdp" to sdp,
-            "sessionId" to sessionId,
-            "timestamp" to System.currentTimeMillis()
-        )
+        val updates = buildSdpResponsePayload(type, sdp, sessionId)
         onOutgoingSignalingMessage?.invoke(type, updates)
         Log.d(TAG, "Outgoing SDP response generated: type=$type")
     }
 
     private fun sendIceCandidate(candidate: IceCandidate) {
         val sessionId = activeSessionId ?: return
-        val updates = mapOf(
-            "type" to "ICE_CANDIDATE",
-            "sdpMid" to candidate.sdpMid,
-            "sdpMLineIndex" to candidate.sdpMLineIndex,
-            "candidate" to candidate.sdp,
-            "sessionId" to sessionId,
-            "timestamp" to System.currentTimeMillis()
+        val updates = buildIceCandidatePayload(
+            sdpMid = candidate.sdpMid,
+            sdpMLineIndex = candidate.sdpMLineIndex,
+            candidateSdp = candidate.sdp,
+            sessionId = sessionId
         )
         onOutgoingSignalingMessage?.invoke("ICE_CANDIDATE", updates)
         Log.d(TAG, "Outgoing ICE candidate generated")
     }
 
     // --- Emulator Simulation Engine ---
-    private fun handleSimulatedSignaling(type: String, data: Map<String, Any>) {
-        when (type) {
-            "OFFER" -> {
-                Log.d(TAG, "Simulated Offer: establishing local media mockup stream")
-                onStreamStateChanged?.invoke(true)
-                playSimulatedAudioStream()
-            }
-            "CLOSE" -> {
-                closeActiveSession()
-            }
-        }
-    }
-
     private fun safeStopAndReleaseAudioTrack(track: AudioTrack?) {
         if (track == null) return
         try {

@@ -723,6 +723,7 @@ void main() {
           'durationMs': 0,
           'waveform': const <int>[],
           'timestamp': DateTime(baseDate.year, baseDate.month, baseDate.day, 17, 44).millisecondsSinceEpoch,
+          'reactions': const {'parent': '❤️', 'child': '👍'},
         },
         {
           'id': 'wt_3',
@@ -745,6 +746,7 @@ void main() {
           'durationMs': 0,
           'waveform': const <int>[],
           'timestamp': DateTime(baseDate.year, baseDate.month, baseDate.day, 17, 48).millisecondsSinceEpoch,
+          'editedAt': DateTime(baseDate.year, baseDate.month, baseDate.day, 17, 49).millisecondsSinceEpoch,
         },
       ];
 

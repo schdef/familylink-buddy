@@ -24,6 +24,15 @@ import com.familylink.buddy.child.data.CommunicationDatabaseHelper
  */
 class ChatNotificationListenerService : NotificationListenerService() {
 
+    /**
+     * Outcome decision when a notification from a media package is dismissed.
+     */
+    enum class MediaRemovalAction {
+        IGNORE,
+        CLEAR_MEDIA_INFO,
+        REFRESH_MEDIA_INFO
+    }
+
     private var sessionManager: MediaSessionManager? = null
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val controllerCallbacks = mutableMapOf<MediaController, MediaController.Callback>()
@@ -143,33 +152,54 @@ class ChatNotificationListenerService : NotificationListenerService() {
         }
 
         /**
-         * Parses notification title, text, and sender into a ChatMessageRecord.
-         * Returns null if notification contains no meaningful message text or is a summary/ongoing service.
+         * Decides whether removing [removedPackage]'s notification should clear or refresh
+         * cached media info, or be ignored.
          */
-        fun parseNotification(
+        fun decideMediaRemovalAction(
+            removedPackage: String?,
+            currentMediaPackage: String?,
+            isMusicActive: Boolean
+        ): MediaRemovalAction {
+            if (removedPackage.isNullOrBlank() || removedPackage != currentMediaPackage) {
+                return MediaRemovalAction.IGNORE
+            }
+            return if (!isMusicActive) {
+                MediaRemovalAction.CLEAR_MEDIA_INFO
+            } else {
+                MediaRemovalAction.REFRESH_MEDIA_INFO
+            }
+        }
+
+        /**
+         * Parses raw extracted notification fields into a [ChatMessageRecord] without Android [Bundle]
+         * dependencies, returning null for unsupported packages or blank message bodies.
+         */
+        fun parseNotificationFields(
             packageName: String,
-            extras: Bundle?,
-            postTime: Long
+            conversationTitle: String?,
+            rawTitle: String?,
+            bigText: String?,
+            normalText: String?,
+            postTime: Long,
+            fallbackTimestamp: Long = System.currentTimeMillis()
         ): ChatMessageRecord? {
-            if (!SUPPORTED_PACKAGES.contains(packageName) || extras == null) {
+            if (!SUPPORTED_PACKAGES.contains(packageName)) {
                 return null
             }
 
-            // Extract conversation or sender title
-            val conversationTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()
-            val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
+            val cleanConversationTitle = conversationTitle?.trim()
+            val cleanRawTitle = rawTitle?.trim()
             val senderOrChat = when {
-                !conversationTitle.isNullOrBlank() -> conversationTitle
-                !rawTitle.isNullOrBlank() -> rawTitle
+                !cleanConversationTitle.isNullOrBlank() -> cleanConversationTitle
+                !cleanRawTitle.isNullOrBlank() -> cleanRawTitle
                 else -> "Chat"
             }
 
-            // Extract text body
-            val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
-            val normalText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
+            val cleanBigText = bigText?.trim()
+            val cleanNormalText = normalText?.trim()
             val text = when {
-                !bigText.isNullOrBlank() -> bigText
-                !normalText.isNullOrBlank() -> normalText
+                !cleanBigText.isNullOrBlank() -> cleanBigText
+                !cleanNormalText.isNullOrBlank() -> cleanNormalText
                 else -> null
             }
 
@@ -188,7 +218,30 @@ class ChatNotificationListenerService : NotificationListenerService() {
                 senderOrChat = senderOrChat,
                 text = text,
                 isOutgoing = false,
-                timestamp = if (postTime > 0) postTime else System.currentTimeMillis()
+                timestamp = if (postTime > 0) postTime else fallbackTimestamp
+            )
+        }
+
+        /**
+         * Parses notification title, text, and sender into a ChatMessageRecord.
+         * Returns null if notification contains no meaningful message text or is a summary/ongoing service.
+         */
+        fun parseNotification(
+            packageName: String,
+            extras: Bundle?,
+            postTime: Long
+        ): ChatMessageRecord? {
+            if (!SUPPORTED_PACKAGES.contains(packageName) || extras == null) {
+                return null
+            }
+
+            return parseNotificationFields(
+                packageName = packageName,
+                conversationTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString(),
+                rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+                bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
+                normalText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+                postTime = postTime
             )
         }
     }
@@ -233,10 +286,10 @@ class ChatNotificationListenerService : NotificationListenerService() {
         if (sbn == null) return
         val pkg = sbn.packageName ?: return
         if (pkg == AudioPlaybackManager.currentMediaPackage) {
-            if (!AudioPlaybackManager.isMusicActive(this)) {
-                AudioPlaybackManager.clearMediaInfo()
-            } else {
-                AudioPlaybackManager.refreshMediaInfo(this)
+            when (decideMediaRemovalAction(pkg, AudioPlaybackManager.currentMediaPackage, AudioPlaybackManager.isMusicActive(this))) {
+                MediaRemovalAction.CLEAR_MEDIA_INFO -> AudioPlaybackManager.clearMediaInfo()
+                MediaRemovalAction.REFRESH_MEDIA_INFO -> AudioPlaybackManager.refreshMediaInfo(this)
+                MediaRemovalAction.IGNORE -> {}
             }
         }
     }

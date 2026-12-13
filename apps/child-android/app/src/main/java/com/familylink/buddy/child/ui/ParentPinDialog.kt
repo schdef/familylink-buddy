@@ -27,6 +27,79 @@ enum class ParentPinDialogMode {
     SET_PIN
 }
 
+internal val PARENT_PIN_KEY_ROWS = listOf(
+    listOf("1", "2", "3"),
+    listOf("4", "5", "6"),
+    listOf("7", "8", "9"),
+    listOf("CANCEL", "0", "BACK")
+)
+
+internal enum class PinInputError {
+    WRONG_PIN,
+    MISMATCH_PIN
+}
+
+internal enum class PinInputOutcome {
+    NONE,
+    DISMISSED,
+    UNLOCKED,
+    PIN_CONFIRMED
+}
+
+internal data class ParentPinInputState(
+    val enteredPin: String = "",
+    val firstEnteredPin: String? = null,
+    val error: PinInputError? = null,
+    val outcome: PinInputOutcome = PinInputOutcome.NONE,
+    val confirmedPin: String? = null
+)
+
+internal fun reduceParentPinKeyPress(
+    state: ParentPinInputState,
+    key: String,
+    mode: ParentPinDialogMode,
+    storedPin: String?
+): ParentPinInputState {
+    val cleared = state.copy(error = null, outcome = PinInputOutcome.NONE, confirmedPin = null)
+    return when (key) {
+        "CANCEL" -> cleared.copy(outcome = PinInputOutcome.DISMISSED)
+        "BACK" -> if (cleared.enteredPin.isNotEmpty()) {
+            cleared.copy(enteredPin = cleared.enteredPin.dropLast(1))
+        } else {
+            cleared
+        }
+        else -> {
+            if (cleared.enteredPin.length >= 4) return cleared
+            val newPin = cleared.enteredPin + key
+            if (newPin.length < 4) {
+                cleared.copy(enteredPin = newPin)
+            } else if (mode == ParentPinDialogMode.ENTER_PIN) {
+                if (ParentPinManager.verifyPin(newPin, storedPin)) {
+                    cleared.copy(enteredPin = newPin, outcome = PinInputOutcome.UNLOCKED)
+                } else {
+                    cleared.copy(enteredPin = "", error = PinInputError.WRONG_PIN)
+                }
+            } else {
+                if (cleared.firstEnteredPin == null) {
+                    cleared.copy(enteredPin = "", firstEnteredPin = newPin)
+                } else if (newPin == cleared.firstEnteredPin) {
+                    cleared.copy(
+                        enteredPin = newPin,
+                        outcome = PinInputOutcome.PIN_CONFIRMED,
+                        confirmedPin = newPin
+                    )
+                } else {
+                    cleared.copy(
+                        enteredPin = "",
+                        firstEnteredPin = null,
+                        error = PinInputError.MISMATCH_PIN
+                    )
+                }
+            }
+        }
+    }
+}
+
 /**
  * 4-digit Number Pad PIN Dialog for unlocking parent settings and configuring parent anti-tamper PIN.
  */
@@ -38,12 +111,16 @@ fun ParentPinDialog(
     onPinSet: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    var enteredPin by remember { mutableStateOf("") }
-    var firstEnteredPin by remember { mutableStateOf<String?>(null) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
+    var inputState by remember(mode) { mutableStateOf(ParentPinInputState()) }
+    val enteredPin = inputState.enteredPin
+    val firstEnteredPin = inputState.firstEnteredPin
     val errorWrongPin = stringResource(R.string.pin_dialog_error_wrong)
     val errorMismatchPin = stringResource(R.string.pin_dialog_error_mismatch)
+    val errorMessage = when (inputState.error) {
+        PinInputError.WRONG_PIN -> errorWrongPin
+        PinInputError.MISMATCH_PIN -> errorMismatchPin
+        null -> null
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -140,7 +217,7 @@ fun ParentPinDialog(
                 // Error Message if any
                 if (errorMessage != null) {
                     Text(
-                        text = errorMessage ?: "",
+                        text = errorMessage,
                         fontSize = 13.sp,
                         color = Color(0xFFEF4444),
                         fontWeight = FontWeight.SemiBold,
@@ -154,13 +231,6 @@ fun ParentPinDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 // Custom 3x4 Number Pad
-                val keyRows = listOf(
-                    listOf("1", "2", "3"),
-                    listOf("4", "5", "6"),
-                    listOf("7", "8", "9"),
-                    listOf("CANCEL", "0", "BACK")
-                )
-
                 val cancelText = stringResource(R.string.btn_cancel)
 
                 Column(
@@ -168,7 +238,7 @@ fun ParentPinDialog(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    for (row in keyRows) {
+                    for (row in PARENT_PIN_KEY_ROWS) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceEvenly
@@ -178,48 +248,20 @@ fun ParentPinDialog(
                                     key = key,
                                     cancelLabel = cancelText,
                                     onClick = {
-                                        errorMessage = null
-                                        when (key) {
-                                            "CANCEL" -> {
-                                                onDismiss()
+                                        val nextState = reduceParentPinKeyPress(
+                                            state = inputState,
+                                            key = key,
+                                            mode = mode,
+                                            storedPin = storedPin
+                                        )
+                                        inputState = nextState
+                                        when (nextState.outcome) {
+                                            PinInputOutcome.DISMISSED -> onDismiss()
+                                            PinInputOutcome.UNLOCKED -> onSuccess()
+                                            PinInputOutcome.PIN_CONFIRMED -> {
+                                                nextState.confirmedPin?.let { onPinSet(it) }
                                             }
-                                            "BACK" -> {
-                                                if (enteredPin.isNotEmpty()) {
-                                                    enteredPin = enteredPin.dropLast(1)
-                                                }
-                                            }
-                                            else -> {
-                                                if (enteredPin.length < 4) {
-                                                    val newPin = enteredPin + key
-                                                    enteredPin = newPin
-
-                                                    // When 4 digits reached, process
-                                                    if (newPin.length == 4) {
-                                                        if (mode == ParentPinDialogMode.ENTER_PIN) {
-                                                            if (ParentPinManager.verifyPin(newPin, storedPin)) {
-                                                                onSuccess()
-                                                            } else {
-                                                                errorMessage = errorWrongPin
-                                                                enteredPin = ""
-                                                            }
-                                                        } else {
-                                                            // SET_PIN mode
-                                                            if (firstEnteredPin == null) {
-                                                                firstEnteredPin = newPin
-                                                                enteredPin = ""
-                                                            } else {
-                                                                if (newPin == firstEnteredPin) {
-                                                                    onPinSet(newPin)
-                                                                } else {
-                                                                    errorMessage = errorMismatchPin
-                                                                    firstEnteredPin = null
-                                                                    enteredPin = ""
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                            PinInputOutcome.NONE -> {}
                                         }
                                     }
                                 )

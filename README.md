@@ -5,6 +5,7 @@
 > FamilyLink Buddy gives parents real-time visibility, audio controls, silent camera checks, communication monitoring, bedtime Wi-Fi automation, category app limits, and screen controls for their children's Android tablets — **completely offline on your home Wi-Fi**, without cloud accounts, Firebase, subscriptions, or external servers.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Version](https://img.shields.io/badge/Version-v1.2.0-informational.svg)]()
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen.svg)]()
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Flutter%20%7C%20Web%20PWA-blue.svg)]()
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local--First-green.svg)]()
@@ -20,15 +21,15 @@
 | <img src="docs/screenshots/parent_dashboard.png" width="360" alt="Parent Control Dashboard" /> | <img src="docs/screenshots/parent_pairing.png" width="360" alt="1-Second QR-Code Pairing" /> |
 | *Real-time Spotify track info, 1-tap remote audio stop, volume sliders, and quick action tiles.* | *Instant local Wi-Fi pairing via QR-code scan or IP/PIN entry without accounts or cloud setup.* |
 
-| WhatsApp-Style Walkie-Talkie Chat & Voice Notes | Time Bank & Task Rewards |
+| WhatsApp-Style Family Chat & Voice Notes | Time Bank & Task Rewards |
 | :---: | :---: |
-| <img src="docs/screenshots/parent_walkie_talkie_chat.png" width="360" alt="WhatsApp-Style Walkie-Talkie Chat & Voice Notes" /> | <img src="docs/screenshots/parent_time_bank.png" width="360" alt="Time Bank & Task Rewards" /> |
-| *`CommsScreen`: parent-child text chat, `.m4a` voice messages with waveforms, Play/Pause, and sender-only delete.* | *`TimeBankScreen`: Time Coins balance, chore/task rewards, and shared pool ledger.* |
+| <img src="docs/screenshots/parent_walkie_talkie_chat.png" width="360" alt="WhatsApp-Style Family Chat & Voice Notes" /> | <img src="docs/screenshots/parent_time_bank.png" width="360" alt="Time Bank & Task Rewards" /> |
+| *`CommsScreen`: parent-child text chat, `.m4a` voice messages with 24-bar waveforms, Play/Pause, edit/delete, and emoji reactions.* | *`TimeBankScreen`: Time Coins balance, chore/task rewards, and shared pool ledger.* |
 
 | Kid Alarm Clock | Multi-Kid Device List |
 | :---: | :---: |
 | <img src="docs/screenshots/parent_alarm_clock.png" width="360" alt="Kid Alarm Clock" /> | <img src="docs/screenshots/parent_device_list.png" width="360" alt="Multi-Kid Device List" /> |
-| *`AlarmClockScreen`: weekday wake-up schedule, snooze, and remote alarm stop.* | *`DeviceListScreen`: direct device switcher from the dashboard, live LAN status, Time Bank & Walkie-Talkie shortcuts.* |
+| *`AlarmClockScreen`: weekday wake-up schedule, snooze, and remote alarm stop.* | *`DeviceListScreen`: direct device switcher from the dashboard, live LAN status, unread Chat badges, and Time Bank & Chat shortcuts.* |
 
 | Communication & Calls Monitor | WhatsApp & SMS Message Feeds |
 | :---: | :---: |
@@ -38,7 +39,7 @@
 | App Limits & Category Quotas | Bedtime & Nightly Wi-Fi Automation |
 | :---: | :---: |
 | <img src="docs/screenshots/parent_app_limits.png" width="360" alt="App Limits & Category Quotas" /> | <img src="docs/screenshots/parent_bedtime.png" width="360" alt="Bedtime Schedule & Wi-Fi Automation" /> |
-| *Daily category quotas (Games, Streaming, Social), +15m bonus buttons, and instant app closer.* | *Automated bedtime/wake-up hours, weekday selection, and auto Wi-Fi deactivation.* |
+| *Daily category quotas (Games, Streaming, Social), reliable foreground timer tracking, +15m bonus buttons, and instant app closer.* | *Automated bedtime/wake-up hours, weekday selection, and auto Wi-Fi deactivation.* |
 
 | Silent Camera & Remote Screenshots |
 | :---: |
@@ -86,10 +87,12 @@ Most third-party parental control apps upload private screenshots, camera photos
 * **Unread Counters & Timestamps:** View thread timeline, unread message badges, and parent reply logs.
 * **Privacy Preserving:** Messages never leave your home network; zero cloud synchronization.
 
-### 🎙️ 4. WhatsApp-Style Family Chat & Voice Walkie-Talkie
-* **100% Local-First Text & Voice Notes:** Exchange text messages and real `.m4a` AAC voice messages directly between parent and child over LAN port `8085` with `X-Buddy-Token` authentication (`CommsScreen` & `WalkieTalkieAudioManager`).
+### 💬 4. Family Chat & Voice Messages (WhatsApp-Style)
+* **100% Local-First Text & Voice Notes:** Exchange text messages and `.m4a` AAC voice messages directly between parent and child over local Wi-Fi (port `8085`) with `X-Buddy-Token` authentication (`CommsScreen` & `CommsActivity`).
 * **24-Bar Waveforms & Play/Pause Playback:** Voice clips record live amplitude samples rendered as interactive 24-bar waveforms with instant Play/Pause controls.
-* **Sender-Only Delete & SQLite Persistence:** Senders can delete their own messages synced across parent and child devices, with full local persistence in the `family_messages` table inside `comms_history.db`.
+* **Edit & Delete:** Senders can edit their own text messages (marked with an `"edited"` / `"bearbeitet"` tag) or delete their own text or voice messages synced across both devices, backed by local SQLite persistence (`family_messages` in `comms_history.db`).
+* **Emoji Reactions:** Tap or long-press any message to add or toggle emoji reactions (`❤️`, `😂`, `👍`, `😮`, `😢`, `🙏`).
+* **Direct-Jump Notifications & Unread Badges:** Receiving a new message posts a native notification on either the parent phone (`ChatNotificationService`) or child tablet that opens directly into the Chat screen, while unread message count badges appear on the parent dashboard, device list, child home screen, and home-screen widget (`FamilyBuddyWidget`).
 
 ### 🪙 5. Time Bank & Chore Rewards
 * **Time Coins & Shared Daily Pool:** Track and award Time Coins (`TimeBankScreen`) that convert into shared daily pool extra minutes across the child's device.
@@ -122,6 +125,7 @@ Most third-party parental control apps upload private screenshots, camera photos
 
 ### ⏳ 11. Shared Category Limits & Bonus Minutes
 * **Category Time Tracking:** Group apps into shared categories (e.g. *Gaming*, *Streaming*, *Social*) with shared daily minute limits.
+* **Reliable Foreground Game Timer Tracking:** `ForegroundAppTracker` combines live foreground accessibility window inspection with `UsageStats` event resolution so transient overlays (such as `SystemUI`, keyboards, permission prompts, or Play Games popups) do not pause active category countdowns.
 * **Auto-Close on Limit Exceeded:** Automatically closes any app in the category once the daily quota is reached.
 * **Quick Bonus Buttons:** Grant **+15 min** or **+30 min** bonus time directly from the parent app with a single tap.
 
@@ -141,9 +145,9 @@ Most third-party parental control apps upload private screenshots, camera photos
 * **1-Tap Lock Button:** Remotely lock the tablet screen from the parent app at any time via Android Accessibility actions.
 
 ### 👨‍👩‍👧 15. Multi-Kid Management & Fast Routing
-* **Multiple Children & Tablets:** Pair and manage multiple tablets concurrently via `DeviceListScreen` with live LAN online/offline status, auto-reconnect, and per-device **Time Bank** and **Walkie-Talkie** shortcuts.
+* **Multiple Children & Tablets:** Pair and manage multiple tablets concurrently via `DeviceListScreen` with live LAN online/offline status, auto-reconnect, unread chat count badges, and per-device **Time Bank** and **Chat** shortcuts.
 * **AppBar Devices Shortcut & Top-Bar Switcher:** Jump directly from `VolumeControlScreen` to `DeviceListScreen` via the AppBar **Devices** icon without unpairing, or toggle between children via the header dropdown.
-* **Direct Dashboard Routing & Quick Action Tiles:** Auto-routes directly to the active child's dashboard with quick action tiles including **Walkie-Talkie** (`CommsScreen`), **Time Bank** (`TimeBankScreen`), **Kid Alarm** (`AlarmClockScreen`), and "+ Add Child" pairing.
+* **Direct Dashboard Routing & Quick Action Tiles:** Auto-routes directly to the active child's dashboard with quick action tiles including **Chat** (`CommsScreen`, with live unread badge), **Time Bank** (`TimeBankScreen`), **Kid Alarm** (`AlarmClockScreen`), and "+ Add Child" pairing.
 
 ### 📲 16. Zero-Config 1-Second QR-Code Pairing
 * **No IP Typing:** The child tablet displays a high-contrast QR code containing local network discovery information and a random security token.
@@ -182,14 +186,15 @@ familylink-buddy/
 │   │   │   ├── values/       # English string resources (default)
 │   │   │   └── values-de/    # German string resources
 │   │   └── app/src/main/java/com/familylink/buddy/child/
-│   │       ├── data/         # AccessibilityAutoRecovery, WalkieTalkieAudioManager, TimeBankData, AlarmClockConfig, UpdateManager
-│   │       ├── service/      # LocalHttpServer (Port 8085), Accessibility, Bedtime, Comms, KidAlarmService
-│   │       └── ui/           # SetupWizardScreen, SetupGuideDialog, ParentPinDialog, SharedPoolDashboard
+│   │       ├── data/         # AccessibilityAutoRecovery, ForegroundAppTracker, CommunicationDatabaseHelper, TimeBankData, AlarmClockConfig, UpdateManager
+│   │       ├── service/      # LocalHttpServer (Port 8085), Accessibility, Bedtime, CommsActivity, KidAlarmService
+│   │       ├── ui/           # SetupWizardScreen, SetupGuideDialog, ParentPinDialog, SharedPoolDashboard
+│   │       └── widget/       # FamilyBuddyWidget (Glance home widget with unread Chat badge)
 │   └── parent-flutter/       # Cross-Platform Parent App (Flutter Android & Web PWA, Material3)
 │       ├── lib/
 │       │   ├── l10n/         # Reactive bilingual dictionary (EN & DE)
 │       │   ├── volume/       # Dashboard, volume sliders, live Spotify stop card
-│       │   ├── comms/        # Family Chat & Voice Walkie-Talkie, Calls & Chats monitoring
+│       │   ├── comms/        # Family Chat & Voice Messages, ChatNotificationService, Calls & Chats monitoring
 │       │   ├── time_bank/    # Time Bank, Time Coins, chores & ledger history
 │       │   ├── alarm_clock/  # Kid Alarm Clock scheduling & remote stop
 │       │   ├── app_limits/   # Blacklist & category quotas
@@ -214,7 +219,7 @@ familylink-buddy/
 
 ## 🚀 Installation & Setup
 
-### 📥 1. Download Pre-Compiled Release Artifacts
+### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.0)
 Download the latest signed APKs or Web PWA bundle directly from the [GitHub Releases](../../releases) page or from the local `build/` directory:
 * **Child Tablet:** `child-app-release.apk`
 * **Parent Phone:** `parent-app-release.apk`

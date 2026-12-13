@@ -575,6 +575,15 @@ abstract class AppStrings {
   String get recordingTooShort;
   String get sendFailed;
   String get deleteFailed;
+  String get editMessage;
+  String get editMessageHint;
+  String get editedLabel;
+  String get reactToMessage;
+  String get editFailed;
+  String get reactFailed;
+  String unreadMessagesBadge(int count);
+  String newChatMessageFrom(String name);
+  String get newVoiceMessageNotification;
 
   // ===========================================================================
   // 10. CALL HISTORY & CHAT MESSAGES
@@ -733,7 +742,7 @@ class AppStringsEn extends AppStrings {
   @override
   String get timeBankButton => 'Time Bank ⏳';
   @override
-  String get commsButton => 'Comms 🎙️';
+  String get commsButton => 'Chat 💬';
   @override
   String get unpairTooltip => 'Unpair';
   @override
@@ -1473,9 +1482,9 @@ class AppStringsEn extends AppStrings {
 
   // 9. Comms Screen
   @override
-  String get walkieTalkieTitle => 'Walkie-Talkie Comms';
+  String get walkieTalkieTitle => 'Chat';
   @override
-  String get missedCallTitle => 'Missed Walkie-Talkie call';
+  String get missedCallTitle => 'Missed chat message';
   @override
   String get channelSimulatedActive => 'Simulated Channel Active';
   @override
@@ -1487,7 +1496,7 @@ class AppStringsEn extends AppStrings {
   @override
   String get audioStreaming => '🎙️ Streaming audio...';
   @override
-  String get walkieTalkieRules => 'WALKIE-TALKIE RULES';
+  String get walkieTalkieRules => 'CHAT RULES';
   @override
   String get autoPlayVoiceTitle => 'Play directly on child device';
   @override
@@ -1495,11 +1504,11 @@ class AppStringsEn extends AppStrings {
   @override
   String get childCanInitiateTitle => 'Child can initiate call';
   @override
-  String get childCanInitiateSubtitle => 'Allows child to start walkie-talkie connection from their widget.';
+  String get childCanInitiateSubtitle => 'Allows child to start chat from their widget.';
   @override
   String get devicesTitle => 'Devices';
   @override
-  String get quickActionWalkieTalkie => 'Walkie-Talkie';
+  String get quickActionWalkieTalkie => 'Chat';
   @override
   String get chatInputHint => 'Write a message...';
   @override
@@ -1526,6 +1535,25 @@ class AppStringsEn extends AppStrings {
   String get sendFailed => 'Message could not be sent. Is the tablet online?';
   @override
   String get deleteFailed => 'Message could not be deleted.';
+  @override
+  String get editMessage => 'Edit message';
+  @override
+  String get editMessageHint => 'Edit message...';
+  @override
+  String get editedLabel => 'edited';
+  @override
+  String get reactToMessage => 'React';
+  @override
+  String get editFailed => 'Message could not be edited.';
+  @override
+  String get reactFailed => 'Reaction could not be updated.';
+  @override
+  String unreadMessagesBadge(int count) =>
+      count == 1 ? '1 new message' : '$count new messages';
+  @override
+  String newChatMessageFrom(String name) => 'New message from $name';
+  @override
+  String get newVoiceMessageNotification => 'New voice message';
 
   // 10. Call History & Chat Messages
   @override
@@ -1751,7 +1779,7 @@ class AppStringsDe extends AppStrings {
   @override
   String get timeBankButton => 'Zeitkonto ⏳';
   @override
-  String get commsButton => 'Comms 🎙️';
+  String get commsButton => 'Chat 💬';
   @override
   String get unpairTooltip => 'Abkoppeln';
   @override
@@ -2492,9 +2520,9 @@ class AppStringsDe extends AppStrings {
 
   // 9. Comms Screen
   @override
-  String get walkieTalkieTitle => 'Walkie-Talkie Comms';
+  String get walkieTalkieTitle => 'Chat';
   @override
-  String get missedCallTitle => 'Verpasster Walkie-Talkie Anruf';
+  String get missedCallTitle => 'Verpasste Chat-Nachricht';
   @override
   String get channelSimulatedActive => 'Simulierter Kanal Aktiv';
   @override
@@ -2506,7 +2534,7 @@ class AppStringsDe extends AppStrings {
   @override
   String get audioStreaming => '🎙️ Audio wird übertragen...';
   @override
-  String get walkieTalkieRules => 'WALKIE-TALKIE REGELN';
+  String get walkieTalkieRules => 'CHAT-REGELN';
   @override
   String get autoPlayVoiceTitle => 'Direkt beim Kind abspielen';
   @override
@@ -2514,11 +2542,11 @@ class AppStringsDe extends AppStrings {
   @override
   String get childCanInitiateTitle => 'Kind darf Anruf starten';
   @override
-  String get childCanInitiateSubtitle => 'Erlaubt dem Kind, die Walkie-Talkie Verbindung über sein Widget zu initiieren.';
+  String get childCanInitiateSubtitle => 'Erlaubt dem Kind, den Chat über sein Widget zu starten.';
   @override
   String get devicesTitle => 'Geräte';
   @override
-  String get quickActionWalkieTalkie => 'Walkie-Talkie';
+  String get quickActionWalkieTalkie => 'Chat';
   @override
   String get chatInputHint => 'Nachricht schreiben...';
   @override
@@ -2545,6 +2573,25 @@ class AppStringsDe extends AppStrings {
   String get sendFailed => 'Nachricht konnte nicht gesendet werden. Ist das Tablet online?';
   @override
   String get deleteFailed => 'Nachricht konnte nicht gelöscht werden.';
+  @override
+  String get editMessage => 'Nachricht bearbeiten';
+  @override
+  String get editMessageHint => 'Nachricht bearbeiten...';
+  @override
+  String get editedLabel => 'bearbeitet';
+  @override
+  String get reactToMessage => 'Reagieren';
+  @override
+  String get editFailed => 'Nachricht konnte nicht bearbeitet werden.';
+  @override
+  String get reactFailed => 'Reaktion konnte nicht aktualisiert werden.';
+  @override
+  String unreadMessagesBadge(int count) =>
+      count == 1 ? '1 neue Nachricht' : '$count neue Nachrichten';
+  @override
+  String newChatMessageFrom(String name) => 'Neue Nachricht von $name';
+  @override
+  String get newVoiceMessageNotification => 'Neue Sprachnachricht';
 
   // 10. Call History & Chat Messages
   @override

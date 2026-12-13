@@ -34,11 +34,14 @@ import com.familylink.buddy.child.data.CallLogManager
 import com.familylink.buddy.child.data.CommunicationDatabaseHelper
 import com.familylink.buddy.child.data.AccessibilityAutoRecovery
 import com.familylink.buddy.child.data.FamilyChatMessage
+import com.familylink.buddy.child.data.FamilyMessageEditOutcome
 import com.familylink.buddy.child.data.PackageInstallerHelper
 import com.familylink.buddy.child.data.FamilyTimeRepository
 import com.familylink.buddy.child.data.InstalledAppsManager
+import com.familylink.buddy.child.data.ParentPinManager
 import com.familylink.buddy.child.data.SilentCameraManager
 import com.familylink.buddy.child.data.TimeBankHelper
+import com.familylink.buddy.child.data.TimeBankState
 import com.familylink.buddy.child.data.UpdateManager
 import com.familylink.buddy.child.data.VolumeState
 import com.familylink.buddy.child.data.WalkieTalkieAudioManager
@@ -74,7 +77,7 @@ class LocalHttpServer(
         const val MAX_JSON_BODY_BYTES = 10 * 1024 * 1024
         const val MAX_VOICE_AUDIO_BYTES = 8 * 1024 * 1024
         const val FAMILY_CHAT_CHANNEL_ID = "family_chat_messages"
-        private const val FAMILY_CHAT_NOTIFICATION_ID = 2401
+        const val FAMILY_CHAT_NOTIFICATION_ID = 2401
         @Volatile private var instance: LocalHttpServer? = null
 
         data class FamilyMessageValidationResult(
@@ -87,6 +90,29 @@ class LocalHttpServer(
 
         data class FamilyDeleteValidationResult(
             val existing: FamilyChatMessage? = null,
+            val httpStatus: Int = 200,
+            val httpStatusText: String = "OK",
+            val errorMessage: String? = null
+        )
+
+        data class FamilyEditValidationResult(
+            val updatedMessage: FamilyChatMessage? = null,
+            val httpStatus: Int = 200,
+            val httpStatusText: String = "OK",
+            val errorMessage: String? = null
+        )
+
+        data class FamilyReactValidationResult(
+            val updatedMessage: FamilyChatMessage? = null,
+            val httpStatus: Int = 200,
+            val httpStatusText: String = "OK",
+            val errorMessage: String? = null
+        )
+
+        data class FamilyReadValidationResult(
+            val viewer: String? = null,
+            val timestamp: Long = 0L,
+            val unreadCount: Int = 0,
             val httpStatus: Int = 200,
             val httpStatusText: String = "OK",
             val errorMessage: String? = null
@@ -262,6 +288,198 @@ class LocalHttpServer(
                 )
             }
             return FamilyDeleteValidationResult(existing = existing)
+        }
+
+        /**
+         * Validates and applies a sender-only text edit for `POST /comms/messages/edit` and
+         * `PUT /comms/messages`.
+         */
+        fun validateAndEditFamilyMessage(
+            dbHelper: CommunicationDatabaseHelper,
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String> = emptyMap(),
+            editedAt: Long = System.currentTimeMillis()
+        ): FamilyEditValidationResult {
+            val id = parseStringParam(bodyJson, queryParams, "id", "").trim()
+            if (id.isBlank()) {
+                return FamilyEditValidationResult(
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "Missing message id"
+                )
+            }
+
+            val rawRequester = parseStringParam(bodyJson, queryParams, "requester", "")
+                .ifBlank { parseStringParam(bodyJson, queryParams, "sender", "") }
+                .trim()
+                .lowercase()
+            if (rawRequester != "parent" && rawRequester != "child") {
+                return FamilyEditValidationResult(
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "Invalid requester: must be 'parent' or 'child'"
+                )
+            }
+
+            val newText = parseStringParam(bodyJson, queryParams, "text", "").trim()
+            if (newText.isBlank()) {
+                return FamilyEditValidationResult(
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "Text message cannot be blank"
+                )
+            }
+
+            return when (val outcome = dbHelper.editFamilyMessageWithOutcome(id, rawRequester, newText, editedAt)) {
+                is FamilyMessageEditOutcome.Success -> FamilyEditValidationResult(updatedMessage = outcome.message)
+                FamilyMessageEditOutcome.NotFound -> FamilyEditValidationResult(
+                    httpStatus = 404,
+                    httpStatusText = "Not Found",
+                    errorMessage = "Message not found"
+                )
+                FamilyMessageEditOutcome.Forbidden -> FamilyEditValidationResult(
+                    httpStatus = 403,
+                    httpStatusText = "Forbidden",
+                    errorMessage = "Only the sender can edit this message"
+                )
+                FamilyMessageEditOutcome.NotTextMessage -> FamilyEditValidationResult(
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "Only text messages can be edited"
+                )
+                FamilyMessageEditOutcome.InvalidInput -> FamilyEditValidationResult(
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "Invalid message edit payload"
+                )
+            }
+        }
+
+        /**
+         * Validates and toggles an emoji reaction on a chat message for `POST /comms/messages/react`.
+         */
+        fun validateAndToggleFamilyReaction(
+            dbHelper: CommunicationDatabaseHelper,
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String> = emptyMap()
+        ): FamilyReactValidationResult {
+            val id = parseStringParam(bodyJson, queryParams, "id", "").trim()
+            if (id.isBlank()) {
+                return FamilyReactValidationResult(
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "Missing message id"
+                )
+            }
+
+            val reactor = parseStringParam(bodyJson, queryParams, "reactor", "")
+                .ifBlank { parseStringParam(bodyJson, queryParams, "sender", "") }
+                .trim()
+                .lowercase()
+            if (reactor != "parent" && reactor != "child") {
+                return FamilyReactValidationResult(
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "Invalid reactor: must be 'parent' or 'child'"
+                )
+            }
+
+            val emoji = parseStringParam(bodyJson, queryParams, "emoji", "").trim()
+            if (emoji.length > 16) {
+                return FamilyReactValidationResult(
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "Reaction emoji too long"
+                )
+            }
+
+            val updated = dbHelper.toggleFamilyMessageReaction(id, reactor, emoji)
+                ?: return FamilyReactValidationResult(
+                    httpStatus = 404,
+                    httpStatusText = "Not Found",
+                    errorMessage = "Message not found"
+                )
+            return FamilyReactValidationResult(updatedMessage = updated)
+        }
+
+        /**
+         * Validates and updates the read cursor for a viewer (`parent` or `child`) via
+         * `POST /comms/messages/read`.
+         */
+        fun validateAndMarkFamilyMessagesRead(
+            dbHelper: CommunicationDatabaseHelper,
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String> = emptyMap(),
+            nowMs: Long = System.currentTimeMillis()
+        ): FamilyReadValidationResult {
+            val viewer = parseStringParam(bodyJson, queryParams, "viewer", "parent")
+                .trim()
+                .lowercase()
+            if (viewer != "parent" && viewer != "child") {
+                return FamilyReadValidationResult(
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "Invalid viewer: must be 'parent' or 'child'"
+                )
+            }
+
+            val rawTimestamp = bodyJson?.optLong("timestamp", 0L)
+                ?: queryParams["timestamp"]?.toLongOrNull()
+                ?: 0L
+            val effectiveTimestamp = if (rawTimestamp > 0L) rawTimestamp else nowMs
+
+            dbHelper.markFamilyMessagesRead(viewer, effectiveTimestamp)
+            val remainingUnread = dbHelper.getUnreadCountForViewer(viewer)
+            return FamilyReadValidationResult(
+                viewer = viewer,
+                timestamp = effectiveTimestamp,
+                unreadCount = remainingUnread
+            )
+        }
+
+        /**
+         * Builds the JSON response for `GET /comms/messages`, including `unreadCount` for [viewer].
+         */
+        fun buildFamilyMessagesListResponse(
+            dbHelper: CommunicationDatabaseHelper,
+            limit: Int,
+            viewerParam: String? = null
+        ): JSONObject {
+            val viewer = viewerParam?.trim()?.lowercase()?.takeIf { it == "parent" || it == "child" } ?: "parent"
+            val messages = dbHelper.getFamilyMessages(limit)
+            val messagesArray = JSONArray()
+            messages.forEach { messagesArray.put(it.toJson()) }
+            return JSONObject().apply {
+                put("status", "success")
+                put("messages", messagesArray)
+                put("unreadCount", dbHelper.getUnreadCountForViewer(viewer))
+            }
+        }
+
+        /**
+         * Appends parent-facing unread chat count and latest child chat message metadata to
+         * `/status` and `/volume_report` JSON responses.
+         */
+        fun appendChatSummaryToStatusJson(
+            json: JSONObject,
+            dbHelper: CommunicationDatabaseHelper
+        ) {
+            val unreadCount = dbHelper.getUnreadCountForViewer("parent")
+            val latestChild = dbHelper.getLatestMessageFromSender("child")
+            json.put("unreadChatCount", unreadCount)
+            if (latestChild != null) {
+                json.put("latestChildChatId", latestChild.id)
+                json.put("latestChildChatType", latestChild.type)
+                json.put("latestChildChatText", latestChild.text)
+                json.put("latestChildChatDurationMs", latestChild.durationMs)
+                json.put("latestChildChatTimestamp", latestChild.timestamp)
+            } else {
+                json.put("latestChildChatId", "")
+                json.put("latestChildChatType", "")
+                json.put("latestChildChatText", "")
+                json.put("latestChildChatDurationMs", 0L)
+                json.put("latestChildChatTimestamp", 0L)
+            }
         }
 
         fun startServer(context: Context, repository: FamilyTimeRepository): LocalHttpServer {
@@ -519,6 +737,281 @@ class LocalHttpServer(
                 defaultValue = !currentEnabled
             )
         }
+
+        enum class SetPinOutcome { CLEAR, SET, INVALID }
+
+        data class SetPinValidationResult(
+            val outcome: SetPinOutcome,
+            val pin: String,
+            val httpStatus: Int,
+            val httpStatusText: String,
+            val message: String,
+            val hasParentPin: Boolean? = null
+        )
+
+        data class TimeBankAdjustParams(
+            val amount: Int,
+            val description: String,
+            val emoji: String,
+            val categoryId: String?
+        )
+
+        /**
+         * Parses URL-encoded query or form strings (`a=1&b=2`) into decoded key/value pairs.
+         */
+        fun parseQueryParams(queryString: String): Map<String, String> {
+            if (queryString.isBlank()) return emptyMap()
+            return queryString.split("&").filter { it.contains("=") }.associate {
+                val kv = it.split("=", limit = 2)
+                try {
+                    URLDecoder.decode(kv[0], "UTF-8") to URLDecoder.decode(kv.getOrElse(1) { "" }, "UTF-8")
+                } catch (_: Exception) {
+                    kv[0] to kv.getOrElse(1) { "" }
+                }
+            }
+        }
+
+        /**
+         * Extracts an auth token from lowercased HTTP headers (`x-buddy-token`, `authorization`) or `token` query param.
+         */
+        fun extractAuthToken(headers: Map<String, String>, queryParams: Map<String, String>): String? {
+            return headers["x-buddy-token"]
+                ?: headers["authorization"]?.removePrefix("Bearer ")?.trim()
+                ?: queryParams["token"]
+        }
+
+        /**
+         * Checks whether a request for [path] is authorized given the stored [pairingToken] and [incomingToken].
+         */
+        fun isAuthorizedRequest(path: String, pairingToken: String, incomingToken: String?): Boolean {
+            val isPublicPath = path == "/status" || path == "/pair"
+            if (pairingToken.isEmpty() || isPublicPath) return true
+            return incomingToken != null && incomingToken == pairingToken
+        }
+
+        /**
+         * Extracts the PIN value from `/set_pin` JSON body or query parameters.
+         */
+        fun parseSetPinValue(bodyJson: JSONObject?, queryParams: Map<String, String>): String {
+            if (bodyJson != null && bodyJson.has("pin")) {
+                return if (bodyJson.isNull("pin")) "" else bodyJson.optString("pin", "")
+            }
+            return queryParams["pin"] ?: ""
+        }
+
+        /**
+         * Validates a parsed `/set_pin` value into clear, valid-set, or invalid HTTP responses.
+         */
+        fun validateSetPin(pin: String): SetPinValidationResult {
+            return if (pin.isBlank()) {
+                SetPinValidationResult(
+                    outcome = SetPinOutcome.CLEAR,
+                    pin = "",
+                    httpStatus = 200,
+                    httpStatusText = "OK",
+                    message = "PIN removed",
+                    hasParentPin = false
+                )
+            } else if (ParentPinManager.isValidPinFormat(pin)) {
+                SetPinValidationResult(
+                    outcome = SetPinOutcome.SET,
+                    pin = pin,
+                    httpStatus = 200,
+                    httpStatusText = "OK",
+                    message = "PIN set",
+                    hasParentPin = true
+                )
+            } else {
+                SetPinValidationResult(
+                    outcome = SetPinOutcome.INVALID,
+                    pin = pin,
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    message = "Invalid PIN format: must be 4 digits",
+                    hasParentPin = null
+                )
+            }
+        }
+
+        /**
+         * Parses `/toggle_block_app` parameters from JSON, form-urlencoded body, or query parameters.
+         */
+        fun parseToggleBlockAppRequest(
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String>,
+            bodyString: String
+        ): Pair<String, Boolean> {
+            val bodyParams = if (bodyString.contains("=") && !bodyString.trim().startsWith("{")) {
+                parseQueryParams(bodyString)
+            } else {
+                emptyMap()
+            }
+
+            val targetPackage = bodyJson?.takeIf { it.has("package") && !it.isNull("package") }
+                ?.optString("package")?.takeIf { it.isNotBlank() }
+                ?: bodyJson?.takeIf { it.has("packageName") && !it.isNull("packageName") }
+                    ?.optString("packageName")?.takeIf { it.isNotBlank() }
+                ?: bodyParams["package"]?.takeIf { it.isNotBlank() }
+                ?: bodyParams["packageName"]?.takeIf { it.isNotBlank() }
+                ?: queryParams["package"]?.takeIf { it.isNotBlank() }
+                ?: queryParams["packageName"]?.takeIf { it.isNotBlank() }
+                ?: ""
+
+            val isBlocked = if (bodyJson != null && bodyJson.has("blocked") && !bodyJson.isNull("blocked")) {
+                bodyJson.getBoolean("blocked")
+            } else if (bodyJson != null && bodyJson.has("isBlocked") && !bodyJson.isNull("isBlocked")) {
+                bodyJson.getBoolean("isBlocked")
+            } else if (bodyParams.containsKey("blocked")) {
+                bodyParams["blocked"].equals("true", ignoreCase = true) || bodyParams["blocked"] == "1"
+            } else if (bodyParams.containsKey("isBlocked")) {
+                bodyParams["isBlocked"].equals("true", ignoreCase = true) || bodyParams["isBlocked"] == "1"
+            } else if (queryParams.containsKey("blocked")) {
+                queryParams["blocked"].equals("true", ignoreCase = true) || queryParams["blocked"] == "1"
+            } else if (queryParams.containsKey("isBlocked")) {
+                queryParams["isBlocked"].equals("true", ignoreCase = true) || queryParams["isBlocked"] == "1"
+            } else {
+                true
+            }
+
+            return Pair(targetPackage, isBlocked)
+        }
+
+        /**
+         * Resolves [AppRules] from `/set_app_rules` JSON body, `rules` query parameter, or raw body string.
+         */
+        fun resolveSetAppRulesPayload(
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String>,
+            bodyString: String
+        ): AppRules {
+            return if (bodyJson != null) {
+                AppRules.fromJson(bodyJson.toString())
+            } else if (queryParams.containsKey("rules")) {
+                AppRules.fromJson(queryParams["rules"] ?: "")
+            } else if (bodyString.isNotBlank()) {
+                AppRules.fromJson(bodyString)
+            } else {
+                AppRules()
+            }
+        }
+
+        /**
+         * Parses `(totalRemainingMinutes, totalLimitMinutes)` for `/set_screen_time`.
+         */
+        fun parseSetScreenTimeParams(
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String>
+        ): Pair<Int, Int> {
+            val remaining = bodyJson?.optInt("totalRemainingMinutes", -1).let {
+                if (it != null && it != -1) it else queryParams["remaining"]?.toIntOrNull() ?: -1
+            }
+            val limit = bodyJson?.optInt("totalLimitMinutes", -1).let {
+                if (it != null && it != -1) it else queryParams["limit"]?.toIntOrNull() ?: 120
+            }
+            return Pair(remaining, limit)
+        }
+
+        /**
+         * Parses `/time_bank/adjust` request parameters including `categoryId == "null"` normalization.
+         */
+        fun parseTimeBankAdjustRequest(
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String>,
+            defaultBonusDescription: String = "Bonus",
+            defaultDeductDescription: String = "Abzug"
+        ): TimeBankAdjustParams {
+            val amount = parseIntParam(bodyJson, queryParams, "amount", 0)
+            val description = parseStringParam(
+                bodyJson,
+                queryParams,
+                "description",
+                if (amount >= 0) defaultBonusDescription else defaultDeductDescription
+            )
+            val emoji = parseStringParam(
+                bodyJson,
+                queryParams,
+                "emoji",
+                if (amount >= 0) "⏳" else "⚠️"
+            )
+            val categoryId = parseStringParam(bodyJson, queryParams, "categoryId", "")
+                .takeIf { it.isNotBlank() && it != "null" }
+            return TimeBankAdjustParams(
+                amount = amount,
+                description = description,
+                emoji = emoji,
+                categoryId = categoryId
+            )
+        }
+
+        /**
+         * Parses `/time_bank/settings` updates against the [current] [TimeBankState].
+         */
+        fun parseTimeBankSettingsRequest(
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String>,
+            current: TimeBankState
+        ): TimeBankState {
+            val isEnabled = parseBooleanParam(
+                bodyJson,
+                queryParams,
+                listOf("isEnabled", "enabled"),
+                current.isEnabled
+            )
+            val isChildVisible = parseBooleanParam(
+                bodyJson,
+                queryParams,
+                listOf("isChildVisible", "childVisible"),
+                current.isChildVisible
+            )
+            return current.copy(
+                isEnabled = isEnabled,
+                isChildVisible = isChildVisible
+            )
+        }
+
+        /**
+         * Parses `(facing, flash)` for `/take_camera_photo`.
+         */
+        fun parseTakeCameraPhotoParams(
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String>
+        ): Pair<String, Boolean> {
+            val facing = (bodyJson?.takeIf { it.has("facing") && !it.isNull("facing") }
+                ?.optString("facing")?.takeIf { it.isNotBlank() }
+                ?: queryParams["facing"]?.takeIf { it.isNotBlank() }
+                ?: "front").lowercase()
+            val flash = if (bodyJson != null && bodyJson.has("flash") && !bodyJson.isNull("flash")) {
+                bodyJson.optBoolean("flash", false)
+            } else {
+                queryParams["flash"].equals("true", ignoreCase = true) || queryParams["flash"] == "1"
+            }
+            return Pair(facing, flash)
+        }
+
+        /**
+         * Clamps `/app_history?days=...` into `1..30` with default `5`.
+         */
+        fun clampAppHistoryDays(raw: String?): Int =
+            raw?.toIntOrNull()?.coerceIn(1, 30) ?: 5
+
+        /**
+         * Clamps log query limits into `1..[maxVal]` with [defaultVal] fallback.
+         */
+        fun clampLogsLimit(raw: String?, defaultVal: Int = 100, maxVal: Int = 500): Int =
+            raw?.toIntOrNull()?.coerceIn(1, maxVal) ?: defaultVal
+
+        /**
+         * Converts top-level keys of a [JSONObject] into a Kotlin [Map].
+         */
+        fun jsonObjectToMap(json: JSONObject): Map<String, Any> {
+            val map = mutableMapOf<String, Any>()
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                map[k] = json.get(k)
+            }
+            return map
+        }
     }
 
     private var serverSocket: ServerSocket? = null
@@ -621,14 +1114,7 @@ class LocalHttpServer(
             val path = if (queryIdx >= 0) pathAndQuery.substring(0, queryIdx) else pathAndQuery
             val queryString = if (queryIdx >= 0) pathAndQuery.substring(queryIdx + 1) else ""
 
-            val queryParams = queryString.split("&").filter { it.contains("=") }.associate {
-                val kv = it.split("=", limit = 2)
-                try {
-                    URLDecoder.decode(kv[0], "UTF-8") to URLDecoder.decode(kv.getOrElse(1) { "" }, "UTF-8")
-                } catch (e: Exception) {
-                    kv[0] to kv.getOrElse(1) { "" }
-                }
-            }
+            val queryParams = parseQueryParams(queryString)
 
             if (method.equals("OPTIONS", ignoreCase = true)) {
                 sendHttpResponse(writer, 200, "OK", "")
@@ -638,13 +1124,9 @@ class LocalHttpServer(
 
             // Security token verification
             val pairingToken = repository.getOrCreateDeviceTokenSync()
-            val incomingToken = headers["x-buddy-token"]
-                ?: headers["authorization"]?.removePrefix("Bearer ")?.trim()
-                ?: queryParams["token"]
+            val incomingToken = extractAuthToken(headers, queryParams)
 
-            val isPublicPath = path == "/status" || path == "/pair"
-
-            if (pairingToken.isNotEmpty() && !isPublicPath && (incomingToken == null || incomingToken != pairingToken)) {
+            if (!isAuthorizedRequest(path, pairingToken, incomingToken)) {
                 Log.w(TAG, "Unauthorized request to $path: provided token was invalid or missing")
                 val responseJson = JSONObject().apply {
                     put("status", "error")
@@ -772,6 +1254,7 @@ class LocalHttpServer(
                         put("mediaPackage", AudioPlaybackManager.currentMediaPackage ?: "")
                     }
                     put("timestamp", System.currentTimeMillis())
+                    appendChatSummaryToStatusJson(this, CommunicationDatabaseHelper.getInstance(context))
                 }
 
                 sendHttpResponse(writer, 200, "OK", responseJson.toString())
@@ -784,14 +1267,7 @@ class LocalHttpServer(
                 } catch (e: Exception) {
                     null
                 }
-                val facing = (bodyJson?.optString("facing")?.takeIf { it.isNotBlank() }
-                    ?: queryParams["facing"]?.takeIf { it.isNotBlank() }
-                    ?: "front").lowercase()
-                val flash = if (bodyJson != null && bodyJson.has("flash")) {
-                    bodyJson.optBoolean("flash", false)
-                } else {
-                    queryParams["flash"].equals("true", ignoreCase = true) || queryParams["flash"] == "1"
-                }
+                val (facing, flash) = parseTakeCameraPhotoParams(bodyJson, queryParams)
                 handleTakeCameraPhoto(writer, facing, flash)
             } else if (path.contains("/comms/walkie-talkie/simulate_receive")) {
                 try {
@@ -832,7 +1308,7 @@ class LocalHttpServer(
             } else if (path == "/installed_apps") {
                 handleGetInstalledApps(writer)
             } else if (path == "/app_history") {
-                val days = queryParams["days"]?.toIntOrNull()?.coerceIn(1, 30) ?: 5
+                val days = clampAppHistoryDays(queryParams["days"])
                 handleGetAppHistory(writer, days)
             } else if (path == "/add_bonus_minutes") {
                 val bodyString = readBodyString(rawInput, contentLength)
@@ -901,12 +1377,7 @@ class LocalHttpServer(
                 } catch (e: Exception) {
                     null
                 }
-                val remaining = bodyJson?.optInt("totalRemainingMinutes", -1).let {
-                    if (it != null && it != -1) it else queryParams["remaining"]?.toIntOrNull() ?: -1
-                }
-                val limit = bodyJson?.optInt("totalLimitMinutes", -1).let {
-                    if (it != null && it != -1) it else queryParams["limit"]?.toIntOrNull() ?: 120
-                }
+                val (remaining, limit) = parseSetScreenTimeParams(bodyJson, queryParams)
                 if (remaining >= 0) {
                     scope.launch {
                         val current = repository.familyTimeData.first()
@@ -925,25 +1396,21 @@ class LocalHttpServer(
             } else if (path == "/comms/messages" && method.equals("GET", ignoreCase = true)) {
                 handleGetFamilyMessages(writer, queryParams)
             } else if (path == "/comms/messages" && method.equals("POST", ignoreCase = true)) {
-                val bodyString = readBodyString(rawInput, contentLength)
-                val bodyJson = try {
-                    if (bodyString.isNotBlank()) JSONObject(bodyString) else null
-                } catch (e: Exception) {
-                    null
-                }
-                handlePostFamilyMessages(writer, bodyJson)
+                handlePostFamilyMessages(writer, parseOptionalJsonBody(rawInput, contentLength))
+            } else if (path == "/comms/messages" && method.equals("PUT", ignoreCase = true)) {
+                handleEditFamilyMessage(writer, queryParams, parseOptionalJsonBody(rawInput, contentLength))
             } else if (path == "/comms/messages" && method.equals("DELETE", ignoreCase = true)) {
                 handleDeleteFamilyMessage(writer, queryParams, null)
             } else if (path == "/comms/messages/audio" && method.equals("GET", ignoreCase = true)) {
                 handleGetFamilyMessageAudio(writer, queryParams)
+            } else if (path == "/comms/messages/edit" && method.equals("POST", ignoreCase = true)) {
+                handleEditFamilyMessage(writer, queryParams, parseOptionalJsonBody(rawInput, contentLength))
+            } else if (path == "/comms/messages/react" && method.equals("POST", ignoreCase = true)) {
+                handleReactFamilyMessage(writer, queryParams, parseOptionalJsonBody(rawInput, contentLength))
+            } else if (path == "/comms/messages/read" && method.equals("POST", ignoreCase = true)) {
+                handleMarkFamilyMessagesRead(writer, queryParams, parseOptionalJsonBody(rawInput, contentLength))
             } else if (path == "/comms/messages/delete" && method.equals("POST", ignoreCase = true)) {
-                val bodyString = readBodyString(rawInput, contentLength)
-                val bodyJson = try {
-                    if (bodyString.isNotBlank()) JSONObject(bodyString) else null
-                } catch (e: Exception) {
-                    null
-                }
-                handleDeleteFamilyMessage(writer, queryParams, bodyJson)
+                handleDeleteFamilyMessage(writer, queryParams, parseOptionalJsonBody(rawInput, contentLength))
             } else if (path == "/comms/signaling") {
                 val bodyString = readBodyString(rawInput, contentLength)
                 val bodyJson = try {
@@ -953,9 +1420,7 @@ class LocalHttpServer(
                 }
                 val instance = WebRtcManager.activeInstance
                 if (instance != null && bodyJson != null) {
-                    val map = mutableMapOf<String, Any>()
-                    bodyJson.keys().forEach { k -> map[k] = bodyJson.get(k) }
-                    instance.handleSignalingMessage(map)
+                    instance.handleSignalingMessage(jsonObjectToMap(bodyJson))
                     sendHttpResponse(writer, 200, "OK", "{\"status\":\"success\"}")
                 } else {
                     try {
@@ -1473,26 +1938,7 @@ class LocalHttpServer(
         bodyString: String
     ) {
         try {
-            val bodyParams = if (bodyString.contains("=") && !bodyString.trim().startsWith("{")) {
-                bodyString.split("&").filter { it.contains("=") }.associate {
-                    val kv = it.split("=", limit = 2)
-                    try {
-                        URLDecoder.decode(kv[0], "UTF-8") to URLDecoder.decode(kv.getOrElse(1) { "" }, "UTF-8")
-                    } catch (e: Exception) {
-                        kv[0] to kv.getOrElse(1) { "" }
-                    }
-                }
-            } else {
-                emptyMap()
-            }
-
-            val targetPackage = bodyJson?.optString("package")?.takeIf { it.isNotBlank() }
-                ?: bodyJson?.optString("packageName")?.takeIf { it.isNotBlank() }
-                ?: bodyParams["package"]?.takeIf { it.isNotBlank() }
-                ?: bodyParams["packageName"]?.takeIf { it.isNotBlank() }
-                ?: queryParams["package"]?.takeIf { it.isNotBlank() }
-                ?: queryParams["packageName"]?.takeIf { it.isNotBlank() }
-                ?: ""
+            val (targetPackage, isBlocked) = parseToggleBlockAppRequest(bodyJson, queryParams, bodyString)
 
             if (targetPackage.isBlank()) {
                 val responseJson = JSONObject().apply {
@@ -1501,22 +1947,6 @@ class LocalHttpServer(
                 }
                 sendHttpResponse(writer, 400, "Bad Request", responseJson.toString())
                 return
-            }
-
-            val isBlocked = if (bodyJson != null && bodyJson.has("blocked")) {
-                bodyJson.getBoolean("blocked")
-            } else if (bodyJson != null && bodyJson.has("isBlocked")) {
-                bodyJson.getBoolean("isBlocked")
-            } else if (bodyParams.containsKey("blocked")) {
-                bodyParams["blocked"].equals("true", ignoreCase = true) || bodyParams["blocked"] == "1"
-            } else if (bodyParams.containsKey("isBlocked")) {
-                bodyParams["isBlocked"].equals("true", ignoreCase = true) || bodyParams["isBlocked"] == "1"
-            } else if (queryParams.containsKey("blocked")) {
-                queryParams["blocked"].equals("true", ignoreCase = true) || queryParams["blocked"] == "1"
-            } else if (queryParams.containsKey("isBlocked")) {
-                queryParams["isBlocked"].equals("true", ignoreCase = true) || queryParams["isBlocked"] == "1"
-            } else {
-                true
             }
 
             val manager = AppLimitsManager.getInstance(context)
@@ -1551,15 +1981,7 @@ class LocalHttpServer(
         bodyString: String
     ) {
         try {
-            val rules = if (bodyJson != null) {
-                AppRules.fromJson(bodyJson.toString())
-            } else if (queryParams.containsKey("rules")) {
-                AppRules.fromJson(queryParams["rules"] ?: "")
-            } else if (bodyString.isNotBlank()) {
-                AppRules.fromJson(bodyString)
-            } else {
-                AppRules()
-            }
+            val rules = resolveSetAppRulesPayload(bodyJson, queryParams, bodyString)
 
             val manager = AppLimitsManager.getInstance(context)
             synchronized(manager) {
@@ -1700,27 +2122,21 @@ class LocalHttpServer(
         bodyJson: JSONObject?
     ) {
         try {
-            val amount = parseIntParam(bodyJson, queryParams, "amount", 0)
+            val parsed = parseTimeBankAdjustRequest(
+                bodyJson = bodyJson,
+                queryParams = queryParams,
+                defaultBonusDescription = context.getString(com.familylink.buddy.child.R.string.time_bank_default_bonus),
+                defaultDeductDescription = context.getString(com.familylink.buddy.child.R.string.time_bank_default_deduct)
+            )
+            val amount = parsed.amount
             if (amount == 0) {
                 sendHttpResponse(writer, 400, "Bad Request", "{\"status\":\"error\",\"message\":\"Missing or zero 'amount' parameter\"}")
                 return
             }
 
-            val description = parseStringParam(
-                bodyJson,
-                queryParams,
-                "description",
-                if (amount >= 0) context.getString(com.familylink.buddy.child.R.string.time_bank_default_bonus)
-                else context.getString(com.familylink.buddy.child.R.string.time_bank_default_deduct)
-            )
-            val emoji = parseStringParam(
-                bodyJson,
-                queryParams,
-                "emoji",
-                if (amount >= 0) "⏳" else "⚠️"
-            )
-            val categoryId = parseStringParam(bodyJson, queryParams, "categoryId", "")
-                .takeIf { it.isNotBlank() && it != "null" }
+            val description = parsed.description
+            val emoji = parsed.emoji
+            val categoryId = parsed.categoryId
 
             if (categoryId != null) {
                 WifiAccessibilityHelperService.addBonusMinutes(context, categoryId, amount)
@@ -1773,23 +2189,7 @@ class LocalHttpServer(
     ) {
         try {
             val current = runBlocking { repository.timeBankState.first() }
-            val isEnabled = parseBooleanParam(
-                bodyJson,
-                queryParams,
-                listOf("isEnabled", "enabled"),
-                current.isEnabled
-            )
-            val isChildVisible = parseBooleanParam(
-                bodyJson,
-                queryParams,
-                listOf("isChildVisible", "childVisible"),
-                current.isChildVisible
-            )
-
-            val updated = current.copy(
-                isEnabled = isEnabled,
-                isChildVisible = isChildVisible
-            )
+            val updated = parseTimeBankSettingsRequest(bodyJson, queryParams, current)
             runBlocking {
                 repository.updateTimeBankState(updated)
                 FamilyBuddyWidget().updateAll(context)
@@ -1909,6 +2309,7 @@ class LocalHttpServer(
             put("alarmRinging", KidAlarmService.isCurrentlyRinging)
             put("accessibilityConnected", WifiAccessibilityHelperService.instance != null)
             put("accessibilityConfigured", SetupGuideHelper.isAccessibilityServiceConfiguredInSettings(context))
+            appendChatSummaryToStatusJson(this, CommunicationDatabaseHelper.getInstance(context))
         }
         sendHttpResponse(writer, 200, "OK", responseJson.toString())
     }
@@ -1918,35 +2319,38 @@ class LocalHttpServer(
         queryParams: Map<String, String>,
         bodyJson: JSONObject?
     ) {
-        val pin = bodyJson?.optString("pin")
-            ?: queryParams["pin"]
-            ?: ""
-        if (pin.isBlank()) {
-            scope.launch {
-                repository.setParentPin(null)
+        val pin = parseSetPinValue(bodyJson, queryParams)
+        val validation = validateSetPin(pin)
+        when (validation.outcome) {
+            SetPinOutcome.CLEAR -> {
+                scope.launch {
+                    repository.setParentPin(null)
+                }
+                val responseJson = JSONObject().apply {
+                    put("status", "success")
+                    put("message", validation.message)
+                    put("hasParentPin", false)
+                }
+                sendHttpResponse(writer, validation.httpStatus, validation.httpStatusText, responseJson.toString())
             }
-            val responseJson = JSONObject().apply {
-                put("status", "success")
-                put("message", "PIN removed")
-                put("hasParentPin", false)
+            SetPinOutcome.SET -> {
+                scope.launch {
+                    repository.setParentPin(validation.pin)
+                }
+                val responseJson = JSONObject().apply {
+                    put("status", "success")
+                    put("message", validation.message)
+                    put("hasParentPin", true)
+                }
+                sendHttpResponse(writer, validation.httpStatus, validation.httpStatusText, responseJson.toString())
             }
-            sendHttpResponse(writer, 200, "OK", responseJson.toString())
-        } else if (com.familylink.buddy.child.data.ParentPinManager.isValidPinFormat(pin)) {
-            scope.launch {
-                repository.setParentPin(pin)
+            SetPinOutcome.INVALID -> {
+                val responseJson = JSONObject().apply {
+                    put("status", "error")
+                    put("message", validation.message)
+                }
+                sendHttpResponse(writer, validation.httpStatus, validation.httpStatusText, responseJson.toString())
             }
-            val responseJson = JSONObject().apply {
-                put("status", "success")
-                put("message", "PIN set")
-                put("hasParentPin", true)
-            }
-            sendHttpResponse(writer, 200, "OK", responseJson.toString())
-        } else {
-            val responseJson = JSONObject().apply {
-                put("status", "error")
-                put("message", "Invalid PIN format: must be 4 digits")
-            }
-            sendHttpResponse(writer, 400, "Bad Request", responseJson.toString())
         }
     }
 
@@ -1982,7 +2386,7 @@ class LocalHttpServer(
     private fun handleGetCallLogs(writer: PrintWriter, queryParams: Map<String, String>) {
         try {
             val since = queryParams["since"]?.toLongOrNull() ?: 0L
-            val limit = queryParams["limit"]?.toIntOrNull()?.coerceIn(1, 500) ?: 100
+            val limit = clampLogsLimit(queryParams["limit"], defaultVal = 100, maxVal = 500)
 
             if (CallLogManager.hasCallLogPermission(context)) {
                 CallLogManager.syncCallLogs(context, since, limit)
@@ -2005,7 +2409,7 @@ class LocalHttpServer(
         try {
             val since = queryParams["since"]?.toLongOrNull() ?: 0L
             val pkg = queryParams["package"]?.takeIf { it.isNotBlank() }
-            val limit = queryParams["limit"]?.toIntOrNull()?.coerceIn(1, 500) ?: 200
+            val limit = clampLogsLimit(queryParams["limit"], defaultVal = 200, maxVal = 500)
 
             val chats = CommunicationDatabaseHelper.getInstance(context).getChatsSince(since, pkg, limit)
             val responseJson = JSONObject().apply {
@@ -2034,16 +2438,20 @@ class LocalHttpServer(
         }
     }
 
+    private fun parseOptionalJsonBody(rawInput: InputStream, contentLength: Int): JSONObject? {
+        val bodyString = readBodyString(rawInput, contentLength)
+        return try {
+            if (bodyString.isNotBlank()) JSONObject(bodyString) else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun handleGetFamilyMessages(writer: PrintWriter, queryParams: Map<String, String>) {
         try {
-            val limit = queryParams["limit"]?.toIntOrNull()?.coerceIn(1, 500) ?: 200
-            val messages = CommunicationDatabaseHelper.getInstance(context).getFamilyMessages(limit)
-            val messagesArray = JSONArray()
-            messages.forEach { messagesArray.put(it.toJson()) }
-            val responseJson = JSONObject().apply {
-                put("status", "success")
-                put("messages", messagesArray)
-            }
+            val limit = clampLogsLimit(queryParams["limit"], defaultVal = 200, maxVal = 500)
+            val dbHelper = CommunicationDatabaseHelper.getInstance(context)
+            val responseJson = buildFamilyMessagesListResponse(dbHelper, limit, queryParams["viewer"])
             sendHttpResponse(writer, 200, "OK", responseJson.toString())
         } catch (e: Exception) {
             Log.e(TAG, "Error handling GET /comms/messages: ${e.message}", e)
@@ -2077,9 +2485,18 @@ class LocalHttpServer(
             dbHelper.insertFamilyMessage(message)
 
             if (message.sender == "parent") {
-                postIncomingFamilyMessageNotification(context, message)
                 if (CommsActivity.isForegroundActive) {
+                    dbHelper.markFamilyMessagesRead("child", maxOf(System.currentTimeMillis(), message.timestamp))
                     playIncomingChatChime(context)
+                } else {
+                    postIncomingFamilyMessageNotification(context, message)
+                    scope.launch {
+                        try {
+                            FamilyBuddyWidget().updateAll(context.applicationContext)
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "Failed updating widget on incoming chat message", t)
+                        }
+                    }
                 }
             }
 
@@ -2090,6 +2507,105 @@ class LocalHttpServer(
             sendHttpResponse(writer, 200, "OK", responseJson.toString())
         } catch (e: Exception) {
             Log.e(TAG, "Error handling POST /comms/messages: ${e.message}", e)
+            sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
+        }
+    }
+
+    private fun handleEditFamilyMessage(
+        writer: PrintWriter,
+        queryParams: Map<String, String>,
+        bodyJson: JSONObject?
+    ) {
+        try {
+            val dbHelper = CommunicationDatabaseHelper.getInstance(context)
+            val result = validateAndEditFamilyMessage(dbHelper, bodyJson, queryParams)
+            val updated = result.updatedMessage
+            if (updated == null) {
+                val errJson = JSONObject().apply {
+                    put("status", "error")
+                    put("message", result.errorMessage ?: "Cannot edit message")
+                }
+                sendHttpResponse(writer, result.httpStatus, result.httpStatusText, errJson.toString())
+                return
+            }
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("message", updated.toJson())
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error handling edit family message: ${e.message}", e)
+            sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
+        }
+    }
+
+    private fun handleReactFamilyMessage(
+        writer: PrintWriter,
+        queryParams: Map<String, String>,
+        bodyJson: JSONObject?
+    ) {
+        try {
+            val dbHelper = CommunicationDatabaseHelper.getInstance(context)
+            val result = validateAndToggleFamilyReaction(dbHelper, bodyJson, queryParams)
+            val updated = result.updatedMessage
+            if (updated == null) {
+                val errJson = JSONObject().apply {
+                    put("status", "error")
+                    put("message", result.errorMessage ?: "Cannot update reaction")
+                }
+                sendHttpResponse(writer, result.httpStatus, result.httpStatusText, errJson.toString())
+                return
+            }
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("message", updated.toJson())
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error handling react family message: ${e.message}", e)
+            sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
+        }
+    }
+
+    private fun handleMarkFamilyMessagesRead(
+        writer: PrintWriter,
+        queryParams: Map<String, String>,
+        bodyJson: JSONObject?
+    ) {
+        try {
+            val dbHelper = CommunicationDatabaseHelper.getInstance(context)
+            val result = validateAndMarkFamilyMessagesRead(dbHelper, bodyJson, queryParams)
+            val viewer = result.viewer
+            if (viewer == null) {
+                val errJson = JSONObject().apply {
+                    put("status", "error")
+                    put("message", result.errorMessage ?: "Invalid read request")
+                }
+                sendHttpResponse(writer, result.httpStatus, result.httpStatusText, errJson.toString())
+                return
+            }
+            if (viewer == "child") {
+                try {
+                    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    manager?.cancel(FAMILY_CHAT_NOTIFICATION_ID)
+                } catch (_: Throwable) {}
+                scope.launch {
+                    try {
+                        FamilyBuddyWidget().updateAll(context.applicationContext)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Failed updating widget after marking child messages read", t)
+                    }
+                }
+            }
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("viewer", viewer)
+                put("lastReadTs", result.timestamp)
+                put("unreadCount", result.unreadCount)
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error handling mark family messages read: ${e.message}", e)
             sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
         }
     }

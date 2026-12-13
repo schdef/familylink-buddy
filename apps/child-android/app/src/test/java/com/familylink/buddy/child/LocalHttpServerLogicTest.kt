@@ -1,16 +1,20 @@
 package com.familylink.buddy.child
 
+import com.familylink.buddy.child.data.AppRules
 import com.familylink.buddy.child.data.AudioPlaybackManager
 import com.familylink.buddy.child.data.BedtimeSchedule
+import com.familylink.buddy.child.data.TimeBankState
 import com.familylink.buddy.child.data.UpdateManager
 import com.familylink.buddy.child.service.LocalHttpServer
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Base64
 
 class LocalHttpServerLogicTest {
 
@@ -379,5 +383,413 @@ class LocalHttpServerLogicTest {
         assertEquals(-15, txJson.getInt("amount"))
         assertEquals("MANUAL_DEDUCT", txJson.getString("type"))
         assertEquals("games", txJson.getString("categoryId"))
+    }
+
+    @Test
+    fun testParseQueryParamsDecodingAndEdgeCases() {
+        assertTrue(LocalHttpServer.parseQueryParams("").isEmpty())
+        assertTrue(LocalHttpServer.parseQueryParams("   ").isEmpty())
+        assertTrue(LocalHttpServer.parseQueryParams("noequals").isEmpty())
+
+        val parsed = LocalHttpServer.parseQueryParams("a=1&name=Max%20Mustermann&empty=&bad=%ZZ&only=x=y")
+        assertEquals("1", parsed["a"])
+        assertEquals("Max Mustermann", parsed["name"])
+        assertEquals("", parsed["empty"])
+        assertEquals("%ZZ", parsed["bad"])
+        assertEquals("x=y", parsed["only"])
+    }
+
+    @Test
+    fun testExtractAuthTokenAndIsAuthorizedRequest() {
+        assertEquals(
+            "hdr_tok",
+            LocalHttpServer.extractAuthToken(
+                mapOf("x-buddy-token" to "hdr_tok", "authorization" to "Bearer auth_tok"),
+                mapOf("token" to "qry_tok")
+            )
+        )
+        assertEquals(
+            "auth_tok",
+            LocalHttpServer.extractAuthToken(
+                mapOf("authorization" to "Bearer   auth_tok  "),
+                mapOf("token" to "qry_tok")
+            )
+        )
+        assertEquals(
+            "qry_tok",
+            LocalHttpServer.extractAuthToken(emptyMap(), mapOf("token" to "qry_tok"))
+        )
+        assertNull(LocalHttpServer.extractAuthToken(emptyMap(), emptyMap()))
+
+        val token = "sec_123"
+        assertTrue(LocalHttpServer.isAuthorizedRequest("/status", token, null))
+        assertTrue(LocalHttpServer.isAuthorizedRequest("/pair", token, "wrong"))
+        assertTrue(LocalHttpServer.isAuthorizedRequest("/volume_report", "", null))
+        assertFalse(LocalHttpServer.isAuthorizedRequest("/volume_report", token, null))
+        assertFalse(LocalHttpServer.isAuthorizedRequest("/volume_report", token, "wrong"))
+        assertTrue(LocalHttpServer.isAuthorizedRequest("/volume_report", token, token))
+
+        val chatPaths = listOf("/comms/messages", "/comms/messages/edit", "/comms/messages/react", "/comms/messages/read", "/comms/messages/delete")
+        chatPaths.forEach { chatPath ->
+            assertFalse("$chatPath must reject missing token", LocalHttpServer.isAuthorizedRequest(chatPath, token, null))
+            assertFalse("$chatPath must reject wrong token", LocalHttpServer.isAuthorizedRequest(chatPath, token, "wrong"))
+            assertTrue("$chatPath must allow valid token", LocalHttpServer.isAuthorizedRequest(chatPath, token, token))
+        }
+    }
+
+    @Test
+    fun testParseSetPinValueAndValidation() {
+        assertEquals("1234", LocalHttpServer.parseSetPinValue(JSONObject().put("pin", "1234"), mapOf("pin" to "9999")))
+        assertEquals("9999", LocalHttpServer.parseSetPinValue(null, mapOf("pin" to "9999")))
+        assertEquals("9999", LocalHttpServer.parseSetPinValue(JSONObject(), mapOf("pin" to "9999")))
+        assertEquals("", LocalHttpServer.parseSetPinValue(JSONObject().put("pin", JSONObject.NULL), mapOf("pin" to "9999")))
+        assertEquals("", LocalHttpServer.parseSetPinValue(JSONObject().put("pin", ""), mapOf("pin" to "9999")))
+
+        val cleared = LocalHttpServer.validateSetPin("  ")
+        assertEquals(LocalHttpServer.Companion.SetPinOutcome.CLEAR, cleared.outcome)
+        assertEquals(200, cleared.httpStatus)
+        assertEquals(false, cleared.hasParentPin)
+
+        val setValid = LocalHttpServer.validateSetPin("0451")
+        assertEquals(LocalHttpServer.Companion.SetPinOutcome.SET, setValid.outcome)
+        assertEquals(200, setValid.httpStatus)
+        assertEquals(true, setValid.hasParentPin)
+
+        val invalid = LocalHttpServer.validateSetPin("12a4")
+        assertEquals(LocalHttpServer.Companion.SetPinOutcome.INVALID, invalid.outcome)
+        assertEquals(400, invalid.httpStatus)
+        assertNull(invalid.hasParentPin)
+    }
+
+    @Test
+    fun testParseToggleBlockAppRequestAllFormats() {
+        // JSON package + blocked
+        val jsonPrimary = LocalHttpServer.parseToggleBlockAppRequest(
+            JSONObject().put("package", "com.roblox.client").put("blocked", false),
+            emptyMap(),
+            ""
+        )
+        assertEquals(Pair("com.roblox.client", false), jsonPrimary)
+
+        // JSON packageName + isBlocked
+        val jsonAlias = LocalHttpServer.parseToggleBlockAppRequest(
+            JSONObject().put("packageName", "com.youtube").put("isBlocked", true),
+            emptyMap(),
+            ""
+        )
+        assertEquals(Pair("com.youtube", true), jsonAlias)
+
+        // Form-urlencoded body
+        val form = LocalHttpServer.parseToggleBlockAppRequest(
+            null,
+            emptyMap(),
+            "package=com.game.app&blocked=false"
+        )
+        assertEquals(Pair("com.game.app", false), form)
+
+        val formAlias = LocalHttpServer.parseToggleBlockAppRequest(
+            null,
+            emptyMap(),
+            "packageName=com.game.two&isBlocked=1"
+        )
+        assertEquals(Pair("com.game.two", true), formAlias)
+
+        // Query params fallback + default blocked=true
+        val queryDefault = LocalHttpServer.parseToggleBlockAppRequest(
+            null,
+            mapOf("packageName" to "com.query.app"),
+            ""
+        )
+        assertEquals(Pair("com.query.app", true), queryDefault)
+
+        // Missing package
+        val missing = LocalHttpServer.parseToggleBlockAppRequest(null, emptyMap(), "")
+        assertEquals(Pair("", true), missing)
+    }
+
+    @Test
+    fun testResolveSetAppRulesPayload() {
+        val sampleJson = """{"blacklistedPackages":["com.a"],"categories":[{"id":"g","name":"Games","dailyMinutes":20,"packages":["com.b"]}],"bonusMinutes":{"g":5}}"""
+        val fromBodyJson = LocalHttpServer.resolveSetAppRulesPayload(JSONObject(sampleJson), emptyMap(), "")
+        assertEquals(setOf("com.a"), fromBodyJson.blacklistedPackages)
+        assertEquals(1, fromBodyJson.categories.size)
+        assertEquals(5, fromBodyJson.bonusMinutes["g"])
+
+        val fromQuery = LocalHttpServer.resolveSetAppRulesPayload(null, mapOf("rules" to sampleJson), "")
+        assertEquals(setOf("com.a"), fromQuery.blacklistedPackages)
+
+        val fromBodyString = LocalHttpServer.resolveSetAppRulesPayload(null, emptyMap(), sampleJson)
+        assertEquals(setOf("com.a"), fromBodyString.blacklistedPackages)
+
+        val empty = LocalHttpServer.resolveSetAppRulesPayload(null, emptyMap(), "   ")
+        assertEquals(AppRules(), empty)
+    }
+
+    @Test
+    fun testParseSetScreenTimeParams() {
+        assertEquals(
+            Pair(45, 90),
+            LocalHttpServer.parseSetScreenTimeParams(
+                JSONObject().put("totalRemainingMinutes", 45).put("totalLimitMinutes", 90),
+                emptyMap()
+            )
+        )
+        assertEquals(
+            Pair(0, 0),
+            LocalHttpServer.parseSetScreenTimeParams(
+                JSONObject().put("totalRemainingMinutes", 0).put("totalLimitMinutes", 0),
+                mapOf("remaining" to "10", "limit" to "60")
+            )
+        )
+        assertEquals(
+            Pair(25, 180),
+            LocalHttpServer.parseSetScreenTimeParams(
+                null,
+                mapOf("remaining" to "25", "limit" to "180")
+            )
+        )
+        assertEquals(
+            Pair(-1, 120),
+            LocalHttpServer.parseSetScreenTimeParams(null, emptyMap())
+        )
+    }
+
+    @Test
+    fun testParseTimeBankAdjustAndSettingsRequests() {
+        // Positive default description/emoji and literal "null" categoryId normalized to null
+        val pos = LocalHttpServer.parseTimeBankAdjustRequest(
+            JSONObject().put("amount", 15).put("categoryId", "null"),
+            emptyMap()
+        )
+        assertEquals(15, pos.amount)
+        assertEquals("Bonus", pos.description)
+        assertEquals("⏳", pos.emoji)
+        assertNull(pos.categoryId)
+
+        // Negative default description/emoji and explicit categoryId via query params
+        val neg = LocalHttpServer.parseTimeBankAdjustRequest(
+            null,
+            mapOf("amount" to "-10", "categoryId" to "games")
+        )
+        assertEquals(-10, neg.amount)
+        assertEquals("Abzug", neg.description)
+        assertEquals("⚠️", neg.emoji)
+        assertEquals("games", neg.categoryId)
+
+        // Custom description/emoji
+        val custom = LocalHttpServer.parseTimeBankAdjustRequest(
+            JSONObject().put("amount", 5).put("description", "Dishes").put("emoji", "🍽️"),
+            emptyMap()
+        )
+        assertEquals("Dishes", custom.description)
+        assertEquals("🍽️", custom.emoji)
+
+        // Settings request preserves balance/delta while updating flags
+        val current = TimeBankState(isEnabled = true, isChildVisible = false, balance = 42, todayDeltaMinutes = 10, deltaDate = "2026-12-13")
+        val updatedJson = LocalHttpServer.parseTimeBankSettingsRequest(
+            JSONObject().put("enabled", false).put("childVisible", true),
+            emptyMap(),
+            current
+        )
+        assertFalse(updatedJson.isEnabled)
+        assertTrue(updatedJson.isChildVisible)
+        assertEquals(42, updatedJson.balance)
+        assertEquals(10, updatedJson.todayDeltaMinutes)
+
+        val updatedDefault = LocalHttpServer.parseTimeBankSettingsRequest(null, emptyMap(), current)
+        assertEquals(current, updatedDefault)
+    }
+
+    @Test
+    fun testParseTakeCameraPhotoParamsAndClampHelpers() {
+        assertEquals(Pair("front", false), LocalHttpServer.parseTakeCameraPhotoParams(null, emptyMap()))
+        assertEquals(
+            Pair("back", true),
+            LocalHttpServer.parseTakeCameraPhotoParams(
+                JSONObject().put("facing", "BACK").put("flash", true),
+                emptyMap()
+            )
+        )
+        assertEquals(
+            Pair("back", true),
+            LocalHttpServer.parseTakeCameraPhotoParams(
+                JSONObject().put("facing", JSONObject.NULL),
+                mapOf("facing" to "Back", "flash" to "1")
+            )
+        )
+        assertEquals(
+            Pair("front", true),
+            LocalHttpServer.parseTakeCameraPhotoParams(null, mapOf("flash" to "TRUE"))
+        )
+
+        // clampAppHistoryDays
+        assertEquals(5, LocalHttpServer.clampAppHistoryDays(null))
+        assertEquals(5, LocalHttpServer.clampAppHistoryDays("abc"))
+        assertEquals(1, LocalHttpServer.clampAppHistoryDays("0"))
+        assertEquals(1, LocalHttpServer.clampAppHistoryDays("-7"))
+        assertEquals(30, LocalHttpServer.clampAppHistoryDays("99"))
+        assertEquals(14, LocalHttpServer.clampAppHistoryDays("14"))
+
+        // clampLogsLimit
+        assertEquals(100, LocalHttpServer.clampLogsLimit(null, defaultVal = 100, maxVal = 500))
+        assertEquals(200, LocalHttpServer.clampLogsLimit("bad", defaultVal = 200, maxVal = 500))
+        assertEquals(1, LocalHttpServer.clampLogsLimit("0", defaultVal = 100, maxVal = 500))
+        assertEquals(500, LocalHttpServer.clampLogsLimit("999", defaultVal = 100, maxVal = 500))
+        assertEquals(75, LocalHttpServer.clampLogsLimit("75", defaultVal = 100, maxVal = 500))
+
+        // jsonObjectToMap
+        val map = LocalHttpServer.jsonObjectToMap(JSONObject().put("type", "offer").put("sdp", "v=0").put("seq", 3))
+        assertEquals(mapOf("type" to "offer", "sdp" to "v=0", "seq" to 3), map)
+    }
+
+    @Test
+    fun testParseParamHelpers() {
+        val body = JSONObject()
+            .put("str", "hello")
+            .put("blankStr", "   ")
+            .put("nullField", JSONObject.NULL)
+            .put("flag", true)
+            .put("num", 42)
+        val query = mapOf(
+            "str" to "fromQuery",
+            "blankStr" to "fallbackQuery",
+            "nullField" to "fromQueryNull",
+            "qFlag1" to "1",
+            "qFlagTrue" to "TrUe",
+            "qFlagFalse" to "false",
+            "qNum" to "17",
+            "badNum" to "xyz"
+        )
+
+        assertEquals("hello", LocalHttpServer.parseStringParam(body, query, "str", "def"))
+        assertEquals("fallbackQuery", LocalHttpServer.parseStringParam(body, query, "blankStr", "def"))
+        assertEquals("fromQueryNull", LocalHttpServer.parseStringParam(body, query, "nullField", "def"))
+        assertEquals("def", LocalHttpServer.parseStringParam(body, query, "missing", "def"))
+
+        assertTrue(LocalHttpServer.parseBooleanParam(body, query, listOf("missing", "flag"), false))
+        assertTrue(LocalHttpServer.parseBooleanParam(body, query, listOf("qFlag1"), false))
+        assertTrue(LocalHttpServer.parseBooleanParam(body, query, listOf("qFlagTrue"), false))
+        assertFalse(LocalHttpServer.parseBooleanParam(body, query, listOf("qFlagFalse"), true))
+        assertTrue(LocalHttpServer.parseBooleanParam(body, query, listOf("absent"), true))
+
+        assertEquals(42, LocalHttpServer.parseIntParam(body, query, "num", 9))
+        assertEquals(17, LocalHttpServer.parseIntParam(body, query, "qNum", 9))
+        assertEquals(9, LocalHttpServer.parseIntParam(body, query, "badNum", 9))
+    }
+
+    @Test
+    fun testParseSetScheduleAndToggleWifiEdgeCases() {
+        // Comma-separated activeDays in body string
+        val csvBody = LocalHttpServer.parseSetScheduleRequest(
+            JSONObject().put("enabled", false).put("activeDays", "1, 3, 5, bad"),
+            emptyMap()
+        )
+        assertFalse(csvBody.isEnabled)
+        assertEquals(listOf(1, 3, 5), csvBody.activeDays)
+
+        // Query params with empty activeDays=""
+        val emptyCsvQuery = LocalHttpServer.parseSetScheduleRequest(
+            null,
+            mapOf(
+                "isEnabled" to "1",
+                "bedtimeHour" to "21",
+                "bedtimeMinute" to "45",
+                "wakeupHour" to "7",
+                "wakeupMinute" to "15",
+                "activeDays" to ""
+            )
+        )
+        assertTrue(emptyCsvQuery.isEnabled)
+        assertEquals(21, emptyCsvQuery.bedtimeHour)
+        assertEquals(45, emptyCsvQuery.bedtimeMinute)
+        assertEquals(7, emptyCsvQuery.wakeupHour)
+        assertEquals(15, emptyCsvQuery.wakeupMinute)
+        assertTrue(emptyCsvQuery.activeDays.isEmpty())
+
+        // Query params comma-separated activeDays
+        val csvQuery = LocalHttpServer.parseSetScheduleRequest(
+            null,
+            mapOf("enabled" to "false", "activeDays" to "6,7")
+        )
+        assertFalse(csvQuery.isEnabled)
+        assertEquals(listOf(6, 7), csvQuery.activeDays)
+
+        // parseToggleWifiRequest defaults, block-only, and turnOn override
+        assertEquals(Pair(false, true), LocalHttpServer.parseToggleWifiRequest(null, emptyMap()))
+        assertEquals(Pair(true, false), LocalHttpServer.parseToggleWifiRequest(JSONObject().put("block", true), emptyMap()))
+        assertEquals(
+            Pair(true, true),
+            LocalHttpServer.parseToggleWifiRequest(JSONObject().put("block", true).put("turnOn", true), emptyMap())
+        )
+        assertEquals(
+            Pair(false, false),
+            LocalHttpServer.parseToggleWifiRequest(null, mapOf("block" to "0", "turnOn" to "false"))
+        )
+    }
+
+    @Test
+    fun testValidateAndBuildFamilyMessageAdditionalEdges() {
+        // Blank id auto-generates, timestamp <= 0 uses current time
+        val before = System.currentTimeMillis()
+        val textRes = LocalHttpServer.validateAndBuildFamilyMessage(
+            JSONObject()
+                .put("id", "   ")
+                .put("sender", "CHILD")
+                .put("type", "TEXT")
+                .put("text", "Hi Mom")
+                .put("timestamp", 0L)
+        )
+        val after = System.currentTimeMillis()
+        assertEquals(200, textRes.httpStatus)
+        val textMsg = textRes.message!!
+        assertTrue(textMsg.id.startsWith("msg_"))
+        assertEquals("child", textMsg.sender)
+        assertEquals("text", textMsg.type)
+        assertTrue(textMsg.timestamp in before..after)
+
+        // Missing audioBase64
+        val missingAudio = LocalHttpServer.validateAndBuildFamilyMessage(
+            JSONObject().put("sender", "parent").put("type", "voice")
+        )
+        assertEquals(400, missingAudio.httpStatus)
+
+        // Empty decoded audioBase64 (valid base64 of empty string)
+        val emptyAudio = LocalHttpServer.validateAndBuildFamilyMessage(
+            JSONObject().put("sender", "parent").put("type", "voice").put("audioBase64", "   ")
+        )
+        assertEquals(400, emptyAudio.httpStatus)
+
+        // Voice with caption, negative durationMs clamped to 0, out-of-range waveform clamped to 0..100
+        val encoded = Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3, 4))
+        val voiceRes = LocalHttpServer.validateAndBuildFamilyMessage(
+            JSONObject()
+                .put("sender", "child")
+                .put("type", "voice")
+                .put("text", "  Voice caption  ")
+                .put("durationMs", -250L)
+                .put("waveform", JSONArray(listOf(-5, 50, 200)))
+                .put("audioBase64", encoded)
+                .put("timestamp", -10L)
+        )
+        assertEquals(200, voiceRes.httpStatus)
+        val voiceMsg = voiceRes.message!!
+        assertEquals("Voice caption", voiceMsg.text)
+        assertEquals(0L, voiceMsg.durationMs)
+        assertEquals(listOf(0, 50, 100), voiceMsg.waveform)
+        assertTrue(voiceMsg.timestamp > 0L)
+        assertNotNull(voiceRes.decodedAudioBytes)
+    }
+
+    @Test
+    fun testEmptyChatSummaryFieldsOnStatusAndVolumeReport() {
+        val dbHelper = com.familylink.buddy.child.data.CommunicationDatabaseHelper.createInMemoryForTesting()
+        val json = JSONObject()
+        LocalHttpServer.appendChatSummaryToStatusJson(json, dbHelper)
+        assertEquals(0, json.getInt("unreadChatCount"))
+        assertEquals("", json.getString("latestChildChatId"))
+        assertEquals("", json.getString("latestChildChatType"))
+        assertEquals("", json.getString("latestChildChatText"))
+        assertEquals(0L, json.getLong("latestChildChatDurationMs"))
+        assertEquals(0L, json.getLong("latestChildChatTimestamp"))
     }
 }

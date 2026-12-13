@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:parent_app/comms/chat_notification_service.dart';
 import 'package:parent_app/comms/comms_models.dart';
 import 'package:parent_app/comms/comms_repository.dart';
 import 'package:parent_app/comms/comms_screen.dart';
@@ -129,10 +130,12 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     AppStrings.manualLocale = const Locale('en');
+    ChatNotificationService.instance.resetForTesting();
   });
 
   tearDown(() {
     AppStrings.manualLocale = null;
+    ChatNotificationService.instance.resetForTesting();
   });
 
   group('FamilyMessage Model Tests', () {
@@ -174,6 +177,44 @@ void main() {
       expect(msg.isVoice, isTrue);
       expect(msg.waveform, [15, 50, 95]);
       expect(msg.formattedDuration, '1:05');
+      expect(msg.isEdited, isFalse);
+      expect(msg.reactions, isEmpty);
+    });
+
+    test('parses editedAt, isEdited, reactions map & JSON string, copyWith, equality', () {
+      final msg = FamilyMessage.fromJson({
+        'id': 'm3',
+        'sender': 'parent',
+        'type': 'text',
+        'text': 'Edited hello',
+        'timestamp': 1731664200000,
+        'editedAt': 1731664250000,
+        'reactions': {'child': '❤️', 'parent': '👍'},
+      });
+
+      expect(msg.isEdited, isTrue);
+      expect(msg.editedAt, 1731664250000);
+      expect(msg.reactions, {'child': '❤️', 'parent': '👍'});
+
+      final roundTrip = FamilyMessage.fromJson(msg.toJson());
+      expect(roundTrip, equals(msg));
+      expect(roundTrip.hashCode, equals(msg.hashCode));
+
+      final fromReactionsJson = FamilyMessage.fromJson({
+        'id': 'm4',
+        'sender': 'child',
+        'type': 'text',
+        'text': 'Hi',
+        'timestamp': 1731664300000,
+        'reactionsJson': '{"child":"😂"}',
+      });
+      expect(fromReactionsJson.reactions, {'child': '😂'});
+      expect(fromReactionsJson.isEdited, isFalse);
+
+      final cleared = msg.copyWith(clearEditedAt: true, reactions: const {});
+      expect(cleared.isEdited, isFalse);
+      expect(cleared.reactions, isEmpty);
+      expect(cleared, isNot(equals(msg)));
     });
   });
 
@@ -478,6 +519,133 @@ void main() {
       expect(deletedChild, isFalse);
       expect(repo.familyMessages.map((m) => m.id), ['c_1']);
     });
+
+    test('fetchFamilyMessages parses unreadCount, editFamilyMessage, toggleReaction, and markMessagesRead', () async {
+      final serverMessages = <Map<String, dynamic>>[
+        {
+          'id': 'p_1',
+          'sender': 'parent',
+          'type': 'text',
+          'text': 'Original text',
+          'durationMs': 0,
+          'waveform': <int>[],
+          'timestamp': 1000,
+          'editedAt': null,
+          'reactions': <String, String>{},
+        },
+        {
+          'id': 'c_1',
+          'sender': 'child',
+          'type': 'text',
+          'text': 'Child msg',
+          'durationMs': 0,
+          'waveform': <int>[],
+          'timestamp': 2000,
+          'reactions': <String, String>{},
+        },
+      ];
+      int serverUnread = 3;
+
+      final mockClient = MockClient((request) async {
+        if (request.method == 'GET' && request.url.path == '/comms/messages') {
+          expect(request.url.queryParameters['viewer'], 'parent');
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'unreadCount': serverUnread,
+              'messages': serverMessages,
+            }),
+            200,
+          );
+        }
+        if (request.method == 'POST' && request.url.path == '/comms/messages/edit') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(body['requester'], 'parent');
+          if (body['id'] != 'p_1') {
+            return http.Response('Forbidden', 403);
+          }
+          serverMessages[0]['text'] = body['text'];
+          serverMessages[0]['editedAt'] = 3000;
+          return http.Response(
+            jsonEncode({'status': 'success', 'message': serverMessages[0]}),
+            200,
+          );
+        }
+        if (request.method == 'POST' && request.url.path == '/comms/messages/react') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(body['reactor'], 'parent');
+          final target = serverMessages.firstWhere((m) => m['id'] == body['id']);
+          final reactions = Map<String, String>.from(target['reactions'] as Map);
+          final emoji = body['emoji'] as String;
+          if (reactions['parent'] == emoji) {
+            reactions.remove('parent');
+          } else {
+            reactions['parent'] = emoji;
+          }
+          target['reactions'] = reactions;
+          return http.Response(
+            jsonEncode({'status': 'success', 'message': target}),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (request.method == 'POST' && request.url.path == '/comms/messages/read') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(body['viewer'], 'parent');
+          serverUnread = 0;
+          return http.Response(jsonEncode({'status': 'success'}), 200);
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final repo = CommsRepository(httpClient: mockClient);
+      await repo.fetchFamilyMessages('tok_123', localIpAddress: '192.168.1.50');
+      expect(repo.unreadCount, 3);
+
+      final editOk = await repo.editFamilyMessage(
+        'tok_123',
+        'p_1',
+        'Updated text',
+        localIpAddress: '192.168.1.50',
+      );
+      expect(editOk, isTrue);
+      expect(repo.familyMessages.first.text, 'Updated text');
+      expect(repo.familyMessages.first.isEdited, isTrue);
+
+      final editForbidden = await repo.editFamilyMessage(
+        'tok_123',
+        'c_1',
+        'Hack',
+        localIpAddress: '192.168.1.50',
+      );
+      expect(editForbidden, isFalse);
+
+      final reactAdd = await repo.toggleReaction(
+        'tok_123',
+        'c_1',
+        '❤️',
+        localIpAddress: '192.168.1.50',
+      );
+      expect(reactAdd, isTrue);
+      expect(repo.familyMessages.last.reactions['parent'], '❤️');
+
+      final reactToggleOff = await repo.toggleReaction(
+        'tok_123',
+        'c_1',
+        '❤️',
+        localIpAddress: '192.168.1.50',
+      );
+      expect(reactToggleOff, isTrue);
+      expect(repo.familyMessages.last.reactions, isEmpty);
+
+      final readOk = await repo.markMessagesRead(
+        'tok_123',
+        timestamp: 2000,
+        localIpAddress: '192.168.1.50',
+      );
+      expect(readOk, isTrue);
+      expect(repo.unreadCount, 0);
+    });
   });
 
   group('CommsScreen WhatsApp-Like Chat & Voice UI Tests', () {
@@ -754,6 +922,138 @@ void main() {
       );
       expect(find.byKey(const ValueKey('recording_bar')), findsNothing);
     });
+
+    testWidgets('edits own text message, toggles emoji reactions, and tracks active chat', (tester) async {
+      bool markedRead = false;
+      final serverMessages = <Map<String, dynamic>>[
+        {
+          'id': 'c_1',
+          'sender': 'child',
+          'type': 'text',
+          'text': 'Can I have dessert?',
+          'durationMs': 0,
+          'waveform': <int>[],
+          'timestamp': 1731664000000,
+          'reactions': <String, String>{},
+        },
+        {
+          'id': 'p_1',
+          'sender': 'parent',
+          'type': 'text',
+          'text': 'Clean room first',
+          'durationMs': 0,
+          'waveform': <int>[],
+          'timestamp': 1731664060000,
+          'reactions': <String, String>{},
+        },
+      ];
+
+      final mockClient = MockClient((request) async {
+        if (request.method == 'GET' && request.url.path == '/comms/messages') {
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'unreadCount': markedRead ? 0 : 1,
+              'messages': serverMessages,
+            }),
+            200,
+          );
+        }
+        if (request.method == 'POST' && request.url.path == '/comms/messages/read') {
+          markedRead = true;
+          return http.Response(jsonEncode({'status': 'success'}), 200);
+        }
+        if (request.method == 'POST' && request.url.path == '/comms/messages/edit') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          serverMessages[1]['text'] = body['text'];
+          serverMessages[1]['editedAt'] = 1731664120000;
+          return http.Response(
+            jsonEncode({'status': 'success', 'message': serverMessages[1]}),
+            200,
+          );
+        }
+        if (request.method == 'POST' && request.url.path == '/comms/messages/react') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final target = serverMessages.firstWhere((m) => m['id'] == body['id']);
+          final reactions = Map<String, String>.from(target['reactions'] as Map);
+          final emoji = body['emoji'] as String;
+          if (reactions['parent'] == emoji) {
+            reactions.remove('parent');
+          } else {
+            reactions['parent'] = emoji;
+          }
+          target['reactions'] = reactions;
+          return http.Response(
+            jsonEncode({'status': 'success', 'message': target}),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final repo = CommsRepository(httpClient: mockClient);
+      final fakeAudio = FakeWalkieTalkieAudioService();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CommsScreen(
+            device: device,
+            localIpAddress: device.localIpAddress,
+            repository: repo,
+            audioService: fakeAudio,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(ChatNotificationService.instance.activeChatDeviceId, device.id);
+      expect(markedRead, isTrue);
+
+      // Tap child message -> action sheet has emoji reactions, no edit/delete
+      await tester.tap(find.byKey(const ValueKey('msg_bubble_c_1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('react_emoji_c_1_❤️')), findsOneWidget);
+      expect(find.byKey(const ValueKey('action_edit_msg_c_1')), findsNothing);
+      expect(find.byKey(const ValueKey('action_delete_msg_c_1')), findsNothing);
+
+      // Add ❤️ reaction on child message
+      await tester.tap(find.byKey(const ValueKey('react_emoji_c_1_❤️')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('reaction_pill_c_1_❤️')), findsOneWidget);
+
+      // Tap reaction pill to toggle it off
+      await tester.tap(find.byKey(const ValueKey('reaction_pill_c_1_❤️')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('reaction_pill_c_1_❤️')), findsNothing);
+
+      // Tap own parent message -> action sheet has Edit & Delete
+      await tester.tap(find.byKey(const ValueKey('msg_bubble_p_1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('action_edit_msg_p_1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('action_delete_msg_p_1')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('action_edit_msg_p_1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('editing_banner')), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('chat_text_input')),
+        'Clean room & brush teeth!',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('btn_send_text')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('editing_banner')), findsNothing);
+      expect(find.text('Clean room & brush teeth!'), findsOneWidget);
+      expect(find.byKey(const ValueKey('edited_label_p_1')), findsOneWidget);
+
+      // Unmount CommsScreen -> clears activeChatDeviceId
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(ChatNotificationService.instance.activeChatDeviceId, isNull);
+    });
   });
 
   group('VolumeControlScreen Navigation Tests', () {
@@ -822,6 +1122,257 @@ void main() {
 
       volRepo.stopPolling();
     });
+
+    testWidgets('displays unread chat badge from volume_report and opens CommsScreen on deep-link',
+        (tester) async {
+      const notifChannel = MethodChannel(ChatNotificationService.channelName);
+      ChatNotificationService.instance.enableChannelForTesting = true;
+      String? pendingDeviceId = 'tab-badge';
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(notifChannel, (call) async {
+        if (call.method == 'consumePendingOpenChatDeviceId') {
+          final out = pendingDeviceId;
+          pendingDeviceId = null;
+          return out;
+        }
+        if (call.method == 'requestNotificationPermission') {
+          return true;
+        }
+        return true;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(notifChannel, null);
+      });
+
+      final device = PairedDevice(
+        id: 'tab-badge',
+        name: 'Maya Tablet',
+        token: 'tok_maya',
+        localIpAddress: '192.168.1.77',
+        port: 8085,
+        lastSeen: DateTime.now(),
+      );
+
+      final mockClient = MockClient((request) async {
+        if (request.url.path == '/volume_report') {
+          return http.Response(
+            jsonEncode({
+              'mediaVolume': 5,
+              'ringtoneVolume': 5,
+              'alarmVolume': 5,
+              'maxMediaVolume': 15,
+              'maxRingtoneVolume': 15,
+              'maxAlarmVolume': 15,
+              'isMuted': false,
+              'isMusicActive': false,
+              'unreadChatCount': 4,
+              'latestChildChatId': 'c_99',
+              'latestChildChatType': 'text',
+              'latestChildChatText': 'Mom!',
+              'latestChildChatTimestamp': 1731665000000,
+              'latestChildChatDurationMs': 0,
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/comms/messages') {
+          return http.Response(
+            jsonEncode({'status': 'success', 'unreadCount': 0, 'messages': []}),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'status': 'success'}), 200);
+      });
+
+      final volRepo = VolumeRepository(httpClient: mockClient);
+      volRepo.localIpAddress = device.localIpAddress;
+
+      await http.runWithClient(() async {
+        await tester.pumpWidget(
+          ChangeNotifierProvider<VolumeRepository>.value(
+            value: volRepo,
+            child: MaterialApp(
+              home: VolumeControlScreen(device: device),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Pending deep-link opened CommsScreen directly
+        expect(find.byType(CommsScreen), findsOneWidget);
+
+        // Navigate back to VolumeControlScreen
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byType(VolumeControlScreen), findsOneWidget);
+
+        // Badge shows 4 from volume_report
+        expect(find.byKey(const ValueKey('chat_unread_badge')), findsOneWidget);
+        expect(find.text('4'), findsOneWidget);
+
+        volRepo.stopPolling();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      }, () => mockClient);
+    });
+
+    testWidgets('DeviceListScreen parses unreadChatCount from /status and renders unread badge on Chat button',
+        (tester) async {
+      final device = PairedDevice(
+        id: 'tab-list-1',
+        name: 'Noah Tablet',
+        token: 'tok_noah',
+        localIpAddress: '192.168.1.88',
+        port: 8085,
+        lastSeen: DateTime.now(),
+      );
+      SharedPreferences.setMockInitialValues({
+        'paired_devices_list': jsonEncode([device.toJson()]),
+      });
+
+      final mockClient = MockClient((request) async {
+        if (request.url.path == '/status') {
+          return http.Response(
+            jsonEncode({
+              'status': 'online',
+              'deviceName': 'Noah Tablet',
+              'unreadChatCount': 2,
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'status': 'success'}), 200);
+      });
+
+      final repo = PairingRepository(httpClient: mockClient);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DeviceListScreen(
+            repository: repo,
+            autoRediscover: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Chat 💬'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('device_chat_unread_badge_tab-list-1')),
+        findsOneWidget,
+      );
+      expect(find.text('2'), findsOneWidget);
+    });
+  });
+
+  group('ChatNotificationService Unit Tests', () {
+    test('handles MissingPluginException gracefully', () async {
+      final service = ChatNotificationService(
+        channel: const MethodChannel('com.familylink.buddy.parent/notif_missing'),
+      );
+      expect(await service.requestNotificationPermission(), isFalse);
+      expect(
+        await service.showIncomingChatNotification(
+          deviceId: 'd1',
+          deviceName: 'Tab',
+          messageId: 'm1',
+          senderLabel: 'New message',
+          bodyText: 'Hi',
+        ),
+        isFalse,
+      );
+      await service.cancelChatNotifications(deviceId: 'd1');
+      expect(await service.consumePendingOpenChatDeviceId(), isNull);
+    });
+
+    test('suppresses when activeChatDeviceId matches, deduplicates by messageId/timestamp, and emits onOpenChat',
+        () async {
+      const channel = MethodChannel('com.familylink.buddy.parent/notif_unit');
+      final calls = <MethodCall>[];
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        if (call.method == 'requestNotificationPermission') return true;
+        if (call.method == 'showIncomingChatNotification') return true;
+        if (call.method == 'consumePendingOpenChatDeviceId') return 'tab-42';
+        return true;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      final service = ChatNotificationService(channel: channel);
+      await service.initialize();
+
+      expect(await service.requestNotificationPermission(), isTrue);
+
+      // Suppressed when chat is open
+      service.setActiveChatDevice('tab-1');
+      expect(
+        await service.maybeNotifyFromReport(
+          deviceId: 'tab-1',
+          deviceName: 'Emma',
+          unreadCount: 1,
+          latestMessageId: 'msg-1',
+          latestMessageType: 'text',
+          latestMessageText: 'Hello!',
+          latestTimestamp: 1000,
+        ),
+        isFalse,
+      );
+
+      // Allowed when chat is not open
+      service.setActiveChatDevice(null);
+      expect(
+        await service.maybeNotifyFromReport(
+          deviceId: 'tab-1',
+          deviceName: 'Emma',
+          unreadCount: 1,
+          latestMessageId: 'msg-1',
+          latestMessageType: 'text',
+          latestMessageText: 'Hello!',
+          latestTimestamp: 1000,
+        ),
+        isTrue,
+      );
+
+      // Deduplicated for same messageId
+      expect(
+        await service.maybeNotifyFromReport(
+          deviceId: 'tab-1',
+          deviceName: 'Emma',
+          unreadCount: 2,
+          latestMessageId: 'msg-1',
+          latestMessageType: 'text',
+          latestMessageText: 'Hello!',
+          latestTimestamp: 1000,
+        ),
+        isFalse,
+      );
+
+      // Emits onOpenChat callback from native
+      final openedIds = <String>[];
+      final sub = service.onOpenChatDeviceStream.listen(openedIds.add);
+      final codec = const StandardMethodCodec();
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+        channel.name,
+        codec.encodeMethodCall(const MethodCall('onOpenChat', 'tab-1')),
+        (_) {},
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(openedIds, ['tab-1']);
+      await sub.cancel();
+
+      expect(await service.consumePendingOpenChatDeviceId(), 'tab-42');
+      expect(
+        calls.where((c) => c.method == 'showIncomingChatNotification').length,
+        1,
+      );
+    });
   });
 
   group('EN & DE Localization Parity for Family Chat & Navigation', () {
@@ -831,8 +1382,12 @@ void main() {
 
       expect(en.devicesTitle, 'Devices');
       expect(de.devicesTitle, 'Geräte');
-      expect(en.quickActionWalkieTalkie, 'Walkie-Talkie');
-      expect(de.quickActionWalkieTalkie, 'Walkie-Talkie');
+      expect(en.quickActionWalkieTalkie, 'Chat');
+      expect(de.quickActionWalkieTalkie, 'Chat');
+      expect(en.commsButton, 'Chat 💬');
+      expect(de.commsButton, 'Chat 💬');
+      expect(en.walkieTalkieTitle, 'Chat');
+      expect(de.walkieTalkieTitle, 'Chat');
       expect(en.chatInputHint, isNotEmpty);
       expect(de.chatInputHint, isNot(equals(en.chatInputHint)));
       expect(en.recordingLabel, isNotEmpty);
@@ -859,6 +1414,22 @@ void main() {
       expect(de.sendFailed, isNot(equals(en.sendFailed)));
       expect(en.deleteFailed, isNotEmpty);
       expect(de.deleteFailed, isNot(equals(en.deleteFailed)));
+      expect(en.editMessage, isNotEmpty);
+      expect(de.editMessage, isNot(equals(en.editMessage)));
+      expect(en.editedLabel, 'edited');
+      expect(de.editedLabel, 'bearbeitet');
+      expect(en.reactToMessage, isNotEmpty);
+      expect(de.reactToMessage, isNot(equals(en.reactToMessage)));
+      expect(en.editFailed, isNotEmpty);
+      expect(de.editFailed, isNot(equals(en.editFailed)));
+      expect(en.reactFailed, isNotEmpty);
+      expect(de.reactFailed, isNot(equals(en.reactFailed)));
+      expect(en.unreadMessagesBadge(2), isNotEmpty);
+      expect(de.unreadMessagesBadge(2), isNot(equals(en.unreadMessagesBadge(2))));
+      expect(en.newChatMessageFrom('Emma'), isNotEmpty);
+      expect(de.newChatMessageFrom('Emma'), isNot(equals(en.newChatMessageFrom('Emma'))));
+      expect(en.newVoiceMessageNotification, isNotEmpty);
+      expect(de.newVoiceMessageNotification, isNot(equals(en.newVoiceMessageNotification)));
     });
   });
 }

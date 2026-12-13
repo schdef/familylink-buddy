@@ -37,6 +37,7 @@ import com.familylink.buddy.child.ui.SharedPoolSlice
 import com.familylink.buddy.child.ui.TimeBankImpactCard
 import com.familylink.buddy.child.data.FamilyTimeData
 import com.familylink.buddy.child.data.FamilyTimeRepository
+import com.familylink.buddy.child.data.CommunicationDatabaseHelper
 import com.familylink.buddy.child.service.WidgetUpdateService
 import com.familylink.buddy.child.widget.FamilyBuddyWidget
 import com.familylink.buddy.child.service.CommsActivity
@@ -91,6 +92,46 @@ class Particle(var x: Float, var y: Float, val vx: Float, val vy: Float, val siz
     }
 }
 
+internal enum class CriticalPermission {
+    ACCESSIBILITY,
+    OVERLAY,
+    USAGE_ACCESS
+}
+
+internal sealed class AlarmRepeatSummary {
+    object Once : AlarmRepeatSummary()
+    object EveryDay : AlarmRepeatSummary()
+    object SchoolDays : AlarmRepeatSummary()
+    data class CustomDays(val isoDays: List<Int>) : AlarmRepeatSummary()
+}
+
+internal fun formatPairingCode(token: String?): String {
+    if (token.isNullOrEmpty()) return "------"
+    return if (token.length >= 6) token.take(6).uppercase(java.util.Locale.US) else "123456"
+}
+
+internal fun computeMissingCriticalPermissions(
+    isAccessibilityEnabled: Boolean,
+    isAccessibilityMalfunctioning: Boolean,
+    hasOverlayPermission: Boolean,
+    hasUsageAccess: Boolean
+): List<CriticalPermission> = buildList {
+    if (!isAccessibilityEnabled && !isAccessibilityMalfunctioning) {
+        add(CriticalPermission.ACCESSIBILITY)
+    }
+    if (!hasOverlayPermission) add(CriticalPermission.OVERLAY)
+    if (!hasUsageAccess) add(CriticalPermission.USAGE_ACCESS)
+}
+
+internal fun classifyAlarmRepeatSummary(activeDays: List<Int>): AlarmRepeatSummary {
+    return when {
+        activeDays.isEmpty() -> AlarmRepeatSummary.Once
+        activeDays == listOf(1, 2, 3, 4, 5, 6, 7) -> AlarmRepeatSummary.EveryDay
+        activeDays == listOf(1, 2, 3, 4, 5) -> AlarmRepeatSummary.SchoolDays
+        else -> AlarmRepeatSummary.CustomDays(activeDays.filter { it in 1..7 })
+    }
+}
+
 class MainActivity : ComponentActivity() {
 
     private lateinit var repository: FamilyTimeRepository
@@ -99,6 +140,7 @@ class MainActivity : ComponentActivity() {
     private val hasCameraPermissionState = mutableStateOf(false)
     private val isAccessibilityEnabledState = mutableStateOf(false)
     private val isAccessibilityMalfunctioningState = mutableStateOf(false)
+    private val unreadChatCountState = mutableStateOf(0)
 
     private fun playCoinSound() {
         try {
@@ -256,7 +298,16 @@ class MainActivity : ComponentActivity() {
                     val hasCameraPermission by hasCameraPermissionState
                     val isAccessibilityEnabled by isAccessibilityEnabledState
                     val isAccessibilityMalfunctioning by isAccessibilityMalfunctioningState
+                    val unreadChatCount by unreadChatCountState
                     val isServiceConnected by WifiAccessibilityHelperService.isConnectedFlow.collectAsState()
+
+                    LaunchedEffect(Unit) {
+                        val dbHelper = CommunicationDatabaseHelper.getInstance(applicationContext)
+                        unreadChatCountState.value = dbHelper.getUnreadCountForViewer("child")
+                        dbHelper.familyMessagesUpdatedFlow.collect {
+                            unreadChatCountState.value = dbHelper.getUnreadCountForViewer("child")
+                        }
+                    }
 
                     LaunchedEffect(isServiceConnected) {
                         isAccessibilityEnabledState.value = SetupGuideHelper.isAccessibilityServiceEnabled(this@MainActivity)
@@ -284,8 +335,7 @@ class MainActivity : ComponentActivity() {
                                 token = token
                             )
                             qrBitmap = QrCodeGenerator.generateQrCode(payload)
-                            val code = if (token.length >= 6) token.take(6).uppercase() else "123456"
-                            pairingCode = code
+                            pairingCode = formatPairingCode(token)
                         }
                     }
 
@@ -459,12 +509,17 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 // Minimal critical permission alert ONLY if a critical permission is missing or malfunctioning
-                                val missingCritical = buildList {
-                                    if (!isAccessibilityEnabled && !isAccessibilityMalfunctioning) {
-                                        add(stringResource(R.string.perm_name_a11y))
+                                val missingCritical = computeMissingCriticalPermissions(
+                                    isAccessibilityEnabled = isAccessibilityEnabled,
+                                    isAccessibilityMalfunctioning = isAccessibilityMalfunctioning,
+                                    hasOverlayPermission = hasOverlayPermission,
+                                    hasUsageAccess = hasUsageAccess
+                                ).map { perm ->
+                                    when (perm) {
+                                        CriticalPermission.ACCESSIBILITY -> stringResource(R.string.perm_name_a11y)
+                                        CriticalPermission.OVERLAY -> stringResource(R.string.perm_name_overlay)
+                                        CriticalPermission.USAGE_ACCESS -> stringResource(R.string.perm_name_usage)
                                     }
-                                    if (!hasOverlayPermission) add(stringResource(R.string.perm_name_overlay))
-                                    if (!hasUsageAccess) add(stringResource(R.string.perm_name_usage))
                                 }
                                 if (missingCritical.isNotEmpty() || isAccessibilityMalfunctioning) {
                                     val bannerText = when {
@@ -626,23 +681,47 @@ class MainActivity : ComponentActivity() {
                                     Spacer(modifier = Modifier.height(14.dp))
                                 }
 
-                                // Walkie-Talkie Comms Card (Clean & Kid-Friendly)
+                                // Chat Comms Card (Clean & Kid-Friendly)
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(18.dp),
                                     colors = CardDefaults.cardColors(containerColor = Color(0xFF161F28)),
                                     border = androidx.compose.foundation.BorderStroke(
-                                        width = 1.dp,
-                                        color = Color(0xFF6366F1).copy(alpha = 0.25f)
+                                        width = if (unreadChatCount > 0) 1.5.dp else 1.dp,
+                                        color = if (unreadChatCount > 0) {
+                                            Color(0xFF66FCF1).copy(alpha = 0.65f)
+                                        } else {
+                                            Color(0xFF6366F1).copy(alpha = 0.25f)
+                                        }
                                     )
                                 ) {
                                     Column(modifier = Modifier.padding(18.dp)) {
-                                        Text(
-                                            text = stringResource(R.string.walkie_talkie_title),
-                                            fontSize = 17.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.walkie_talkie_title),
+                                                fontSize = 17.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                            if (unreadChatCount > 0) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = Color(0xFFEF4444)
+                                                ) {
+                                                    Text(
+                                                        text = stringResource(R.string.comms_unread_badge, unreadChatCount),
+                                                        color = Color.White,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                         Spacer(modifier = Modifier.height(6.dp))
                                         Text(
                                             text = stringResource(R.string.walkie_talkie_desc),
@@ -794,6 +873,7 @@ class MainActivity : ComponentActivity() {
         ) == PackageManager.PERMISSION_GRANTED
         isAccessibilityEnabledState.value = SetupGuideHelper.isAccessibilityServiceEnabled(this)
         isAccessibilityMalfunctioningState.value = SetupGuideHelper.isAccessibilityServiceMalfunctioning(this)
+        unreadChatCountState.value = CommunicationDatabaseHelper.getInstance(applicationContext).getUnreadCountForViewer("child")
         refreshRealAppUsageData()
     }
 
@@ -869,11 +949,11 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun KidAlarmStatusCard(alarmConfig: AlarmClockConfig) {
-    val repeatSummary = when {
-        alarmConfig.activeDays.isEmpty() -> stringResource(R.string.kid_alarm_once)
-        alarmConfig.activeDays == listOf(1, 2, 3, 4, 5, 6, 7) -> stringResource(R.string.kid_alarm_every_day)
-        alarmConfig.activeDays == listOf(1, 2, 3, 4, 5) -> stringResource(R.string.kid_alarm_school_days)
-        else -> alarmConfig.activeDays.mapNotNull { day ->
+    val repeatSummary = when (val summary = classifyAlarmRepeatSummary(alarmConfig.activeDays)) {
+        AlarmRepeatSummary.Once -> stringResource(R.string.kid_alarm_once)
+        AlarmRepeatSummary.EveryDay -> stringResource(R.string.kid_alarm_every_day)
+        AlarmRepeatSummary.SchoolDays -> stringResource(R.string.kid_alarm_school_days)
+        is AlarmRepeatSummary.CustomDays -> summary.isoDays.mapNotNull { day ->
             when (day) {
                 1 -> stringResource(R.string.kid_alarm_day_mon)
                 2 -> stringResource(R.string.kid_alarm_day_tue)

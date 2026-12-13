@@ -8,6 +8,7 @@ import 'time_bank/time_bank_repository.dart';
 import 'bedtime/bedtime_repository.dart';
 import 'screenshot/screenshot_repository.dart';
 import 'app_limits/app_limits_repository.dart';
+import 'comms/chat_notification_service.dart';
 import 'comms/comms_repository.dart';
 import 'alarm_clock/alarm_clock_repository.dart';
 import 'l10n/app_strings.dart';
@@ -97,6 +98,7 @@ class _InitialRouterState extends State<InitialRouter> {
 
   Future<void> _routeInitialScreen() async {
     try {
+      await ChatNotificationService.instance.initialize();
       final pairedDevice = await PairingRepository().loadPairedDevice();
       if (mounted) {
         setState(() {

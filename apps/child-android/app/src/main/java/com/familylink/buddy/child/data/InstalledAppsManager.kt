@@ -66,6 +66,28 @@ object InstalledAppsManager {
     }
 
     /**
+     * Filters out blank, duplicate, or excluded packages, normalizes blank labels to the
+     * package name, sorts alphabetically (case-insensitive) by label, and converts to maps.
+     */
+    fun filterAndSortInstalledApps(
+        candidates: List<InstalledAppInfo>,
+        isExcluded: (String) -> Boolean = { pkg -> isAllowedExcludedApp(null, pkg) }
+    ): List<Map<String, String>> {
+        val seen = mutableSetOf<String>()
+        val result = mutableListOf<InstalledAppInfo>()
+        for (item in candidates) {
+            val pkg = item.packageName
+            if (pkg.isBlank() || seen.contains(pkg) || isExcluded(pkg)) continue
+            seen.add(pkg)
+            val finalLabel = item.label.trim().ifBlank { pkg }
+            result.add(InstalledAppInfo(packageName = pkg, label = finalLabel))
+        }
+        return result
+            .sortedBy { it.label.lowercase() }
+            .map { it.toMap() }
+    }
+
+    /**
      * Queries all installed launcher applications on the device,
      * filtering out the child application itself and allowed apps (Spotify, Settings, Dialer, SystemUI),
      * ensuring com.google.android.googlequicksearchbox is included if installed,
@@ -92,13 +114,12 @@ object InstalledAppsManager {
             emptyList()
         }
 
-        val seen = mutableSetOf<String>()
-        val result = mutableListOf<InstalledAppInfo>()
+        val candidates = mutableListOf<InstalledAppInfo>()
+        val discoveredPackages = mutableSetOf<String>()
 
         for (resolveInfo in resolveInfos) {
             val pkg = resolveInfo.activityInfo?.packageName ?: continue
-            if (seen.contains(pkg) || isAllowedExcludedApp(context, pkg)) continue
-            seen.add(pkg)
+            discoveredPackages.add(pkg)
 
             val label = try {
                 resolveInfo.loadLabel(pm)?.toString()?.trim() ?: pkg
@@ -106,12 +127,11 @@ object InstalledAppsManager {
                 pkg
             }
 
-            val finalLabel = if (label.isNotBlank()) label else pkg
-            result.add(InstalledAppInfo(packageName = pkg, label = finalLabel))
+            candidates.add(InstalledAppInfo(packageName = pkg, label = label.ifBlank { pkg }))
         }
 
         // Ensure com.google.android.googlequicksearchbox is included even if it lacks standard launcher intent
-        if (!seen.contains(GOOGLE_SEARCH_PACKAGE) && !isAllowedExcludedApp(context, GOOGLE_SEARCH_PACKAGE)) {
+        if (!discoveredPackages.contains(GOOGLE_SEARCH_PACKAGE) && !isAllowedExcludedApp(context, GOOGLE_SEARCH_PACKAGE)) {
             try {
                 val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     pm.getApplicationInfo(GOOGLE_SEARCH_PACKAGE, PackageManager.ApplicationInfoFlags.of(0))
@@ -121,15 +141,14 @@ object InstalledAppsManager {
                 }
                 val label = pm.getApplicationLabel(appInfo).toString().trim()
                 val finalLabel = if (label.isNotBlank()) label else "Google"
-                result.add(InstalledAppInfo(packageName = GOOGLE_SEARCH_PACKAGE, label = finalLabel))
-                seen.add(GOOGLE_SEARCH_PACKAGE)
+                candidates.add(InstalledAppInfo(packageName = GOOGLE_SEARCH_PACKAGE, label = finalLabel))
             } catch (e: Exception) {
                 // If not installed on device / emulator
             }
         }
 
-        return result
-            .sortedBy { it.label.lowercase() }
-            .map { it.toMap() }
+        return filterAndSortInstalledApps(candidates) { pkg ->
+            isAllowedExcludedApp(context, pkg)
+        }
     }
 }

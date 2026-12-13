@@ -202,6 +202,22 @@ class PairingRepository {
   static const _keyDevicePort = 'paired_device_port';
   static const _keyDevicesList = 'paired_devices_list';
 
+  final http.Client? _httpClient;
+  final Map<String, Map<String, dynamic>> _lastStatusCache = {};
+
+  PairingRepository({http.Client? httpClient}) : _httpClient = httpClient;
+
+  Map<String, dynamic>? getCachedStatus(String ip, int port) =>
+      _lastStatusCache['$ip:$port'];
+
+  int getCachedUnreadChatCount(String ip, int port) {
+    final status = _lastStatusCache['$ip:$port'];
+    if (status == null) return 0;
+    final raw = status['unreadChatCount'];
+    if (raw is num) return raw.toInt().clamp(0, 9999);
+    return (int.tryParse(raw?.toString() ?? '') ?? 0).clamp(0, 9999);
+  }
+
   Future<PairedDevice?> loadPairedDevice() async {
     final prefs = await SharedPreferences.getInstance();
     final single = _loadSinglePairedDevice(prefs);
@@ -410,7 +426,8 @@ class PairingRepository {
     http.Client? client,
     Duration timeout = const Duration(seconds: 7),
   }) async {
-    final httpClient = client ?? http.Client();
+    final httpClient = client ?? _httpClient ?? http.Client();
+    final shouldCloseClient = client == null && _httpClient == null;
     try {
       final url = Uri.parse('http://$ip:$port/status');
       for (int attempt = 0; attempt < 2; attempt++) {
@@ -420,6 +437,15 @@ class PairingRepository {
             headers: {'X-Buddy-Token': token},
           ).timeout(timeout);
           if (response.statusCode == 200) {
+            try {
+              if (response.body.isNotEmpty) {
+                final decoded = jsonDecode(response.body);
+                if (decoded is Map) {
+                  _lastStatusCache['$ip:$port'] =
+                      Map<String, dynamic>.from(decoded);
+                }
+              }
+            } catch (_) {}
             return true;
           }
         } catch (_) {
@@ -433,9 +459,27 @@ class PairingRepository {
     } catch (_) {
       return false;
     } finally {
-      if (client == null) {
+      if (shouldCloseClient) {
         httpClient.close();
       }
     }
+  }
+
+  Future<Map<String, dynamic>?> fetchDeviceStatus(
+    String ip,
+    int port,
+    String token, {
+    http.Client? client,
+    Duration timeout = const Duration(seconds: 7),
+  }) async {
+    final ok = await verifyDeviceConnectivity(
+      ip,
+      port,
+      token,
+      client: client,
+      timeout: timeout,
+    );
+    if (!ok) return null;
+    return getCachedStatus(ip, port);
   }
 }

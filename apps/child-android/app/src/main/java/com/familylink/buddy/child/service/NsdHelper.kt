@@ -28,16 +28,22 @@ class NsdHelper(
         const val UNREGISTER_TIMEOUT_MS = 1500L
 
         /**
-         * Extracts non-loopback IPv4 host addresses from Android [LinkProperties].
+         * Filters a collection of [InetAddress] objects down to non-loopback IPv4 host strings.
          */
-        fun extractIpv4Addresses(linkProperties: LinkProperties?): Set<String> {
-            if (linkProperties == null) return emptySet()
-            return linkProperties.linkAddresses
-                .mapNotNull { it.address }
+        fun filterNonLoopbackIpv4(addresses: Iterable<java.net.InetAddress?>): Set<String> {
+            return addresses
                 .filterIsInstance<Inet4Address>()
                 .filter { !it.isLoopbackAddress }
                 .mapNotNull { it.hostAddress }
                 .toSet()
+        }
+
+        /**
+         * Extracts non-loopback IPv4 host addresses from Android [LinkProperties].
+         */
+        fun extractIpv4Addresses(linkProperties: LinkProperties?): Set<String> {
+            if (linkProperties == null) return emptySet()
+            return filterNonLoopbackIpv4(linkProperties.linkAddresses.map { it.address })
         }
 
         /**

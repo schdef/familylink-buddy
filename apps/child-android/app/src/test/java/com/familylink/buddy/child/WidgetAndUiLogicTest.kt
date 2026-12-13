@@ -1,0 +1,699 @@
+package com.familylink.buddy.child
+
+import android.view.accessibility.AccessibilityEvent
+import androidx.compose.ui.graphics.Color
+import com.familylink.buddy.child.data.AppUsage
+import com.familylink.buddy.child.data.BedtimeSchedule
+import com.familylink.buddy.child.data.FamilyChatMessage
+import com.familylink.buddy.child.data.FamilyTimeData
+import com.familylink.buddy.child.data.InstalledAppsManager
+import com.familylink.buddy.child.service.BedtimeScheduleReceiver
+import com.familylink.buddy.child.service.ChatNotificationListenerService
+import com.familylink.buddy.child.service.CommsActivity
+import com.familylink.buddy.child.service.NsdHelper
+import com.familylink.buddy.child.service.WebRtcManager
+import com.familylink.buddy.child.service.WidgetUpdateService
+import com.familylink.buddy.child.service.WifiAccessibilityHelperService
+import com.familylink.buddy.child.ui.InAppUpdateUiState
+import com.familylink.buddy.child.ui.PARENT_PIN_KEY_ROWS
+import com.familylink.buddy.child.ui.ParentPinDialogMode
+import com.familylink.buddy.child.ui.ParentPinInputState
+import com.familylink.buddy.child.ui.PinInputError
+import com.familylink.buddy.child.ui.PinInputOutcome
+import com.familylink.buddy.child.ui.PoolRemainingSeverity
+import com.familylink.buddy.child.ui.SetupGuideHelper
+import com.familylink.buddy.child.ui.SharedPoolSlice
+import com.familylink.buddy.child.ui.classifyPoolRemainingSeverity
+import com.familylink.buddy.child.ui.computeAppSliceProgressMetrics
+import com.familylink.buddy.child.ui.computeDonutArcSegments
+import com.familylink.buddy.child.ui.formatShortToken
+import com.familylink.buddy.child.ui.formatVolumeLabel
+import com.familylink.buddy.child.ui.isAlarmReady
+import com.familylink.buddy.child.ui.reduceParentPinKeyPress
+import com.familylink.buddy.child.widget.FamilyBuddyWidget
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.net.InetAddress
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+class WidgetAndUiLogicTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @After
+    fun tearDown() {
+        WifiAccessibilityHelperService.lockAntiTamper()
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. ChatNotificationListenerService
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun testChatNotificationListenerService_parseFieldsAndMediaRemoval() {
+        assertNull(
+            ChatNotificationListenerService.parseNotificationFields(
+                packageName = "com.unsupported.app",
+                conversationTitle = "Group",
+                rawTitle = "Alice",
+                bigText = "Hi",
+                normalText = null,
+                postTime = 1000L
+            )
+        )
+        assertNull(
+            ChatNotificationListenerService.parseNotificationFields(
+                packageName = ChatNotificationListenerService.PKG_WHATSAPP,
+                conversationTitle = "Group",
+                rawTitle = "Alice",
+                bigText = "  ",
+                normalText = null,
+                postTime = 1000L
+            )
+        )
+
+        val record = ChatNotificationListenerService.parseNotificationFields(
+            packageName = ChatNotificationListenerService.PKG_TELEGRAM,
+            conversationTitle = "Family Group",
+            rawTitle = "Mom",
+            bigText = "Full dinner message",
+            normalText = "Short",
+            postTime = 0L,
+            fallbackTimestamp = 55555L
+        )
+        assertNotNull(record)
+        assertEquals("Telegram", record?.appName)
+        assertEquals("Family Group", record?.senderOrChat)
+        assertEquals("Full dinner message", record?.text)
+        assertEquals(55555L, record?.timestamp)
+        assertFalse(record?.isOutgoing ?: true)
+
+        assertEquals(
+            ChatNotificationListenerService.MediaRemovalAction.IGNORE,
+            ChatNotificationListenerService.decideMediaRemovalAction("com.other", "com.spotify.music", false)
+        )
+        assertEquals(
+            ChatNotificationListenerService.MediaRemovalAction.CLEAR_MEDIA_INFO,
+            ChatNotificationListenerService.decideMediaRemovalAction("com.spotify.music", "com.spotify.music", false)
+        )
+        assertEquals(
+            ChatNotificationListenerService.MediaRemovalAction.REFRESH_MEDIA_INFO,
+            ChatNotificationListenerService.decideMediaRemovalAction("com.spotify.music", "com.spotify.music", true)
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. WifiAccessibilityHelperService
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun testWifiAccessibilityHelperService_antiTamperAndPurePredicates() {
+        WifiAccessibilityHelperService.lockAntiTamper()
+        assertFalse(WifiAccessibilityHelperService.isParentUnlocked())
+        WifiAccessibilityHelperService.unlockAntiTamper(durationMillis = 60_000L)
+        assertTrue(WifiAccessibilityHelperService.isParentUnlocked())
+        WifiAccessibilityHelperService.lockAntiTamper()
+        assertFalse(WifiAccessibilityHelperService.isParentUnlocked())
+
+        // isSendActionFields
+        assertFalse(
+            WifiAccessibilityHelperService.isSendActionFields(
+                eventType = AccessibilityEvent.TYPE_VIEW_FOCUSED,
+                contentDescription = "Send",
+                eventTexts = listOf("Send"),
+                viewIdResourceName = "com.whatsapp:id/send"
+            )
+        )
+        assertTrue(
+            WifiAccessibilityHelperService.isSendActionFields(
+                eventType = AccessibilityEvent.TYPE_VIEW_CLICKED,
+                contentDescription = "Senden",
+                eventTexts = emptyList(),
+                viewIdResourceName = null
+            )
+        )
+        assertTrue(
+            WifiAccessibilityHelperService.isSendActionFields(
+                eventType = AccessibilityEvent.TYPE_VIEW_CLICKED,
+                contentDescription = null,
+                eventTexts = emptyList(),
+                viewIdResourceName = "org.telegram.messenger:id/chat_send_button"
+            )
+        )
+        assertFalse(
+            WifiAccessibilityHelperService.isSendActionFields(
+                eventType = AccessibilityEvent.TYPE_VIEW_CLICKED,
+                contentDescription = "Attach",
+                eventTexts = listOf("Emoji"),
+                viewIdResourceName = "com.whatsapp:id/attach"
+            )
+        )
+
+        // isLauncherPackageName
+        assertFalse(WifiAccessibilityHelperService.isLauncherPackageName(""))
+        assertFalse(WifiAccessibilityHelperService.isLauncherPackageName(InstalledAppsManager.GOOGLE_SEARCH_PACKAGE))
+        assertTrue(WifiAccessibilityHelperService.isLauncherPackageName("com.google.android.apps.nexuslauncher"))
+        assertTrue(WifiAccessibilityHelperService.isLauncherPackageName("com.sec.android.app.launcher"))
+        assertTrue(
+            WifiAccessibilityHelperService.isLauncherPackageName(
+                packageName = "com.custom.home",
+                resolvedHomePackageName = "com.custom.home"
+            )
+        )
+        assertFalse(
+            WifiAccessibilityHelperService.isLauncherPackageName(
+                packageName = "com.mojang.minecraftpe",
+                resolvedHomePackageName = "com.custom.home"
+            )
+        )
+
+        // onLimitsTimerTick minute-boundary predicate
+        assertTrue(
+            WifiAccessibilityHelperService.shouldSyncOnLimitsTick(
+                hitLimit = false,
+                activeCategoryId = "games",
+                isInteractive = true,
+                categoryUsageSeconds = 120L,
+                tickerCounter = 7L
+            )
+        )
+        assertFalse(
+            WifiAccessibilityHelperService.shouldSyncOnLimitsTick(
+                hitLimit = false,
+                activeCategoryId = "games",
+                isInteractive = false,
+                categoryUsageSeconds = 120L,
+                tickerCounter = 7L
+            )
+        )
+        assertTrue(
+            WifiAccessibilityHelperService.shouldSyncOnLimitsTick(
+                hitLimit = false,
+                activeCategoryId = "games",
+                isInteractive = false,
+                categoryUsageSeconds = 65L,
+                tickerCounter = 30L
+            )
+        )
+        assertTrue(
+            WifiAccessibilityHelperService.shouldSyncOnLimitsTick(
+                hitLimit = true,
+                activeCategoryId = null,
+                isInteractive = false,
+                categoryUsageSeconds = 1L,
+                tickerCounter = 1L
+            )
+        )
+
+        // Toast 1500ms deduplication
+        assertTrue(
+            WifiAccessibilityHelperService.shouldSuppressDuplicateToast(
+                nowMs = 2499L,
+                lastToastTimeMs = 1000L,
+                lastToastMessage = "Blocked",
+                newMessage = "Blocked"
+            )
+        )
+        assertFalse(
+            WifiAccessibilityHelperService.shouldSuppressDuplicateToast(
+                nowMs = 2500L,
+                lastToastTimeMs = 1000L,
+                lastToastMessage = "Blocked",
+                newMessage = "Blocked"
+            )
+        )
+        assertFalse(
+            WifiAccessibilityHelperService.shouldSuppressDuplicateToast(
+                nowMs = 1200L,
+                lastToastTimeMs = 1000L,
+                lastToastMessage = "Blocked A",
+                newMessage = "Blocked B"
+            )
+        )
+
+        // 15s pending Wi-Fi toggle expiry
+        assertFalse(WifiAccessibilityHelperService.isPendingWifiToggleExpired(16_000L, 1_000L))
+        assertTrue(WifiAccessibilityHelperService.isPendingWifiToggleExpired(16_001L, 1_000L))
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. BedtimeScheduleReceiver
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun testBedtimeScheduleReceiver_computeScheduledTriggerTimes() {
+        val disabled = BedtimeSchedule(isEnabled = false, activeDays = listOf(1, 2, 3))
+        assertNull(BedtimeScheduleReceiver.computeScheduledTriggerTimes(disabled, now = 1000L))
+
+        val noDays = BedtimeSchedule(isEnabled = true, activeDays = emptyList())
+        assertNull(BedtimeScheduleReceiver.computeScheduledTriggerTimes(noDays, now = 1000L))
+
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.YEAR, 2026)
+            set(Calendar.MONTH, Calendar.OCTOBER)
+            set(Calendar.DAY_OF_MONTH, 19) // Monday
+            set(Calendar.HOUR_OF_DAY, 18)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val now = cal.timeInMillis
+        val schedule = BedtimeSchedule(
+            isEnabled = true,
+            bedtimeHour = 20,
+            bedtimeMinute = 30,
+            wakeupHour = 7,
+            wakeupMinute = 0,
+            activeDays = listOf(1, 2, 3, 4, 5, 6, 7)
+        )
+        val result = BedtimeScheduleReceiver.computeScheduledTriggerTimes(schedule, now = now)
+        assertNotNull(result)
+        assertTrue(result!!.shouldScheduleBedtime)
+        assertTrue(result.shouldScheduleWakeup)
+        assertTrue(result.nextBedtimeMillis > now)
+        assertTrue(result.nextWakeupMillis > result.nextBedtimeMillis)
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. NsdHelper & WebRtcManager
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun testNsdHelperAndWebRtcManagerPureHelpers() {
+        val addresses = listOf(
+            InetAddress.getByName("127.0.0.1"),
+            InetAddress.getByName("::1"),
+            InetAddress.getByName("192.168.1.50"),
+            InetAddress.getByName("10.0.0.12"),
+            null
+        )
+        assertEquals(
+            setOf("192.168.1.50", "10.0.0.12"),
+            NsdHelper.filterNonLoopbackIpv4(addresses)
+        )
+
+        val parsedIce = WebRtcManager.parseIceCandidateMessage(
+            mapOf(
+                "type" to "ICE_CANDIDATE",
+                "sdpMid" to "audio",
+                "sdpMLineIndex" to 1L,
+                "candidate" to "candidate:1 1 UDP 2130706431 192.168.1.2 5000 typ host"
+            )
+        )
+        assertEquals("audio", parsedIce.sdpMid)
+        assertEquals(1, parsedIce.sdpMLineIndex)
+        assertTrue(parsedIce.candidate.startsWith("candidate:1"))
+
+        val sdpPayload = WebRtcManager.buildSdpResponsePayload("ANSWER", "v=0...", "sess-1", timestamp = 999L)
+        assertEquals("ANSWER", sdpPayload["type"])
+        assertEquals("v=0...", sdpPayload["sdp"])
+        assertEquals("sess-1", sdpPayload["sessionId"])
+        assertEquals(999L, sdpPayload["timestamp"])
+
+        val icePayload = WebRtcManager.buildIceCandidatePayload("0", 0, "cand", "sess-1", timestamp = 1000L)
+        assertEquals("ICE_CANDIDATE", icePayload["type"])
+        assertEquals("0", icePayload["sdpMid"])
+        assertEquals(0, icePayload["sdpMLineIndex"])
+        assertEquals("cand", icePayload["candidate"])
+        assertEquals("sess-1", icePayload["sessionId"])
+
+        // Signaling dispatch
+        var offeredSdp: String? = null
+        var answeredSdp: String? = null
+        var iceReceived: WebRtcManager.ParsedIceCandidate? = null
+        var closedCount = 0
+
+        assertEquals(
+            WebRtcManager.SignalingAction.OFFER,
+            WebRtcManager.routeSignalingMessage(
+                data = mapOf("type" to "OFFER", "sdp" to "offer-sdp"),
+                isSimulating = false,
+                onOffer = { offeredSdp = it }
+            )
+        )
+        assertEquals("offer-sdp", offeredSdp)
+
+        assertEquals(
+            WebRtcManager.SignalingAction.ANSWER,
+            WebRtcManager.routeSignalingMessage(
+                data = mapOf("type" to "ANSWER", "sdp" to "answer-sdp"),
+                isSimulating = false,
+                onAnswer = { answeredSdp = it }
+            )
+        )
+        assertEquals("answer-sdp", answeredSdp)
+
+        assertEquals(
+            WebRtcManager.SignalingAction.ICE_CANDIDATE,
+            WebRtcManager.routeSignalingMessage(
+                data = mapOf("type" to "ICE_CANDIDATE", "sdpMid" to "0", "sdpMLineIndex" to 0, "candidate" to "c"),
+                isSimulating = false,
+                onIceCandidate = { iceReceived = it }
+            )
+        )
+        assertEquals("c", iceReceived?.candidate)
+
+        assertEquals(
+            WebRtcManager.SignalingAction.CLOSE,
+            WebRtcManager.routeSignalingMessage(
+                data = mapOf("type" to "CLOSE"),
+                isSimulating = false,
+                onClose = { closedCount++ }
+            )
+        )
+        assertEquals(1, closedCount)
+
+        // Invalid fields
+        assertEquals(
+            WebRtcManager.SignalingAction.IGNORED,
+            WebRtcManager.routeSignalingMessage(mapOf("type" to "OFFER"), isSimulating = false)
+        )
+        assertEquals(
+            WebRtcManager.SignalingAction.IGNORED,
+            WebRtcManager.routeSignalingMessage(mapOf("sdp" to "missing-type"), isSimulating = false)
+        )
+        assertEquals(
+            WebRtcManager.SignalingAction.IGNORED,
+            WebRtcManager.routeSignalingMessage(mapOf("type" to "UNKNOWN"), isSimulating = false)
+        )
+
+        // startListeningToSignaling empty-arg guard
+        assertFalse(WebRtcManager.canStartListeningToSignaling("", "sess-1"))
+        assertFalse(WebRtcManager.canStartListeningToSignaling("tok-1", ""))
+        assertTrue(WebRtcManager.canStartListeningToSignaling("tok-1", "sess-1"))
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. WidgetUpdateService
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun testWidgetUpdateService_overlayStateDimensionsPresetsJsonAndForeground() {
+        val noLimits = WidgetUpdateService.evaluateOverlayLockState(
+            data = FamilyTimeData(totalRemainingMinutes = 0, totalLimitMinutes = 0, appUsages = emptyList()),
+            foregroundPkg = "com.game",
+            hasConfiguredCategoryLimits = false,
+            isOverlayShown = false,
+            previousLockedAppPackage = null,
+            currentOverlaySecondsRemaining = 180
+        )
+        assertFalse(noLimits.shouldShow)
+
+        val lockedPool = WidgetUpdateService.evaluateOverlayLockState(
+            data = FamilyTimeData(totalRemainingMinutes = 0, totalLimitMinutes = 60),
+            foregroundPkg = "com.game",
+            hasConfiguredCategoryLimits = true,
+            isOverlayShown = false,
+            previousLockedAppPackage = null,
+            currentOverlaySecondsRemaining = 120
+        )
+        assertTrue(lockedPool.shouldShow)
+        assertEquals(0, lockedPool.overlaySecondsRemaining)
+
+        val appGoingToLock = AppUsage("com.game", "Game", usedMinutes = 18, limitMinutes = 20)
+        val appWarning = WidgetUpdateService.evaluateOverlayLockState(
+            data = FamilyTimeData(totalRemainingMinutes = 30, totalLimitMinutes = 60, appUsages = listOf(appGoingToLock)),
+            foregroundPkg = "com.game",
+            hasConfiguredCategoryLimits = true,
+            isOverlayShown = false,
+            previousLockedAppPackage = null,
+            currentOverlaySecondsRemaining = 180
+        )
+        assertTrue(appWarning.shouldShow)
+        assertEquals(appGoingToLock, appWarning.foregroundLockedApp)
+        assertEquals(120, appWarning.overlaySecondsRemaining)
+
+        assertEquals(Pair(320, 160), WidgetUpdateService.getPresetDimensions(0, 2.0f))
+        assertEquals(Pair(480, 240), WidgetUpdateService.getPresetDimensions(1, 2.0f))
+        assertEquals(Pair(640, 320), WidgetUpdateService.getPresetDimensions(2, 2.0f))
+        assertEquals(1, WidgetUpdateService.nextSizePreset(0))
+        assertEquals(2, WidgetUpdateService.nextSizePreset(1))
+        assertEquals(0, WidgetUpdateService.nextSizePreset(2))
+
+        val parsedUsages = WidgetUpdateService.parseDirectAppUsagesJson(
+            """[{"packageName":"com.a","appName":"App A","usedMinutes":10,"limitMinutes":30}]"""
+        )
+        assertEquals(1, parsedUsages.size)
+        assertEquals("com.a", parsedUsages[0].packageName)
+        assertEquals(30, parsedUsages[0].limitMinutes)
+        assertTrue(WidgetUpdateService.parseDirectAppUsagesJson("invalid-json").isEmpty())
+
+        val fg = WidgetUpdateService.selectForegroundPackage(
+            usageCandidates = listOf(
+                "com.android.systemui" to 5000L,
+                "com.child.own" to 4500L,
+                "com.custom.home" to 4200L,
+                "com.older.app" to 1000L,
+                "com.active.game" to 3000L
+            ),
+            ownPackageName = "com.child.own",
+            homePackageName = "com.custom.home"
+        )
+        assertEquals("com.active.game", fg)
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. FamilyBuddyWidget
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun testFamilyBuddyWidget_progressTopAppsAndRowState() {
+        assertEquals(0f, FamilyBuddyWidget.computeWidgetProgress(10, 0), 0.001f)
+        assertEquals(0.5f, FamilyBuddyWidget.computeWidgetProgress(30, 60), 0.001f)
+        assertEquals(1f, FamilyBuddyWidget.computeWidgetProgress(90, 60), 0.001f)
+
+        val apps = listOf(
+            AppUsage("com.unused.unlimited", "Unused", 0, 1440),
+            AppUsage("com.uninstalled", "Gone", 20, 30),
+            AppUsage("com.unlimited.heavy", "Heavy", 40, 1440),
+            AppUsage("com.capped.low", "CappedLow", 5, 30),
+            AppUsage("com.capped.high", "CappedHigh", 15, 30),
+            AppUsage("com.capped.mid", "CappedMid", 10, 30)
+        )
+        val top = FamilyBuddyWidget.selectTopWidgetApps(
+            appUsages = apps,
+            isInstalled = { it != "com.uninstalled" }
+        )
+        assertEquals(listOf("com.capped.high", "com.capped.mid", "com.capped.low"), top.map { it.packageName })
+
+        val unlimitedRow = FamilyBuddyWidget.computeAppRowState(
+            app = AppUsage("com.unlimited", "Unlim", usedMinutes = 12, limitMinutes = 1440),
+            deviceRemainingMinutes = 8,
+            deviceRemainingPercent = 0.25f
+        )
+        assertTrue(unlimitedRow.isUnlimited)
+        assertEquals(8, unlimitedRow.actualRemainingMinutes)
+        assertEquals(0.25f, unlimitedRow.appPercent, 0.001f)
+        assertEquals(FamilyBuddyWidget.Companion.WidgetProgressSeverity.WARNING, unlimitedRow.severity)
+
+        val criticalCapped = FamilyBuddyWidget.computeAppRowState(
+            app = AppUsage("com.capped", "Cap", usedMinutes = 28, limitMinutes = 30),
+            deviceRemainingMinutes = 20,
+            deviceRemainingPercent = 0.5f
+        )
+        assertFalse(criticalCapped.isUnlimited)
+        assertEquals(2, criticalCapped.actualRemainingMinutes)
+        assertEquals(2f / 30f, criticalCapped.appPercent, 0.001f)
+        assertEquals(FamilyBuddyWidget.Companion.WidgetProgressSeverity.CRITICAL, criticalCapped.severity)
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. SharedPoolDashboard & ParentPinDialog
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun testSharedPoolDashboardAndParentPinDialogLogic() {
+        assertEquals(PoolRemainingSeverity.DEPLETED, classifyPoolRemainingSeverity(0))
+        assertEquals(PoolRemainingSeverity.DEPLETED, classifyPoolRemainingSeverity(-3))
+        assertEquals(PoolRemainingSeverity.LOW, classifyPoolRemainingSeverity(5))
+        assertEquals(PoolRemainingSeverity.HEALTHY, classifyPoolRemainingSeverity(15))
+
+        val depletedSegments = computeDonutArcSegments(0, 0, emptyList())
+        assertEquals(1, depletedSegments.size)
+        assertTrue(depletedSegments[0].isDepletedFallback)
+        assertEquals(360f, depletedSegments[0].sweepAngle, 0.01f)
+
+        val slices = listOf(
+            SharedPoolSlice("com.a", "A", usedMinutes = 15, appCapMinutes = 30, color = Color.Cyan),
+            SharedPoolSlice("com.b", "B", usedMinutes = 15, appCapMinutes = 0, color = Color.Magenta)
+        )
+        val segments = computeDonutArcSegments(effectiveTotalMinutes = 60, remainingMinutes = 30, slices = slices)
+        assertEquals(3, segments.size)
+        assertEquals(-90f, segments[0].startAngle, 0.01f)
+        // 3 segments => 3 * 2.5 = 7.5 gap => usable = 352.5
+        val totalSweep = segments.sumOf { it.sweepAngle.toDouble() }.toFloat()
+        assertEquals(352.5f, totalSweep, 0.05f)
+        assertTrue(segments[2].isRemaining)
+
+        val capMetrics = computeAppSliceProgressMetrics(
+            usedMinutes = 25,
+            appCapMinutes = 20,
+            poolRemainingMinutes = 30,
+            poolEffectiveMinutes = 60
+        )
+        assertTrue(capMetrics.hasIndividualCap)
+        assertTrue(capMetrics.isAppCapReached)
+        assertFalse(capMetrics.isPoolExhausted)
+        assertEquals(0, capMetrics.effectiveLeftMinutes)
+        assertEquals(1f, capMetrics.progressFraction, 0.001f)
+
+        // Keypad layout
+        assertEquals(4, PARENT_PIN_KEY_ROWS.size)
+        assertEquals(listOf("CANCEL", "0", "BACK"), PARENT_PIN_KEY_ROWS[3])
+
+        // ENTER_PIN wrong then correct
+        var enterState = ParentPinInputState()
+        for (d in listOf("1", "1", "1", "1")) {
+            enterState = reduceParentPinKeyPress(enterState, d, ParentPinDialogMode.ENTER_PIN, storedPin = "2580")
+        }
+        assertEquals(PinInputError.WRONG_PIN, enterState.error)
+        assertEquals("", enterState.enteredPin)
+
+        enterState = reduceParentPinKeyPress(enterState, "2", ParentPinDialogMode.ENTER_PIN, "2580")
+        enterState = reduceParentPinKeyPress(enterState, "9", ParentPinDialogMode.ENTER_PIN, "2580")
+        enterState = reduceParentPinKeyPress(enterState, "BACK", ParentPinDialogMode.ENTER_PIN, "2580")
+        assertEquals("2", enterState.enteredPin)
+        for (d in listOf("5", "8", "0")) {
+            enterState = reduceParentPinKeyPress(enterState, d, ParentPinDialogMode.ENTER_PIN, "2580")
+        }
+        assertEquals(PinInputOutcome.UNLOCKED, enterState.outcome)
+
+        val cancelledState = reduceParentPinKeyPress(ParentPinInputState(), "CANCEL", ParentPinDialogMode.ENTER_PIN, "2580")
+        assertEquals(PinInputOutcome.DISMISSED, cancelledState.outcome)
+
+        // SET_PIN two-step: mismatch then match
+        var setState = ParentPinInputState()
+        for (d in listOf("1", "2", "3", "4")) {
+            setState = reduceParentPinKeyPress(setState, d, ParentPinDialogMode.SET_PIN, null)
+        }
+        assertEquals("1234", setState.firstEnteredPin)
+        assertEquals("", setState.enteredPin)
+        for (d in listOf("9", "9", "9", "9")) {
+            setState = reduceParentPinKeyPress(setState, d, ParentPinDialogMode.SET_PIN, null)
+        }
+        assertEquals(PinInputError.MISMATCH_PIN, setState.error)
+        assertNull(setState.firstEnteredPin)
+
+        for (d in listOf("4", "3", "2", "1", "4", "3", "2", "1")) {
+            setState = reduceParentPinKeyPress(setState, d, ParentPinDialogMode.SET_PIN, null)
+        }
+        assertEquals(PinInputOutcome.PIN_CONFIRMED, setState.outcome)
+        assertEquals("4321", setState.confirmedPin)
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. CommsActivity
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun testCommsActivity_timeFormattingAudioResolveAndPlaybackProgress() {
+        val sampleTs = 1700000000000L
+        val expectedTime = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(sampleTs))
+        assertEquals(expectedTime, CommsActivity.formatMessageTime(sampleTs))
+
+        val audioDir = tempFolder.newFolder("audio_dir")
+        val textMsg = FamilyChatMessage(id = "t1", sender = "parent", type = "text", text = "Hi")
+        assertNull(CommsActivity.resolveAudioFileForMessage(audioDir, textMsg))
+
+        val voiceMsg = FamilyChatMessage(id = "v1", sender = "child", type = "voice", audioFileName = "clip_v1.m4a")
+        val resolved = CommsActivity.resolveAudioFileForMessage(audioDir, voiceMsg)
+        assertEquals(File(audioDir, "clip_v1.m4a").canonicalPath, resolved?.canonicalPath)
+
+        val traversalVoice = FamilyChatMessage(id = "v2", sender = "parent", type = "voice", audioFileName = "../../etc/passwd")
+        assertNull(CommsActivity.resolveAudioFileForMessage(audioDir, traversalVoice))
+
+        assertEquals(0f, CommsActivity.computePlaybackProgress(false, 2000L, 4000L, 4000L), 0.001f)
+        assertEquals(0.5f, CommsActivity.computePlaybackProgress(true, 2000L, 4000L, 8000L), 0.001f)
+        assertEquals(0.25f, CommsActivity.computePlaybackProgress(true, 1000L, 0L, 4000L), 0.001f)
+        assertEquals(1f, CommsActivity.computePlaybackProgress(true, 9000L, 4000L, 4000L), 0.001f)
+        assertEquals(0f, CommsActivity.computePlaybackProgress(true, 1000L, 0L, 0L), 0.001f)
+    }
+
+    // -------------------------------------------------------------------------
+    // 9. MainActivity, SetupWizardScreen, SetupGuideDialog, InAppUpdateDialogs, ParentMenuScreen
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun testUiStateAndFormattingHelpers() {
+        val updateState = InAppUpdateUiState().apply {
+            downloadProgress = 0.65f
+            showUpdateDialog = true
+        }
+        updateState.resetDownloadAndDismiss()
+        assertEquals(-1f, updateState.downloadProgress, 0.001f)
+        assertFalse(updateState.showUpdateDialog)
+
+        val prefs = ManagersAndServicesLogicTest.InMemorySharedPreferences()
+        assertFalse(SetupGuideHelper.isFamilyLinkAlwaysAllowedAcknowledged(prefs))
+        SetupGuideHelper.setFamilyLinkAlwaysAllowedAcknowledged(prefs, true)
+        assertTrue(SetupGuideHelper.isFamilyLinkAlwaysAllowedAcknowledged(prefs))
+        SetupGuideHelper.setFamilyLinkAlwaysAllowedAcknowledged(prefs, false)
+        assertFalse(SetupGuideHelper.isFamilyLinkAlwaysAllowedAcknowledged(prefs))
+
+        assertEquals("------", formatPairingCode(null))
+        assertEquals("------", formatPairingCode(""))
+        assertEquals("123456", formatPairingCode("abc"))
+        assertEquals("AB12CD", formatPairingCode("ab12cd99"))
+
+        assertEquals(AlarmRepeatSummary.Once, classifyAlarmRepeatSummary(emptyList()))
+        assertEquals(AlarmRepeatSummary.EveryDay, classifyAlarmRepeatSummary(listOf(1, 2, 3, 4, 5, 6, 7)))
+        assertEquals(AlarmRepeatSummary.SchoolDays, classifyAlarmRepeatSummary(listOf(1, 2, 3, 4, 5)))
+        assertEquals(
+            AlarmRepeatSummary.CustomDays(listOf(2, 6, 7)),
+            classifyAlarmRepeatSummary(listOf(2, 6, 7, 99))
+        )
+
+        assertTrue(
+            computeMissingCriticalPermissions(
+                isAccessibilityEnabled = true,
+                isAccessibilityMalfunctioning = false,
+                hasOverlayPermission = true,
+                hasUsageAccess = true
+            ).isEmpty()
+        )
+        assertEquals(
+            listOf(CriticalPermission.OVERLAY, CriticalPermission.USAGE_ACCESS),
+            computeMissingCriticalPermissions(
+                isAccessibilityEnabled = false,
+                isAccessibilityMalfunctioning = true,
+                hasOverlayPermission = false,
+                hasUsageAccess = false
+            )
+        )
+        assertEquals(
+            listOf(CriticalPermission.ACCESSIBILITY),
+            computeMissingCriticalPermissions(
+                isAccessibilityEnabled = false,
+                isAccessibilityMalfunctioning = false,
+                hasOverlayPermission = true,
+                hasUsageAccess = true
+            )
+        )
+
+        assertTrue(isAlarmReady(canScheduleExactAlarms = true, canUseFullScreenIntent = true))
+        assertFalse(isAlarmReady(canScheduleExactAlarms = true, canUseFullScreenIntent = false))
+        assertFalse(isAlarmReady(canScheduleExactAlarms = false, canUseFullScreenIntent = true))
+
+        assertEquals("Loading...", formatShortToken("", "Loading..."))
+        assertEquals("short_token", formatShortToken("short_token", "Loading..."))
+        assertEquals(
+            "0123456789...QRSTUVWXYZ",
+            formatShortToken("0123456789abcdefghijQRSTUVWXYZ", "Loading...")
+        )
+
+        assertEquals("7/15", formatVolumeLabel(7, 15))
+        assertEquals("N/A", formatVolumeLabel(-1, 15))
+    }
+}

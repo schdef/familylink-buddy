@@ -10,7 +10,8 @@
     <string name="widget_no_limits">Keine aktiven App-Limits</string>
     <string name="widget_app_remaining">%1$d Min. übrig</string>
     <string name="widget_app_unlimited">Unbegrenzt (%1$d Min.)</string>
-    <string name="widget_talk_action">🎙️ Sprechen</string>
+    <string name="widget_talk_action">💬 Chat</string>
+    <string name="widget_talk_action_unread">💬 Chat (%1$d)</string>
     <string name="widget_coins_balance">⏳ %1$d Coins</string>
     <string name="widget_tap_to_open">Tippen zum Öffnen! 🎮</string>
     <string name="widget_pool_breakdown">Basis %1$dm %2$s = %3$dm</string>
@@ -55,7 +56,7 @@
     <string name="btn_sub_time">-15 Min.</string>
     <string name="btn_mock_alert">Mock 3 Min. Alarm</string>
     <string name="btn_mock_rocket">Mock Raketenstart</string>
-    <string name="btn_mock_comms">Mock Walkie-Talkie Anruf 🎙️</string>
+    <string name="btn_mock_comms">Test-Chat-Benachrichtigung 💬</string>
     <string name="btn_reset_data">Mock-Daten zurücksetzen</string>
     <string name="main_sync_title">Echtzeit-Widget-Synchronisierung</string>
     <string name="main_sync_desc">Verwendet den Hintergrund-Foreground-Service</string>
@@ -97,11 +98,11 @@
     <string name="time_bank_no_rewards">Keine Belohnungen vorhanden.</string>
     <string name="time_bank_coins_cost">%1$d Coins</string>
 
-    <!-- Walkie-Talkie Strings -->
-    <string name="walkie_talkie_title">📡 Walkie-Talkie</string>
-    <string name="walkie_talkie_desc">Sende oder empfange hier Sprachnachrichten mit deinen Eltern.</string>
-    <string name="walkie_talkie_btn">Walkie-Talkie öffnen 🎙️</string>
-    <string name="comms_overlay_title">Walkie-Talkie</string>
+    <!-- Chat Strings -->
+    <string name="walkie_talkie_title">💬 Chat</string>
+    <string name="walkie_talkie_desc">Sende hier Text- oder Sprachnachrichten mit deinen Eltern.</string>
+    <string name="walkie_talkie_btn">Chat öffnen 💬</string>
+    <string name="comms_overlay_title">Chat</string>
     <string name="comms_overlay_connecting">Verbinde...</string>
     <string name="comms_overlay_listening">Elternteil spricht...</string>
     <string name="comms_overlay_recording">Du sprichst...</string>
@@ -138,6 +139,15 @@
     <string name="comms_mic_permission_denied">Für Sprachnachrichten wird die Mikrofon-Berechtigung benötigt.</string>
     <string name="comms_recording_failed">Sprachaufnahme konnte nicht gestartet werden.</string>
     <string name="comms_audio_missing">Audiodatei ist nicht verfügbar.</string>
+    <string name="comms_unread_badge">%1$d ungelesen</string>
+    <string name="comms_edited_label">bearbeitet</string>
+    <string name="comms_btn_edit_desc">Nachricht bearbeiten</string>
+    <string name="comms_btn_react_desc">Auf Nachricht reagieren</string>
+    <string name="comms_edit_dialog_title">Nachricht bearbeiten</string>
+    <string name="comms_edit_dialog_save">Speichern</string>
+    <string name="comms_action_react">Reagieren</string>
+    <string name="comms_action_edit">Bearbeiten</string>
+    <string name="comms_action_delete">Löschen</string>
 
     <!-- Accessibility Service Strings -->
     <string name="accessibility_service_desc">Ermöglicht das automatische Umschalten des WLAN-Schalters zur Nachtruhe</string>

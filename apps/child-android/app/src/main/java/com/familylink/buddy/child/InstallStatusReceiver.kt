@@ -21,6 +21,14 @@ import com.familylink.buddy.child.data.PackageInstallerHelper
 import com.familylink.buddy.child.data.PackageInstallerStatusBus
 import com.familylink.buddy.child.data.PendingUserActionRouteResult
 
+internal enum class InstallStatusProcessResult {
+    IGNORED_WRONG_ACTION,
+    IGNORED_UNTRACKED_SESSION,
+    ROUTED_PENDING_USER_ACTION,
+    PENDING_USER_ACTION_MISSING_INTENT,
+    TERMINAL_OUTCOME_DISPATCHED
+}
+
 /**
  * Unexported receiver dedicated to handling [PackageInstaller] session commit callbacks.
  */
@@ -28,73 +36,97 @@ class InstallStatusReceiver : BroadcastReceiver() {
     companion object {
         private const val TAG = "InstallStatusReceiver"
         private const val INSTALL_CHANNEL_ID = "apk_update_install_channel"
+
+        /**
+         * Pure coordinator for [PackageInstallerHelper.ACTION_INSTALL_STATUS] callbacks.
+         */
+        internal fun <T> processInstallStatus(
+            action: String?,
+            sessionId: Int,
+            status: Int,
+            statusMessage: String?,
+            confirmPayload: T?,
+            isActiveSession: (Int) -> Boolean,
+            clearActiveSession: (Int) -> Unit,
+            cancelNotification: () -> Unit,
+            dispatchForegroundAction: (T) -> Boolean,
+            postNotificationFallback: (T) -> Unit,
+            tryOverlayLaunch: (T) -> Unit = {},
+            dispatchOutcome: (InstallCallbackOutcome) -> Unit
+        ): InstallStatusProcessResult {
+            if (action != PackageInstallerHelper.ACTION_INSTALL_STATUS) {
+                return InstallStatusProcessResult.IGNORED_WRONG_ACTION
+            }
+            if (!isActiveSession(sessionId)) {
+                return InstallStatusProcessResult.IGNORED_UNTRACKED_SESSION
+            }
+
+            val outcome = PackageInstallerHelper.classifyInstallStatus(status, statusMessage)
+            return when (outcome.type) {
+                InstallOutcomeType.PENDING_USER_ACTION -> {
+                    val route = PackageInstallerHelper.routePendingUserAction(
+                        confirmPayload = confirmPayload,
+                        dispatchForeground = dispatchForegroundAction,
+                        postNotificationFallback = postNotificationFallback,
+                        tryOverlayLaunch = tryOverlayLaunch
+                    )
+                    if (route == PendingUserActionRouteResult.NO_CONFIRM_INTENT) {
+                        clearActiveSession(sessionId)
+                        dispatchOutcome(
+                            InstallCallbackOutcome(
+                                type = InstallOutcomeType.FAILURE,
+                                statusCode = status,
+                                message = outcome.message
+                            )
+                        )
+                        InstallStatusProcessResult.PENDING_USER_ACTION_MISSING_INTENT
+                    } else {
+                        InstallStatusProcessResult.ROUTED_PENDING_USER_ACTION
+                    }
+                }
+                InstallOutcomeType.SUCCESS,
+                InstallOutcomeType.CANCELLED,
+                InstallOutcomeType.FAILURE -> {
+                    clearActiveSession(sessionId)
+                    cancelNotification()
+                    dispatchOutcome(outcome)
+                    InstallStatusProcessResult.TERMINAL_OUTCOME_DISPATCHED
+                }
+            }
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != PackageInstallerHelper.ACTION_INSTALL_STATUS) {
-            return
-        }
-
         val appContext = context.applicationContext ?: context
         val sessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
-        if (!PackageInstallerHelper.isActiveSession(appContext, sessionId)) {
-            Log.w(TAG, "Ignoring install status callback for untracked sessionId=$sessionId")
-            return
-        }
-
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val statusMessage = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
         val confirmIntent = extractConfirmIntent(intent)
-        val outcome = PackageInstallerHelper.classifyInstallStatus(status, statusMessage)
 
-        when (outcome.type) {
-            InstallOutcomeType.PENDING_USER_ACTION -> {
-                val route = PackageInstallerHelper.routePendingUserAction(
-                    confirmPayload = confirmIntent,
-                    dispatchForeground = { confirm ->
-                        PackageInstallerStatusBus.dispatchPendingUserAction(confirm)
-                    },
-                    postNotificationFallback = { confirm ->
-                        postInstallConfirmationNotification(appContext, confirm)
-                    },
-                    tryOverlayLaunch = { confirm ->
-                        tryLaunchViaOverlayPermission(appContext, confirm)
-                    }
-                )
-                Log.i(TAG, "Installer STATUS_PENDING_USER_ACTION routed via $route")
-                if (route == PendingUserActionRouteResult.NO_CONFIRM_INTENT) {
-                    Log.w(TAG, "STATUS_PENDING_USER_ACTION received without Intent.EXTRA_INTENT")
-                    PackageInstallerHelper.clearActiveSession(appContext, sessionId)
-                    PackageInstallerStatusBus.dispatchOutcome(
-                        InstallCallbackOutcome(
-                            type = InstallOutcomeType.FAILURE,
-                            statusCode = status,
-                            message = outcome.message
-                        )
-                    )
-                }
-            }
-            InstallOutcomeType.SUCCESS -> {
-                Log.i(TAG, "PackageInstaller install succeeded: ${outcome.message ?: "OK"}")
-                PackageInstallerHelper.clearActiveSession(appContext, sessionId)
-                PackageInstallerHelper.cancelInstallConfirmationNotification(appContext)
+        val result = processInstallStatus(
+            action = intent.action,
+            sessionId = sessionId,
+            status = status,
+            statusMessage = statusMessage,
+            confirmPayload = confirmIntent,
+            isActiveSession = { id -> PackageInstallerHelper.isActiveSession(appContext, id) },
+            clearActiveSession = { id -> PackageInstallerHelper.clearActiveSession(appContext, id) },
+            cancelNotification = { PackageInstallerHelper.cancelInstallConfirmationNotification(appContext) },
+            dispatchForegroundAction = { confirm -> PackageInstallerStatusBus.dispatchPendingUserAction(confirm) },
+            postNotificationFallback = { confirm -> postInstallConfirmationNotification(appContext, confirm) },
+            tryOverlayLaunch = { confirm -> tryLaunchViaOverlayPermission(appContext, confirm) },
+            dispatchOutcome = { outcome ->
+                Log.i(TAG, "PackageInstaller terminal outcome: ${outcome.type} (status=${outcome.statusCode}, msg=${outcome.message})")
                 PackageInstallerStatusBus.dispatchOutcome(outcome)
             }
-            InstallOutcomeType.CANCELLED -> {
-                Log.w(TAG, "PackageInstaller install cancelled: ${outcome.message ?: "aborted"}")
-                PackageInstallerHelper.clearActiveSession(appContext, sessionId)
-                PackageInstallerHelper.cancelInstallConfirmationNotification(appContext)
-                PackageInstallerStatusBus.dispatchOutcome(outcome)
-            }
-            InstallOutcomeType.FAILURE -> {
-                Log.e(
-                    TAG,
-                    "PackageInstaller install failed (status=${outcome.statusCode}): ${outcome.message ?: "unknown"}"
-                )
-                PackageInstallerHelper.clearActiveSession(appContext, sessionId)
-                PackageInstallerHelper.cancelInstallConfirmationNotification(appContext)
-                PackageInstallerStatusBus.dispatchOutcome(outcome)
-            }
+        )
+
+        when (result) {
+            InstallStatusProcessResult.IGNORED_UNTRACKED_SESSION ->
+                Log.w(TAG, "Ignoring install status callback for untracked sessionId=$sessionId")
+            InstallStatusProcessResult.PENDING_USER_ACTION_MISSING_INTENT ->
+                Log.w(TAG, "STATUS_PENDING_USER_ACTION received without Intent.EXTRA_INTENT")
+            else -> {}
         }
     }
 

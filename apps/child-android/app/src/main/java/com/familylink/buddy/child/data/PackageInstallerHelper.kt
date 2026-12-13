@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -227,33 +228,52 @@ object PackageInstallerHelper {
         }
     }
 
-    internal fun recordActiveSession(context: Context, sessionId: Int) {
+    internal fun recordActiveSession(prefs: SharedPreferences, sessionId: Int) {
         if (sessionId < 0) return
-        val prefs = context.getSharedPreferences(PREFS_INSTALL_SESSIONS, Context.MODE_PRIVATE)
         val existing = prefs.getStringSet(KEY_ACTIVE_SESSION_IDS, emptySet())?.toMutableSet() ?: mutableSetOf()
         existing.add(sessionId.toString())
         prefs.edit().putStringSet(KEY_ACTIVE_SESSION_IDS, existing).apply()
     }
 
-    internal fun isActiveSession(context: Context, sessionId: Int): Boolean {
-        if (sessionId < 0) return false
+    internal fun recordActiveSession(context: Context, sessionId: Int) {
+        if (sessionId < 0) return
         val prefs = context.getSharedPreferences(PREFS_INSTALL_SESSIONS, Context.MODE_PRIVATE)
+        recordActiveSession(prefs, sessionId)
+    }
+
+    internal fun isActiveSession(prefs: SharedPreferences, sessionId: Int): Boolean {
+        if (sessionId < 0) return false
         val existing = prefs.getStringSet(KEY_ACTIVE_SESSION_IDS, emptySet()) ?: emptySet()
         return existing.contains(sessionId.toString())
     }
 
-    internal fun clearActiveSession(context: Context, sessionId: Int) {
-        if (sessionId < 0) return
+    internal fun isActiveSession(context: Context, sessionId: Int): Boolean {
+        if (sessionId < 0) return false
         val prefs = context.getSharedPreferences(PREFS_INSTALL_SESSIONS, Context.MODE_PRIVATE)
+        return isActiveSession(prefs, sessionId)
+    }
+
+    internal fun clearActiveSession(prefs: SharedPreferences, sessionId: Int) {
+        if (sessionId < 0) return
         val existing = prefs.getStringSet(KEY_ACTIVE_SESSION_IDS, emptySet())?.toMutableSet() ?: return
         if (existing.remove(sessionId.toString())) {
             prefs.edit().putStringSet(KEY_ACTIVE_SESSION_IDS, existing).apply()
         }
     }
 
+    internal fun clearActiveSession(context: Context, sessionId: Int) {
+        if (sessionId < 0) return
+        val prefs = context.getSharedPreferences(PREFS_INSTALL_SESSIONS, Context.MODE_PRIVATE)
+        clearActiveSession(prefs, sessionId)
+    }
+
+    internal fun clearAllActiveSessions(prefs: SharedPreferences) {
+        prefs.edit().remove(KEY_ACTIVE_SESSION_IDS).apply()
+    }
+
     fun clearAllActiveSessions(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_INSTALL_SESSIONS, Context.MODE_PRIVATE)
-        prefs.edit().remove(KEY_ACTIVE_SESSION_IDS).apply()
+        clearAllActiveSessions(prefs)
     }
 
     /**

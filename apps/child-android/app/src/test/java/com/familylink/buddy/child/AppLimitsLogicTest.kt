@@ -725,6 +725,239 @@ class AppLimitsLogicTest {
         assertEquals(30, preserved.totalLimitMinutes)
     }
 
+    @Test
+    fun testUpdateRulesOnActiveForegroundBlacklistedAndLoweredLimits() {
+        val prefs = FakeSharedPreferences()
+        val manager = AppLimitsManager()
+        val pkg = "com.roblox.client"
+        val initialCat = CategoryConfig(
+            id = "games",
+            name = "Games",
+            dailyMinutes = 30,
+            packages = setOf(pkg),
+            perAppLimitsMinutes = mapOf(pkg to 20)
+        )
+        manager.updateRules(AppRules(categories = listOf(initialCat)), prefs)
+        assertTrue(manager.onPackageChanged(pkg, "Roblox") is AppInterceptionResult.Allowed)
+
+        // Accumulate 10 minutes (600s)
+        manager.setCategoryUsageSeconds("games", 600L)
+        manager.setPackageUsageSeconds(pkg, 600L)
+
+        // 1. Lower per-app cap to 5m (300s <= 600s) while foreground is active -> BlockedAppLimit
+        val loweredAppCap = manager.updateRules(
+            AppRules(categories = listOf(initialCat.copy(perAppLimitsMinutes = mapOf(pkg to 5)))),
+            prefs
+        )
+        assertTrue(loweredAppCap is AppInterceptionResult.BlockedAppLimit)
+        assertNull(manager.activeCategoryId)
+
+        // 2. Lower category dailyMinutes to 5m (300s <= 600s) without per-app cap -> BlockedCategoryLimit
+        val loweredCatCap = manager.updateRules(
+            AppRules(categories = listOf(initialCat.copy(dailyMinutes = 5, perAppLimitsMinutes = emptyMap()))),
+            prefs
+        )
+        assertTrue(loweredCatCap is AppInterceptionResult.BlockedCategoryLimit)
+        assertNull(manager.activeCategoryId)
+
+        // 3. Blacklist active foreground app -> BlockedBlacklist
+        val blacklisted = manager.updateRules(
+            AppRules(blacklistedPackages = setOf(pkg), categories = listOf(initialCat)),
+            prefs
+        )
+        assertTrue(blacklisted is AppInterceptionResult.BlockedBlacklist)
+        assertNull(manager.activeCategoryId)
+    }
+
+    @Test
+    fun testBonusAndGlobalDeltaZeroNoOpAndNegativeDeltaBlocksActiveForeground() {
+        val prefs = FakeSharedPreferences()
+        val manager = AppLimitsManager()
+        val pkg = "com.roblox.client"
+        val cat = CategoryConfig(id = "games", name = "Games", dailyMinutes = 20, packages = setOf(pkg))
+        manager.updateRules(AppRules(categories = listOf(cat)), prefs)
+        assertTrue(manager.onPackageChanged(pkg, "Roblox") is AppInterceptionResult.Allowed)
+        manager.setCategoryUsageSeconds("games", 600L) // 10 minutes used
+
+        // Zero bonus and zero global delta are strict no-ops
+        assertTrue(manager.addBonusMinutes("games", 0, prefs) is AppInterceptionResult.None)
+        assertEquals(0, manager.getBonusMinutes("games"))
+        assertTrue(manager.adjustGlobalTimeBankDelta(0, prefs) is AppInterceptionResult.None)
+        assertEquals(0, manager.getGlobalTimeBankDeltaMinutes())
+        assertEquals("games", manager.activeCategoryId)
+
+        // Negative category bonus (-10m) lowers effective limit to 10m == 600s used -> BlockedCategoryLimit
+        val catNegRes = manager.addBonusMinutes("games", -10, prefs)
+        assertTrue(catNegRes is AppInterceptionResult.BlockedCategoryLimit)
+        assertNull(manager.activeCategoryId)
+
+        // Restore with +10m bonus -> allowed again (effective 20m > 10m used)
+        assertTrue(manager.addBonusMinutes("games", 10, prefs) is AppInterceptionResult.Allowed)
+        assertEquals("games", manager.activeCategoryId)
+
+        // Negative global Time Bank delta (-10m) lowers effective limit to 10m == 600s used -> BlockedCategoryLimit
+        val globalNegRes = manager.adjustGlobalTimeBankDelta(-10, prefs)
+        assertTrue(globalNegRes is AppInterceptionResult.BlockedCategoryLimit)
+        assertNull(manager.activeCategoryId)
+    }
+
+    @Test
+    fun testBlankAppNameZeroDailyMinutesNegativeClampingAndDefensiveGetters() {
+        val manager = AppLimitsManager()
+        val pkg = "com.example.zero"
+        val zeroCat = CategoryConfig(id = "zero", name = "Zero", dailyMinutes = 0, packages = setOf(pkg))
+        manager.updateRules(AppRules(categories = listOf(zeroCat)))
+
+        // Blank appName falls back to packageName; dailyMinutes == 0 blocks immediately
+        val res = manager.onPackageChanged(pkg, "   ")
+        assertEquals(pkg, manager.activeAppName)
+        assertTrue(res is AppInterceptionResult.BlockedCategoryLimit)
+        assertTrue(manager.onTick(isScreenInteractive = true) is AppInterceptionResult.None)
+
+        // dailyMinutes == 0 with +1m bonus allows 60s then blocks on tick 60
+        manager.addBonusMinutes("zero", 1)
+        assertEquals("zero", manager.activeCategoryId)
+        for (i in 1..59) {
+            assertTrue(manager.onTick(isScreenInteractive = true) is AppInterceptionResult.None)
+        }
+        assertTrue(manager.onTick(isScreenInteractive = true) is AppInterceptionResult.BlockedCategoryLimit)
+
+        // Negative usage setters clamp to 0
+        manager.setCategoryUsageSeconds("zero", -42L)
+        manager.setPackageUsageSeconds(pkg, -99L)
+        assertEquals(0L, manager.getCategoryUsageSeconds("zero"))
+        assertEquals(0L, manager.getPackageUsageSeconds(pkg))
+
+        // Defensive map getters return independent snapshots
+        manager.setCategoryUsageSeconds("zero", 15L)
+        manager.setPackageUsageSeconds(pkg, 15L)
+        val catSnapshot = manager.getAllCategoryUsageSeconds()
+        val pkgSnapshot = manager.getAllPerAppUsageSeconds()
+        val bonusSnapshot = manager.getAllBonusMinutes()
+
+        manager.setCategoryUsageSeconds("zero", 99L)
+        manager.setPackageUsageSeconds(pkg, 99L)
+        manager.addBonusMinutes("zero", 5)
+
+        assertEquals(15L, catSnapshot["zero"])
+        assertEquals(15L, pkgSnapshot[pkg])
+        assertEquals(1, bonusSnapshot["zero"])
+    }
+
+    @Test
+    fun testLoadFromPreferencesDayRolloverAndCorruptJson() {
+        val prefs = FakeSharedPreferences()
+        var currentDate = "2026-12-12"
+        val rules = AppRules(
+            blacklistedPackages = setOf("com.blocked"),
+            categories = listOf(CategoryConfig(id = "games", name = "Games", dailyMinutes = 30, packages = setOf("com.game")))
+        )
+
+        // Populate prefs for yesterday with corrupt usage/bonus JSON
+        prefs.edit()
+            .putString("key_rules_json", rules.toJson())
+            .putString("key_last_date", "2026-12-12")
+            .putString("key_category_usage", "{corrupt json")
+            .putString("key_package_usage", "not json")
+            .putString("key_bonus_minutes", "{bad")
+            .putInt("key_global_time_bank_delta", 12)
+            .apply()
+
+        // Same day load tolerates corrupt JSON maps safely
+        val sameDayManager = AppLimitsManager(currentDateProvider = { currentDate })
+        sameDayManager.loadFromPreferences(prefs)
+        assertEquals(setOf("com.blocked"), sameDayManager.getRules().blacklistedPackages)
+        assertTrue(sameDayManager.getAllCategoryUsageSeconds().isEmpty())
+        assertTrue(sameDayManager.getAllPerAppUsageSeconds().isEmpty())
+        assertTrue(sameDayManager.getAllBonusMinutes().isEmpty())
+        assertEquals(12, sameDayManager.getGlobalTimeBankDeltaMinutes())
+
+        // Rollover day load resets usage, bonus, and global delta and persists new date
+        sameDayManager.setCategoryUsageSeconds("games", 100L)
+        sameDayManager.setPackageUsageSeconds("com.game", 100L)
+        sameDayManager.addBonusMinutes("games", 5, prefs)
+        currentDate = "2026-12-13"
+
+        val nextDayManager = AppLimitsManager(currentDateProvider = { currentDate })
+        nextDayManager.loadFromPreferences(prefs)
+        assertEquals(setOf("com.blocked"), nextDayManager.getRules().blacklistedPackages)
+        assertEquals(0L, nextDayManager.getCategoryUsageSeconds("games"))
+        assertEquals(0L, nextDayManager.getPackageUsageSeconds("com.game"))
+        assertEquals(0, nextDayManager.getBonusMinutes("games"))
+        assertEquals(0, nextDayManager.getGlobalTimeBankDeltaMinutes())
+        assertEquals("2026-12-13", prefs.getString("key_last_date", null))
+    }
+
+    @Test
+    fun testCategoryConfigAndAppRulesEdgeParsing() {
+        // CategoryConfig.fromMap edge cases
+        val fromMap = CategoryConfig.fromMap(
+            mapOf(
+                "id" to "cat_1",
+                "dailyLimitMinutes" to 25,
+                "packages" to listOf("com.a", "", "   ", null),
+                "packageNames" to listOf("com.b", " "),
+                "icon" to "   ",
+                "iconName" to "",
+                "perAppLimitsMinutes" to mapOf("com.a" to 0, "com.b" to -5, "com.c" to 12)
+            )
+        )
+        assertEquals("cat_1", fromMap.id)
+        assertEquals("cat_1", fromMap.name) // fallback to id
+        assertEquals(25, fromMap.dailyMinutes)
+        assertEquals(setOf("com.a", "com.b"), fromMap.packages)
+        assertNull(fromMap.icon)
+        assertEquals(mapOf("com.c" to 12), fromMap.perAppLimitsMinutes)
+
+        // CategoryConfig.fromJsonObject edge cases
+        val jsonObj = org.json.JSONObject(
+            """
+            {
+              "id": "cat_2",
+              "dailyMinutes": 40,
+              "packages": ["com.x", "   "],
+              "packageNames": ["com.y", ""],
+              "icon": null,
+              "iconName": "star",
+              "perAppLimitsMinutes": {"com.x": 0, "com.y": -3, "com.z": 10}
+            }
+            """.trimIndent()
+        )
+        val fromJson = CategoryConfig.fromJsonObject(jsonObj)
+        assertEquals("cat_2", fromJson.id)
+        assertEquals("cat_2", fromJson.name)
+        assertEquals(40, fromJson.dailyMinutes)
+        assertEquals(setOf("com.x", "com.y"), fromJson.packages)
+        assertEquals("star", fromJson.icon) // null "icon" falls back to "iconName"
+        assertEquals(mapOf("com.z" to 10), fromJson.perAppLimitsMinutes)
+
+        val blankIcons = CategoryConfig.fromJsonObject(
+            org.json.JSONObject().put("id", "cat_blank").put("icon", "  ").put("iconName", "")
+        )
+        assertNull(blankIcons.icon)
+
+        val iconNameOnly = CategoryConfig.fromJsonObject(
+            org.json.JSONObject().put("id", "cat_3").put("iconName", "videogame_asset")
+        )
+        assertEquals("videogame_asset", iconNameOnly.icon)
+
+        // AppRules.fromJson blank & invalid
+        assertEquals(AppRules(), AppRules.fromJson(""))
+        assertEquals(AppRules(), AppRules.fromJson("   "))
+        assertEquals(AppRules(), AppRules.fromJson("{not valid json"))
+
+        // AppRules.fromMap per-category bonusMinutes fallback when top-level bonusMinutes is absent
+        val rulesFromMapFallback = AppRules.fromMap(
+            mapOf(
+                "categories" to listOf(
+                    mapOf("id" to "games", "name" to "Games", "dailyMinutes" to 30, "bonusMinutes" to 15),
+                    mapOf("id" to "video", "name" to "Video", "dailyMinutes" to 20, "bonusMinutes" to "5")
+                )
+            )
+        )
+        assertEquals(mapOf("games" to 15, "video" to 5), rulesFromMapFallback.bonusMinutes)
+    }
+
     private class FakeSharedPreferences : android.content.SharedPreferences {
         val map = mutableMapOf<String, Any?>()
 

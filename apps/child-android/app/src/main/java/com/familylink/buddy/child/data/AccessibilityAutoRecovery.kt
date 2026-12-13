@@ -113,6 +113,49 @@ object AccessibilityAutoRecovery {
             lastBounceElapsedMs >= minCooldownMs
     }
 
+    enum class AutoRecoveryAction {
+        ALREADY_HEALTHY,
+        NO_PERMISSION,
+        ENABLE_IMMEDIATELY,
+        SCHEDULE_BOUNCE,
+        NONE
+    }
+
+    /**
+     * Pure decision helper deciding which recovery action to take given current settings,
+     * service connection, permission, and bounce cooldown state.
+     */
+    fun evaluateAutoRecoveryAction(
+        isConfiguredInSettings: Boolean,
+        isServiceConnected: Boolean,
+        hasWriteSecureSettings: Boolean,
+        bounceAlreadyScheduled: Boolean,
+        lastBounceElapsedMs: Long,
+        minCooldownMs: Long = BOUNCE_COOLDOWN_MS
+    ): AutoRecoveryAction {
+        if (isConfiguredInSettings && isServiceConnected) {
+            return AutoRecoveryAction.ALREADY_HEALTHY
+        }
+        if (!hasWriteSecureSettings) {
+            return AutoRecoveryAction.NO_PERMISSION
+        }
+        if (!isConfiguredInSettings) {
+            return AutoRecoveryAction.ENABLE_IMMEDIATELY
+        }
+        return if (!bounceAlreadyScheduled && shouldAttemptBounceRecovery(
+                isConfiguredInSettings = true,
+                isServiceConnected = false,
+                hasWriteSecureSettings = true,
+                lastBounceElapsedMs = lastBounceElapsedMs,
+                minCooldownMs = minCooldownMs
+            )
+        ) {
+            AutoRecoveryAction.SCHEDULE_BOUNCE
+        } else {
+            AutoRecoveryAction.NONE
+        }
+    }
+
     /**
      * Attempts to automatically re-enable the Accessibility Service if disabled,
      * or schedules a bounce recovery if it is configured in Settings but disconnected (zombie state).
@@ -122,35 +165,37 @@ object AccessibilityAutoRecovery {
         try {
             val isConfiguredInSettings = SetupGuideHelper.isAccessibilityServiceConfiguredInSettings(context)
             val isServiceConnected = WifiAccessibilityHelperService.instance != null
-
-            if (isConfiguredInSettings && isServiceConnected) {
-                Log.d(TAG, "Accessibility Service is configured and connected.")
-                return true
-            }
-
-            if (!isWriteSecureSettingsGranted(context)) {
-                Log.w(TAG, "Cannot auto-enable/recover Accessibility: WRITE_SECURE_SETTINGS not granted.")
-                return false
-            }
-
-            if (!isConfiguredInSettings) {
-                return writeEnableAccessibilityService(context)
-            }
-
-            // Configured in Settings, but service instance is not connected (potential zombie state).
+            val hasPerm = isWriteSecureSettingsGranted(context)
             val now = System.currentTimeMillis()
             val elapsedMs = if (lastBounceTimestampMs == 0L) Long.MAX_VALUE else (now - lastBounceTimestampMs)
-            if (!bounceScheduled && shouldAttemptBounceRecovery(
-                    isConfiguredInSettings = true,
-                    isServiceConnected = false,
-                    hasWriteSecureSettings = true,
+
+            return when (
+                evaluateAutoRecoveryAction(
+                    isConfiguredInSettings = isConfiguredInSettings,
+                    isServiceConnected = isServiceConnected,
+                    hasWriteSecureSettings = hasPerm,
+                    bounceAlreadyScheduled = bounceScheduled,
                     lastBounceElapsedMs = elapsedMs,
                     minCooldownMs = BOUNCE_COOLDOWN_MS
                 )
             ) {
-                scheduleBounceRecovery(context.applicationContext ?: context)
+                AutoRecoveryAction.ALREADY_HEALTHY -> {
+                    Log.d(TAG, "Accessibility Service is configured and connected.")
+                    true
+                }
+                AutoRecoveryAction.NO_PERMISSION -> {
+                    Log.w(TAG, "Cannot auto-enable/recover Accessibility: WRITE_SECURE_SETTINGS not granted.")
+                    false
+                }
+                AutoRecoveryAction.ENABLE_IMMEDIATELY -> {
+                    writeEnableAccessibilityService(context)
+                }
+                AutoRecoveryAction.SCHEDULE_BOUNCE -> {
+                    scheduleBounceRecovery(context.applicationContext ?: context)
+                    false
+                }
+                AutoRecoveryAction.NONE -> false
             }
-            return false
         } catch (e: Exception) {
             Log.e(TAG, "Exception during tryAutoEnableAccessibility", e)
             return false

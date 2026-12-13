@@ -28,6 +28,7 @@ class MainActivity: FlutterActivity() {
     private val REQUEST_CODE_PICK_APK = 1001
     private var pendingPickerResult: MethodChannel.Result? = null
     private var audioHelper: WalkieTalkieAudioHelper? = null
+    private var chatNotificationHelper: ChatNotificationHelper? = null
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -37,6 +38,16 @@ class MainActivity: FlutterActivity() {
             WalkieTalkieAudioHelper.CHANNEL_NAME
         ).setMethodCallHandler { call, result ->
             audioHelper?.handleMethodCall(call, result)
+        }
+        val notificationChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            ChatNotificationHelper.CHANNEL_NAME
+        )
+        chatNotificationHelper = ChatNotificationHelper(this, notificationChannel).also { helper ->
+            helper.handleIntent(intent, notifyChannel = false)
+            notificationChannel.setMethodCallHandler { call, result ->
+                helper.handleMethodCall(call, result)
+            }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NSD_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
@@ -168,6 +179,12 @@ class MainActivity: FlutterActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        chatNotificationHelper?.handleIntent(intent, notifyChannel = true)
+    }
+
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
@@ -176,12 +193,17 @@ class MainActivity: FlutterActivity() {
         if (audioHelper?.onRequestPermissionsResult(requestCode, permissions, grantResults) == true) {
             return
         }
+        if (chatNotificationHelper?.onRequestPermissionsResult(requestCode, permissions, grantResults) == true) {
+            return
+        }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     override fun onDestroy() {
         audioHelper?.destroy()
         audioHelper = null
+        chatNotificationHelper?.destroy()
+        chatNotificationHelper = null
         super.onDestroy()
     }
 

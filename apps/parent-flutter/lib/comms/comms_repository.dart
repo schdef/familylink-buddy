@@ -562,6 +562,9 @@ class CommsRepository extends ChangeNotifier {
   bool _isFamilyChatConnected = false;
   bool get isFamilyChatConnected => _isFamilyChatConnected;
 
+  int _unreadCount = 0;
+  int get unreadCount => _unreadCount;
+
   final Map<String, String> _audioBase64Cache = {};
 
   String? getCachedVoiceAudio(String messageId) => _audioBase64Cache[messageId];
@@ -618,7 +621,9 @@ class CommsRepository extends ChangeNotifier {
     final shouldCloseClient = _httpClient == null;
 
     try {
-      final uri = Uri.parse('http://$host:8085/comms/messages?limit=$limit');
+      final uri = Uri.parse(
+        'http://$host:8085/comms/messages?limit=$limit&viewer=parent',
+      );
       final response = await httpClient
           .get(uri, headers: {'X-Buddy-Token': childToken})
           .timeout(const Duration(seconds: 3));
@@ -631,6 +636,12 @@ class CommsRepository extends ChangeNotifier {
       final List<dynamic> rawList;
       if (decoded is Map && decoded['messages'] is List) {
         rawList = decoded['messages'] as List;
+        if (decoded.containsKey('unreadCount')) {
+          final rawUnread = decoded['unreadCount'];
+          _unreadCount = (rawUnread is num)
+              ? rawUnread.toInt()
+              : (int.tryParse(rawUnread?.toString() ?? '') ?? 0);
+        }
       } else if (decoded is List) {
         rawList = decoded;
       } else {
@@ -971,6 +982,206 @@ class CommsRepository extends ChangeNotifier {
       _messagesError = e.toString();
       notifyListeners();
       unawaited(_handleConnectionFailure(childToken, host));
+      return false;
+    } finally {
+      if (shouldCloseClient) {
+        httpClient.close();
+      }
+    }
+  }
+
+  /// Edits a parent-sent text message on the child tablet and updates local state.
+  Future<bool> editFamilyMessage(
+    String childToken,
+    String messageId,
+    String newText, {
+    String? localIpAddress,
+  }) async {
+    final trimmed = newText.trim();
+    if (trimmed.isEmpty || _isDisposed) return false;
+
+    final host = _resolveHost(childToken, localIpAddress: localIpAddress);
+    final httpClient = _httpClient ?? http.Client();
+    final shouldCloseClient = _httpClient == null;
+
+    try {
+      final uri = Uri.parse('http://$host:8085/comms/messages/edit');
+      final response = await httpClient
+          .post(
+            uri,
+            headers: {
+              'X-Buddy-Token': childToken,
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({
+              'id': messageId,
+              'requester': 'parent',
+              'text': trimmed,
+            }),
+          )
+          .timeout(const Duration(seconds: 3));
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw _CommsHttpStatusException('HTTP ${response.statusCode}');
+      }
+
+      FamilyMessage? serverMsg;
+      if (response.body.isNotEmpty) {
+        final dynamic decoded = jsonDecode(response.body);
+        if (decoded is Map && decoded['message'] is Map) {
+          serverMsg = FamilyMessage.fromJson(
+            Map<String, dynamic>.from(decoded['message'] as Map),
+          );
+        }
+      }
+
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      _familyMessages = _familyMessages.map((m) {
+        if (m.id != messageId) return m;
+        return serverMsg ?? m.copyWith(text: trimmed, editedAt: nowMs);
+      }).toList();
+      _messagesError = null;
+      notifyListeners();
+      return true;
+    } on _CommsHttpStatusException catch (e) {
+      _messagesError = e.message;
+      notifyListeners();
+      return false;
+    } catch (e) {
+      _messagesError = e.toString();
+      notifyListeners();
+      unawaited(_handleConnectionFailure(childToken, host));
+      return false;
+    } finally {
+      if (shouldCloseClient) {
+        httpClient.close();
+      }
+    }
+  }
+
+  /// Toggles an emoji reaction as 'parent' on any family message.
+  Future<bool> toggleReaction(
+    String childToken,
+    String messageId,
+    String emoji, {
+    String? localIpAddress,
+  }) async {
+    final trimmed = emoji.trim();
+    if (trimmed.isEmpty || _isDisposed) return false;
+
+    final host = _resolveHost(childToken, localIpAddress: localIpAddress);
+    final httpClient = _httpClient ?? http.Client();
+    final shouldCloseClient = _httpClient == null;
+
+    try {
+      final uri = Uri.parse('http://$host:8085/comms/messages/react');
+      final response = await httpClient
+          .post(
+            uri,
+            headers: {
+              'X-Buddy-Token': childToken,
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({
+              'id': messageId,
+              'reactor': 'parent',
+              'emoji': trimmed,
+            }),
+          )
+          .timeout(const Duration(seconds: 3));
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw _CommsHttpStatusException('HTTP ${response.statusCode}');
+      }
+
+      FamilyMessage? serverMsg;
+      Map<String, String>? serverReactions;
+      if (response.body.isNotEmpty) {
+        final dynamic decoded = jsonDecode(response.body);
+        if (decoded is Map && decoded['message'] is Map) {
+          serverMsg = FamilyMessage.fromJson(
+            Map<String, dynamic>.from(decoded['message'] as Map),
+          );
+        } else if (decoded is Map && decoded['reactions'] is Map) {
+          final rawMap = decoded['reactions'] as Map;
+          serverReactions = {
+            for (final entry in rawMap.entries)
+              if (entry.key != null &&
+                  entry.value != null &&
+                  entry.value.toString().trim().isNotEmpty)
+                entry.key.toString(): entry.value.toString().trim(),
+          };
+        }
+      }
+
+      _familyMessages = _familyMessages.map((m) {
+        if (m.id != messageId) return m;
+        if (serverMsg != null) return serverMsg;
+        if (serverReactions != null) {
+          return m.copyWith(reactions: Map.unmodifiable(serverReactions));
+        }
+        final next = Map<String, String>.from(m.reactions);
+        if (next['parent'] == trimmed) {
+          next.remove('parent');
+        } else {
+          next['parent'] = trimmed;
+        }
+        return m.copyWith(reactions: Map.unmodifiable(next));
+      }).toList();
+      _messagesError = null;
+      notifyListeners();
+      return true;
+    } on _CommsHttpStatusException catch (e) {
+      _messagesError = e.message;
+      notifyListeners();
+      return false;
+    } catch (e) {
+      _messagesError = e.toString();
+      notifyListeners();
+      unawaited(_handleConnectionFailure(childToken, host));
+      return false;
+    } finally {
+      if (shouldCloseClient) {
+        httpClient.close();
+      }
+    }
+  }
+
+  /// Marks messages as read by 'parent' on the child tablet and clears local unread count.
+  Future<bool> markMessagesRead(
+    String childToken, {
+    int? timestamp,
+    String? localIpAddress,
+  }) async {
+    if (_isDisposed) return false;
+
+    final host = _resolveHost(childToken, localIpAddress: localIpAddress);
+    final httpClient = _httpClient ?? http.Client();
+    final shouldCloseClient = _httpClient == null;
+
+    try {
+      final uri = Uri.parse('http://$host:8085/comms/messages/read');
+      final response = await httpClient
+          .post(
+            uri,
+            headers: {
+              'X-Buddy-Token': childToken,
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({
+              'viewer': 'parent',
+              'timestamp': ?timestamp,
+            }),
+          )
+          .timeout(const Duration(seconds: 3));
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        _unreadCount = 0;
+        notifyListeners();
+        return true;
+      }
+      return false;
+    } catch (_) {
       return false;
     } finally {
       if (shouldCloseClient) {

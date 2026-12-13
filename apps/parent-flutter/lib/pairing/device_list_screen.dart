@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'device_rediscovery_coordinator.dart';
 import 'lan_discovery_service.dart';
@@ -5,6 +6,7 @@ import 'pairing_screen.dart';
 import 'pairing_repository.dart';
 import '../volume/volume_control_screen.dart';
 import '../time_bank/time_bank_screen.dart';
+import '../comms/chat_notification_service.dart';
 import '../comms/comms_screen.dart';
 import '../updater/updater_service.dart';
 import '../l10n/app_strings.dart';
@@ -34,6 +36,9 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
   bool _isLoading = true;
   final Map<String, bool?> _deviceOnlineState = {};
   final Map<String, bool> _deviceSearchingState = {};
+  final Map<String, int> _deviceUnreadChatCounts = {};
+  StreamSubscription<String>? _openChatSub;
+  bool _handledPendingNotification = false;
 
   @override
   void initState() {
@@ -46,9 +51,44 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                 pairingRepository: _repository,
               )
             : DeviceRediscoveryCoordinator.instance);
+    unawaited(ChatNotificationService.instance.initialize());
+    _openChatSub = ChatNotificationService.instance.onOpenChatDeviceStream
+        .listen(_openChatForDeviceId);
     _loadDevices();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       UpdaterService.checkForUpdates(context);
+    });
+  }
+
+  @override
+  void dispose() {
+    _openChatSub?.cancel();
+    super.dispose();
+  }
+
+  void _openChatForDeviceId(String deviceId) {
+    if (!mounted || _devices.isEmpty) return;
+    if (ChatNotificationService.instance.activeChatDeviceId == deviceId) return;
+    final match = _devices.cast<PairedDevice?>().firstWhere(
+          (d) => d?.id == deviceId || d?.token == deviceId,
+          orElse: () => null,
+        );
+    if (match == null) return;
+    Navigator.of(context)
+        .push(
+      MaterialPageRoute(
+        builder: (_) => CommsScreen(
+          device: match,
+          localIpAddress: match.localIpAddress,
+        ),
+      ),
+    )
+        .then((_) {
+      if (!mounted) return;
+      setState(() {
+        _deviceUnreadChatCounts[match.id] = 0;
+      });
+      _loadDevices();
     });
   }
 
@@ -80,9 +120,11 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
               .then((isOnline) {
             if (!mounted) return;
             if (isOnline) {
+              final unread = _repository.getCachedUnreadChatCount(ip, device.port);
               setState(() {
                 _deviceOnlineState[device.id] = true;
                 _deviceSearchingState[device.id] = false;
+                _deviceUnreadChatCounts[device.id] = unread;
               });
             } else if (_shouldAutoRediscover) {
               _triggerRediscovery(device);
@@ -100,6 +142,19 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
           _deviceOnlineState[device.id] = false;
         }
       }
+
+      if (!_handledPendingNotification && devices.isNotEmpty) {
+        _handledPendingNotification = true;
+        unawaited(_checkPendingOpenChatNotification());
+      }
+    }
+  }
+
+  Future<void> _checkPendingOpenChatNotification() async {
+    final pendingDeviceId =
+        await ChatNotificationService.instance.consumePendingOpenChatDeviceId();
+    if (mounted && pendingDeviceId != null && pendingDeviceId.isNotEmpty) {
+      _openChatForDeviceId(pendingDeviceId);
     }
   }
 
@@ -126,6 +181,14 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
     if (!mounted) return;
     final strings = context.strings;
     if (newIp != null && newIp.isNotEmpty) {
+      await _repository.fetchDeviceStatus(
+        newIp,
+        device.port,
+        device.token,
+        timeout: const Duration(seconds: 2),
+      );
+      if (!mounted) return;
+      final unread = _repository.getCachedUnreadChatCount(newIp, device.port);
       setState(() {
         _devices = _devices
             .map((d) => d.id == device.id
@@ -134,6 +197,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
             .toList();
         _deviceSearchingState[device.id] = false;
         _deviceOnlineState[device.id] = true;
+        _deviceUnreadChatCounts[device.id] = unread;
       });
       if (force) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -481,27 +545,66 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                                             );
                                           },
                                         ),
-                                        ElevatedButton.icon(
-                                          style: ElevatedButton.styleFrom(
-                                            backgroundColor: const Color(0xFF818CF8),
-                                            foregroundColor: Colors.white,
-                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                            shape: RoundedRectangleBorder(
-                                              borderRadius: BorderRadius.circular(8),
-                                            ),
-                                          ),
-                                          icon: const Icon(Icons.mic, size: 14),
-                                          label: Text(strings.commsButton, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                                          onPressed: () {
-                                            Navigator.of(context).push(
-                                              MaterialPageRoute(
-                                                builder: (_) => CommsScreen(
-                                                  device: device,
-                                                  localIpAddress: device.localIpAddress,
+                                        Stack(
+                                          clipBehavior: Clip.none,
+                                          children: [
+                                            ElevatedButton.icon(
+                                              key: ValueKey('btn_device_chat_${device.id}'),
+                                              style: ElevatedButton.styleFrom(
+                                                backgroundColor: const Color(0xFF818CF8),
+                                                foregroundColor: Colors.white,
+                                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                                shape: RoundedRectangleBorder(
+                                                  borderRadius: BorderRadius.circular(8),
                                                 ),
                                               ),
-                                            );
-                                          },
+                                              icon: const Icon(Icons.chat_bubble_rounded, size: 14),
+                                              label: Text(strings.commsButton, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                              onPressed: () {
+                                                Navigator.of(context).push(
+                                                  MaterialPageRoute(
+                                                    builder: (_) => CommsScreen(
+                                                      device: device,
+                                                      localIpAddress: device.localIpAddress,
+                                                    ),
+                                                  ),
+                                                ).then((_) {
+                                                  if (!mounted) return;
+                                                  setState(() {
+                                                    _deviceUnreadChatCounts[device.id] = 0;
+                                                  });
+                                                  _loadDevices();
+                                                });
+                                              },
+                                            ),
+                                            if ((_deviceUnreadChatCounts[device.id] ?? 0) > 0)
+                                              Positioned(
+                                                top: -6,
+                                                right: -6,
+                                                child: Container(
+                                                  key: ValueKey('device_chat_unread_badge_${device.id}'),
+                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(0xFFEF4444),
+                                                    borderRadius: BorderRadius.circular(10),
+                                                    border: Border.all(
+                                                      color: const Color(0xFF1E293B),
+                                                      width: 1.5,
+                                                    ),
+                                                  ),
+                                                  child: Text(
+                                                    (_deviceUnreadChatCounts[device.id] ?? 0) > 99
+                                                        ? '99+'
+                                                        : '${_deviceUnreadChatCounts[device.id]}',
+                                                    style: const TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 10,
+                                                      fontWeight: FontWeight.bold,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
                                         ),
                                         if (_deviceOnlineState[device.id] == false &&
                                             _deviceSearchingState[device.id] != true)

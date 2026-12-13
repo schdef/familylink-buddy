@@ -99,6 +99,15 @@ object SilentCameraManager {
     }
 
     /**
+     * Selects the first camera ID matching [targetFacing], falling back to the first available
+     * camera ID, or null if [cameras] is empty.
+     */
+    fun selectCameraId(cameras: List<Pair<String, Int?>>, targetFacing: Int): String? {
+        if (cameras.isEmpty()) return null
+        return cameras.firstOrNull { it.second == targetFacing }?.first ?: cameras.first().first
+    }
+
+    /**
      * Silently captures a photo using Camera2 API with flash OFF by default.
      * Cleanly manages device session, resources, and includes a 6-second timeout watchdog.
      */
@@ -139,21 +148,17 @@ object SilentCameraManager {
             return
         }
 
-        var selectedCameraId: String? = null
-        for (id in cameraIdList) {
-            try {
-                val chars = cameraManager.getCameraCharacteristics(id)
-                val lensFacing = chars.get(CameraCharacteristics.LENS_FACING)
-                if (lensFacing == targetFacing) {
-                    selectedCameraId = id
-                    break
-                }
+        val cameraCandidates = cameraIdList.map { id ->
+            val lensFacing = try {
+                cameraManager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING)
             } catch (e: Exception) {
                 Log.w(TAG, "Error checking camera characteristics for id: $id", e)
+                null
             }
+            id to lensFacing
         }
 
-        val cameraId = selectedCameraId ?: cameraIdList.first()
+        val cameraId = selectCameraId(cameraCandidates, targetFacing)!!
 
         // Setup background thread and watchdog
         val handlerThread = HandlerThread("SilentCamera-${System.currentTimeMillis()}").apply { start() }

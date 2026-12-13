@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../l10n/app_strings.dart';
 import '../pairing/pairing_repository.dart';
+import '../volume/volume_repository.dart';
+import 'chat_notification_service.dart';
 import 'comms_models.dart';
 import 'comms_repository.dart';
 import 'walkie_talkie_audio_service.dart';
@@ -28,11 +30,14 @@ class CommsScreen extends StatefulWidget {
 
 class _CommsScreenState extends State<CommsScreen>
     with SingleTickerProviderStateMixin {
+  static const List<String> _quickEmojis = ['❤️', '😂', '👍', '😮', '😢', '🙏'];
+
   late final CommsRepository _commsRepository;
   late final WalkieTalkieAudioService _audioService;
   late final bool _ownsRepository;
 
   final TextEditingController _textController = TextEditingController();
+  final FocusNode _textFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
 
   late final AnimationController _pulseController;
@@ -53,6 +58,8 @@ class _CommsScreenState extends State<CommsScreen>
   int _playbackDurationMs = 0;
 
   int _lastMessageCount = 0;
+  int _lastMarkedReadTs = 0;
+  FamilyMessage? _editingMessage;
 
   @override
   void initState() {
@@ -63,6 +70,12 @@ class _CommsScreenState extends State<CommsScreen>
     _ownsRepository = widget.repository == null;
     _commsRepository = widget.repository ??
         CommsRepository(audioService: _audioService);
+
+    ChatNotificationService.instance.setActiveChatDevice(widget.device.id);
+    unawaited(
+      ChatNotificationService.instance
+          .cancelChatNotifications(deviceId: widget.device.id),
+    );
 
     _commsRepository.setDiscoveryDependencies(deviceId: widget.device.id);
     final initialIp = _resolveEffectiveIp();
@@ -131,6 +144,40 @@ class _CommsScreenState extends State<CommsScreen>
       deviceId: widget.device.id,
       silent: silent,
     );
+    if (!mounted) return;
+    _markMessagesReadIfNeeded();
+  }
+
+  void _markMessagesReadIfNeeded() {
+    final messages = _commsRepository.familyMessages;
+    if (messages.isEmpty && _commsRepository.unreadCount <= 0) return;
+
+    int latestTs = 0;
+    for (final m in messages) {
+      if (m.timestamp > latestTs) {
+        latestTs = m.timestamp;
+      }
+    }
+    if (_commsRepository.unreadCount > 0 || latestTs > _lastMarkedReadTs) {
+      if (latestTs > _lastMarkedReadTs) {
+        _lastMarkedReadTs = latestTs;
+      }
+      unawaited(
+        _commsRepository.markMessagesRead(
+          widget.device.fcmToken,
+          timestamp: latestTs > 0 ? latestTs : null,
+          localIpAddress: _resolveEffectiveIp(),
+        ),
+      );
+      unawaited(
+        ChatNotificationService.instance
+            .cancelChatNotifications(deviceId: widget.device.id),
+      );
+      try {
+        Provider.of<VolumeRepository>(context, listen: false)
+            .clearUnreadChatCount();
+      } catch (_) {}
+    }
   }
 
   Future<void> _sendTextMessage() async {
@@ -138,6 +185,31 @@ class _CommsScreenState extends State<CommsScreen>
     if (text.isEmpty) return;
 
     final strings = context.strings;
+    final editing = _editingMessage;
+    if (editing != null) {
+      final ok = await _commsRepository.editFamilyMessage(
+        widget.device.fcmToken,
+        editing.id,
+        text,
+        localIpAddress: _resolveEffectiveIp(),
+      );
+      if (!mounted) return;
+      if (ok) {
+        setState(() {
+          _editingMessage = null;
+          _textController.clear();
+        });
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(strings.editFailed),
+            backgroundColor: const Color(0xFFEF4444),
+          ),
+        );
+      }
+      return;
+    }
+
     _textController.clear();
     final ok = await _commsRepository.sendTextMessage(
       widget.device.fcmToken,
@@ -154,6 +226,153 @@ class _CommsScreenState extends State<CommsScreen>
       );
     }
     _scrollToBottom();
+  }
+
+  void _startEditingMessage(FamilyMessage msg) {
+    setState(() {
+      _editingMessage = msg;
+      _textController.text = msg.text;
+      _textController.selection = TextSelection.fromPosition(
+        TextPosition(offset: _textController.text.length),
+      );
+    });
+    _textFocusNode.requestFocus();
+  }
+
+  void _cancelEditing() {
+    setState(() {
+      _editingMessage = null;
+      _textController.clear();
+    });
+  }
+
+  Future<void> _toggleReaction(FamilyMessage msg, String emoji) async {
+    final strings = context.strings;
+    final ok = await _commsRepository.toggleReaction(
+      widget.device.fcmToken,
+      msg.id,
+      emoji,
+      localIpAddress: _resolveEffectiveIp(),
+    );
+    if (!mounted || ok) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(strings.reactFailed),
+        backgroundColor: const Color(0xFFEF4444),
+      ),
+    );
+  }
+
+  void _showMessageActions(FamilyMessage msg) {
+    if (msg.isSending) return;
+    final strings = context.strings;
+    final canReact = !msg.localFailed;
+    final canEdit = msg.isFromParent && !msg.isVoice && !msg.localFailed;
+    final canDelete = msg.isFromParent;
+
+    if (!canReact && !canDelete) return;
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF1E293B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) {
+        final parentReaction = msg.reactions['parent'];
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (canReact) ...[
+                  Text(
+                    strings.reactToMessage,
+                    style: const TextStyle(
+                      color: Color(0xFF94A3B8),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: _quickEmojis.map((emoji) {
+                      final isSelected = parentReaction == emoji;
+                      return InkWell(
+                        key: ValueKey('react_emoji_${msg.id}_$emoji'),
+                        borderRadius: BorderRadius.circular(22),
+                        onTap: () {
+                          Navigator.of(sheetCtx).pop();
+                          unawaited(_toggleReaction(msg, emoji));
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? const Color(0xFF6366F1).withValues(alpha: 0.28)
+                                : const Color(0xFF0F172A),
+                            shape: BoxShape.circle,
+                            border: isSelected
+                                ? Border.all(
+                                    color: const Color(0xFF818CF8),
+                                    width: 1.5,
+                                  )
+                                : null,
+                          ),
+                          child: Text(
+                            emoji,
+                            style: const TextStyle(fontSize: 22),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  if (canEdit || canDelete) ...[
+                    const SizedBox(height: 12),
+                    const Divider(color: Color(0xFF334155)),
+                  ],
+                ],
+                if (canEdit)
+                  ListTile(
+                    key: ValueKey('action_edit_msg_${msg.id}'),
+                    leading: const Icon(
+                      Icons.edit_rounded,
+                      color: Color(0xFF818CF8),
+                    ),
+                    title: Text(
+                      strings.editMessage,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                    onTap: () {
+                      Navigator.of(sheetCtx).pop();
+                      _startEditingMessage(msg);
+                    },
+                  ),
+                if (canDelete)
+                  ListTile(
+                    key: ValueKey('action_delete_msg_${msg.id}'),
+                    leading: const Icon(
+                      Icons.delete_outline_rounded,
+                      color: Color(0xFFEF4444),
+                    ),
+                    title: Text(
+                      strings.delete,
+                      style: const TextStyle(color: Color(0xFFEF4444)),
+                    ),
+                    onTap: () {
+                      Navigator.of(sheetCtx).pop();
+                      unawaited(_confirmDeleteMessage(msg));
+                    },
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _startRecording() async {
@@ -474,6 +693,10 @@ class _CommsScreenState extends State<CommsScreen>
 
   @override
   void dispose() {
+    if (ChatNotificationService.instance.activeChatDeviceId ==
+        widget.device.id) {
+      ChatNotificationService.instance.setActiveChatDevice(null);
+    }
     _pollTimer?.cancel();
     _recordingTimer?.cancel();
     _playbackTimer?.cancel();
@@ -484,6 +707,7 @@ class _CommsScreenState extends State<CommsScreen>
     _pulseController.dispose();
     _textController.removeListener(_onTextChanged);
     _textController.dispose();
+    _textFocusNode.dispose();
     _scrollController.dispose();
     _commsRepository.removeListener(_onRepositoryChanged);
     if (_ownsRepository) {
@@ -678,82 +902,158 @@ class _CommsScreenState extends State<CommsScreen>
       ),
     );
 
+    final Map<String, List<String>> groupedReactions = {};
+    msg.reactions.forEach((role, emoji) {
+      if (emoji.trim().isEmpty) return;
+      groupedReactions.putIfAbsent(emoji, () => []).add(role);
+    });
+
     return Align(
       alignment: isParent ? Alignment.centerRight : Alignment.centerLeft,
-      child: GestureDetector(
-        onLongPress: isParent ? () => _confirmDeleteMessage(msg) : null,
-        child: Container(
-          key: ValueKey('msg_bubble_${msg.id}'),
-          margin: const EdgeInsets.only(bottom: 10),
-          constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: bubbleDecoration,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (msg.isVoice)
-                _buildVoiceContent(msg, isParent, strings)
-              else
-                Text(
-                  msg.text,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 15,
-                    height: 1.35,
-                  ),
-                ),
-              const SizedBox(height: 5),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    _formatClockTime(msg.timestamp),
-                    style: TextStyle(
-                      color: isParent
-                          ? Colors.white.withValues(alpha: 0.75)
-                          : const Color(0xFF94A3B8),
-                      fontSize: 11,
-                    ),
-                  ),
-                  if (msg.isSending) ...[
-                    const SizedBox(width: 6),
-                    SizedBox(
-                      width: 11,
-                      height: 11,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.6,
-                        color: Colors.white.withValues(alpha: 0.85),
-                      ),
-                    ),
-                  ] else if (msg.localFailed) ...[
-                    const SizedBox(width: 6),
-                    const Icon(
-                      Icons.error_outline_rounded,
-                      color: Color(0xFFFCA5A5),
-                      size: 14,
-                    ),
-                  ],
-                  if (isParent) ...[
-                    const SizedBox(width: 8),
-                    InkWell(
-                      key: ValueKey('delete_msg_${msg.id}'),
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () => _confirmDeleteMessage(msg),
-                      child: Padding(
-                        padding: const EdgeInsets.all(2),
-                        child: Icon(
-                          Icons.delete_outline_rounded,
-                          size: 15,
-                          color: Colors.white.withValues(alpha: 0.75),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Column(
+          crossAxisAlignment:
+              isParent ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GestureDetector(
+              onTap: () => _showMessageActions(msg),
+              onLongPress: () => _showMessageActions(msg),
+              child: Container(
+                key: ValueKey('msg_bubble_${msg.id}'),
+                constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: bubbleDecoration,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (msg.isVoice)
+                      _buildVoiceContent(msg, isParent, strings)
+                    else
+                      Text(
+                        msg.text,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          height: 1.35,
                         ),
                       ),
+                    const SizedBox(height: 5),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _formatClockTime(msg.timestamp),
+                          style: TextStyle(
+                            color: isParent
+                                ? Colors.white.withValues(alpha: 0.75)
+                                : const Color(0xFF94A3B8),
+                            fontSize: 11,
+                          ),
+                        ),
+                        if (msg.isEdited) ...[
+                          Text(
+                            ' • ${strings.editedLabel}',
+                            key: ValueKey('edited_label_${msg.id}'),
+                            style: TextStyle(
+                              color: isParent
+                                  ? Colors.white.withValues(alpha: 0.75)
+                                  : const Color(0xFF94A3B8),
+                              fontSize: 11,
+                              fontStyle: FontStyle.italic,
+                            ),
+                          ),
+                        ],
+                        if (msg.isSending) ...[
+                          const SizedBox(width: 6),
+                          SizedBox(
+                            width: 11,
+                            height: 11,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.6,
+                              color: Colors.white.withValues(alpha: 0.85),
+                            ),
+                          ),
+                        ] else if (msg.localFailed) ...[
+                          const SizedBox(width: 6),
+                          const Icon(
+                            Icons.error_outline_rounded,
+                            color: Color(0xFFFCA5A5),
+                            size: 14,
+                          ),
+                        ],
+                        if (isParent) ...[
+                          const SizedBox(width: 8),
+                          InkWell(
+                            key: ValueKey('delete_msg_${msg.id}'),
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => _confirmDeleteMessage(msg),
+                            child: Padding(
+                              padding: const EdgeInsets.all(2),
+                              child: Icon(
+                                Icons.delete_outline_rounded,
+                                size: 15,
+                                color: Colors.white.withValues(alpha: 0.75),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ],
-                ],
+                ),
               ),
-            ],
-          ),
+            ),
+            if (groupedReactions.isNotEmpty)
+              Padding(
+                key: ValueKey('reaction_pills_${msg.id}'),
+                padding: const EdgeInsets.only(top: 4),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: groupedReactions.entries.map((entry) {
+                    final emoji = entry.key;
+                    final reactors = entry.value;
+                    final reactedByParent = reactors.contains('parent');
+                    return InkWell(
+                      key: ValueKey('reaction_pill_${msg.id}_$emoji'),
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => _toggleReaction(msg, emoji),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: reactedByParent
+                              ? const Color(0xFF6366F1).withValues(alpha: 0.25)
+                              : const Color(0xFF1E293B),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: reactedByParent
+                                ? const Color(0xFF818CF8)
+                                : const Color(0xFF334155),
+                            width: 1,
+                          ),
+                        ),
+                        child: Text(
+                          reactors.length > 1
+                              ? '$emoji ${reactors.length}'
+                              : emoji,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -886,64 +1186,135 @@ class _CommsScreenState extends State<CommsScreen>
 
   Widget _buildIdleInputBar(AppStrings strings) {
     final hasText = _textController.text.trim().isNotEmpty;
+    final editing = _editingMessage;
 
-    return Row(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Expanded(
-          child: TextField(
-            key: const ValueKey('chat_text_input'),
-            controller: _textController,
-            textInputAction: TextInputAction.send,
-            onSubmitted: (_) => _sendTextMessage(),
-            maxLines: 4,
-            minLines: 1,
-            style: const TextStyle(color: Colors.white, fontSize: 15),
-            decoration: InputDecoration(
-              hintText: strings.chatInputHint,
-              hintStyle: const TextStyle(color: Color(0xFF64748B)),
-              filled: true,
-              fillColor: const Color(0xFF0F172A),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 10,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(24),
-                borderSide: const BorderSide(color: Color(0xFF334155)),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(24),
-                borderSide: const BorderSide(color: Color(0xFF334155)),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(24),
-                borderSide: const BorderSide(color: Color(0xFF6366F1)),
+        if (editing != null)
+          Container(
+            key: const ValueKey('editing_banner'),
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xFF0F172A),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: const Color(0xFF6366F1).withValues(alpha: 0.5),
               ),
             ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.edit_rounded,
+                  color: Color(0xFF818CF8),
+                  size: 16,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        strings.editMessage,
+                        style: const TextStyle(
+                          color: Color(0xFF818CF8),
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Text(
+                        editing.text,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFF94A3B8),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  key: const ValueKey('btn_cancel_edit'),
+                  constraints: const BoxConstraints(),
+                  padding: EdgeInsets.zero,
+                  icon: const Icon(
+                    Icons.close_rounded,
+                    color: Color(0xFF94A3B8),
+                    size: 18,
+                  ),
+                  onPressed: _cancelEditing,
+                ),
+              ],
+            ),
           ),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: const ValueKey('chat_text_input'),
+                controller: _textController,
+                focusNode: _textFocusNode,
+                textInputAction: TextInputAction.send,
+                onSubmitted: (_) => _sendTextMessage(),
+                maxLines: 4,
+                minLines: 1,
+                style: const TextStyle(color: Colors.white, fontSize: 15),
+                decoration: InputDecoration(
+                  hintText: editing != null
+                      ? strings.editMessageHint
+                      : strings.chatInputHint,
+                  hintStyle: const TextStyle(color: Color(0xFF64748B)),
+                  filled: true,
+                  fillColor: const Color(0xFF0F172A),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(24),
+                    borderSide: const BorderSide(color: Color(0xFF334155)),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(24),
+                    borderSide: const BorderSide(color: Color(0xFF334155)),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(24),
+                    borderSide: const BorderSide(color: Color(0xFF6366F1)),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            if (hasText || editing != null)
+              Material(
+                color: const Color(0xFF6366F1),
+                shape: const CircleBorder(),
+                child: IconButton(
+                  key: const ValueKey('btn_send_text'),
+                  icon: Icon(
+                    editing != null ? Icons.check_rounded : Icons.send_rounded,
+                    color: Colors.white,
+                  ),
+                  onPressed: _sendTextMessage,
+                ),
+              )
+            else
+              Material(
+                color: const Color(0xFF6366F1),
+                shape: const CircleBorder(),
+                child: IconButton(
+                  key: const ValueKey('btn_record_voice'),
+                  tooltip: strings.tapMicToRecord,
+                  icon: const Icon(Icons.mic_rounded, color: Colors.white),
+                  onPressed: _startRecording,
+                ),
+              ),
+          ],
         ),
-        const SizedBox(width: 10),
-        if (hasText)
-          Material(
-            color: const Color(0xFF6366F1),
-            shape: const CircleBorder(),
-            child: IconButton(
-              key: const ValueKey('btn_send_text'),
-              icon: const Icon(Icons.send_rounded, color: Colors.white),
-              onPressed: _sendTextMessage,
-            ),
-          )
-        else
-          Material(
-            color: const Color(0xFF6366F1),
-            shape: const CircleBorder(),
-            child: IconButton(
-              key: const ValueKey('btn_record_voice'),
-              tooltip: strings.tapMicToRecord,
-              icon: const Icon(Icons.mic_rounded, color: Colors.white),
-              onPressed: _startRecording,
-            ),
-          ),
       ],
     );
   }

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import '../comms/chat_notification_service.dart';
 import '../pairing/device_rediscovery_coordinator.dart';
 import '../pairing/lan_discovery_service.dart';
 import '../pairing/pairing_repository.dart';
@@ -18,6 +19,12 @@ class VolumeState {
   final String? mediaTitle;
   final String? mediaArtist;
   final String? mediaPackage;
+  final int unreadChatCount;
+  final String? latestChildChatId;
+  final String? latestChildChatType;
+  final String? latestChildChatText;
+  final int latestChildChatTimestamp;
+  final int latestChildChatDurationMs;
   final DateTime? timestamp;
 
   const VolumeState({
@@ -32,6 +39,12 @@ class VolumeState {
     this.mediaTitle,
     this.mediaArtist,
     this.mediaPackage,
+    this.unreadChatCount = 0,
+    this.latestChildChatId,
+    this.latestChildChatType,
+    this.latestChildChatText,
+    this.latestChildChatTimestamp = 0,
+    this.latestChildChatDurationMs = 0,
     this.timestamp,
   });
 
@@ -39,6 +52,11 @@ class VolumeState {
     if (value == null) return null;
     final str = value.toString().trim();
     return str.isEmpty ? null : str;
+  }
+
+  static int _parseInt(dynamic value, {int fallback = 0}) {
+    if (value is num) return value.toInt();
+    return int.tryParse(value?.toString() ?? '') ?? fallback;
   }
 
   factory VolumeState.fromJson(Map<String, dynamic> json) {
@@ -54,8 +72,14 @@ class VolumeState {
       mediaTitle: _normalizeString(json['mediaTitle'] ?? json['trackTitle']),
       mediaArtist: _normalizeString(json['mediaArtist'] ?? json['artist']),
       mediaPackage: _normalizeString(json['mediaPackage'] ?? json['packageName']),
+      unreadChatCount: _parseInt(json['unreadChatCount']).clamp(0, 9999),
+      latestChildChatId: _normalizeString(json['latestChildChatId']),
+      latestChildChatType: _normalizeString(json['latestChildChatType']),
+      latestChildChatText: _normalizeString(json['latestChildChatText']),
+      latestChildChatTimestamp: _parseInt(json['latestChildChatTimestamp']),
+      latestChildChatDurationMs: _parseInt(json['latestChildChatDurationMs']),
       timestamp: json['timestamp'] != null
-          ? DateTime.fromMillisecondsSinceEpoch(json['timestamp'] as int)
+          ? DateTime.fromMillisecondsSinceEpoch(_parseInt(json['timestamp']))
           : null,
     );
   }
@@ -72,6 +96,12 @@ class VolumeState {
     String? mediaTitle,
     String? mediaArtist,
     String? mediaPackage,
+    int? unreadChatCount,
+    String? latestChildChatId,
+    String? latestChildChatType,
+    String? latestChildChatText,
+    int? latestChildChatTimestamp,
+    int? latestChildChatDurationMs,
     DateTime? timestamp,
   }) {
     return VolumeState(
@@ -86,6 +116,14 @@ class VolumeState {
       mediaTitle: mediaTitle ?? this.mediaTitle,
       mediaArtist: mediaArtist ?? this.mediaArtist,
       mediaPackage: mediaPackage ?? this.mediaPackage,
+      unreadChatCount: unreadChatCount ?? this.unreadChatCount,
+      latestChildChatId: latestChildChatId ?? this.latestChildChatId,
+      latestChildChatType: latestChildChatType ?? this.latestChildChatType,
+      latestChildChatText: latestChildChatText ?? this.latestChildChatText,
+      latestChildChatTimestamp:
+          latestChildChatTimestamp ?? this.latestChildChatTimestamp,
+      latestChildChatDurationMs:
+          latestChildChatDurationMs ?? this.latestChildChatDurationMs,
       timestamp: timestamp ?? this.timestamp,
     );
   }
@@ -106,7 +144,13 @@ class VolumeState {
         other.isMusicActive == isMusicActive &&
         other.mediaTitle == mediaTitle &&
         other.mediaArtist == mediaArtist &&
-        other.mediaPackage == mediaPackage;
+        other.mediaPackage == mediaPackage &&
+        other.unreadChatCount == unreadChatCount &&
+        other.latestChildChatId == latestChildChatId &&
+        other.latestChildChatType == latestChildChatType &&
+        other.latestChildChatText == latestChildChatText &&
+        other.latestChildChatTimestamp == latestChildChatTimestamp &&
+        other.latestChildChatDurationMs == latestChildChatDurationMs;
   }
 
   @override
@@ -122,6 +166,12 @@ class VolumeState {
         mediaTitle,
         mediaArtist,
         mediaPackage,
+        unreadChatCount,
+        latestChildChatId,
+        latestChildChatType,
+        latestChildChatText,
+        latestChildChatTimestamp,
+        latestChildChatDurationMs,
       );
 }
 
@@ -143,14 +193,18 @@ class VolumeRepository extends ChangeNotifier {
   DeviceRediscoveryCoordinator? _attachedCoordinator;
   DeviceIpUpdatedCallback? _ipUpdatedListener;
   String? _deviceId;
+  String? _deviceName;
+  ChatNotificationService? _notificationService;
   bool _isRediscovering = false;
   bool _isDisposed = false;
 
   VolumeRepository({
     http.Client? httpClient,
     DeviceRediscoveryCoordinator? rediscoveryCoordinator,
+    ChatNotificationService? notificationService,
   })  : _httpClient = httpClient,
-        _rediscoveryCoordinator = rediscoveryCoordinator;
+        _rediscoveryCoordinator = rediscoveryCoordinator,
+        _notificationService = notificationService;
 
   VolumeState get volumeState => _volumeState;
   bool get isConnected => _isConnected;
@@ -158,6 +212,19 @@ class VolumeRepository extends ChangeNotifier {
   String? get localIpAddress => _localIpAddress;
   Duration get currentPollingInterval => _currentPollingInterval;
   bool get isRediscovering => _isRediscovering;
+  int get unreadChatCount => _volumeState.unreadChatCount;
+  String? get latestChildChatId => _volumeState.latestChildChatId;
+  String? get latestChildChatType => _volumeState.latestChildChatType;
+  String? get latestChildChatText => _volumeState.latestChildChatText;
+  int get latestChildChatTimestamp => _volumeState.latestChildChatTimestamp;
+  int get latestChildChatDurationMs => _volumeState.latestChildChatDurationMs;
+
+  void clearUnreadChatCount() {
+    if (_volumeState.unreadChatCount != 0) {
+      _volumeState = _volumeState.copyWith(unreadChatCount: 0);
+      notifyListeners();
+    }
+  }
 
   set localIpAddress(String? ip) {
     _localIpAddress = ip;
@@ -189,13 +256,21 @@ class VolumeRepository extends ChangeNotifier {
     LanDiscoveryService? lanDiscoveryService,
     PairingRepository? pairingRepository,
     String? deviceId,
+    String? deviceName,
     DeviceRediscoveryCoordinator? rediscoveryCoordinator,
+    ChatNotificationService? notificationService,
   }) {
     _lanDiscoveryService = lanDiscoveryService;
     _pairingRepository = pairingRepository;
     _deviceId = deviceId;
+    if (deviceName != null && deviceName.isNotEmpty) {
+      _deviceName = deviceName;
+    }
     if (rediscoveryCoordinator != null) {
       _rediscoveryCoordinator = rediscoveryCoordinator;
+    }
+    if (notificationService != null) {
+      _notificationService = notificationService;
     }
     _attachCoordinatorListener();
   }
@@ -210,16 +285,22 @@ class VolumeRepository extends ChangeNotifier {
     String childFcmToken, {
     String? ipAddress,
     String? deviceId,
+    String? deviceName,
     PairingRepository? pairingRepo,
     LanDiscoveryService? discoveryService,
     DeviceRediscoveryCoordinator? rediscoveryCoordinator,
+    ChatNotificationService? notificationService,
   }) {
     _activeChildToken = childFcmToken;
     if (deviceId != null) _deviceId = deviceId;
+    if (deviceName != null && deviceName.isNotEmpty) _deviceName = deviceName;
     if (pairingRepo != null) _pairingRepository = pairingRepo;
     if (discoveryService != null) _lanDiscoveryService = discoveryService;
     if (rediscoveryCoordinator != null) {
       _rediscoveryCoordinator = rediscoveryCoordinator;
+    }
+    if (notificationService != null) {
+      _notificationService = notificationService;
     }
     if (ipAddress != null && ipAddress.isNotEmpty) {
       _localIpAddress = ipAddress;
@@ -378,6 +459,11 @@ class VolumeRepository extends ChangeNotifier {
         _lastSeen = DateTime.now();
         _updatePollingInterval(_volumeState.isMusicActive);
         notifyListeners();
+        if (_volumeState.unreadChatCount > 0 &&
+            _volumeState.latestChildChatId != null &&
+            _volumeState.latestChildChatId!.isNotEmpty) {
+          unawaited(_triggerChatNotificationIfNeeded());
+        }
       } else {
         debugPrint('VolumeRepository: LAN volume_report failed with HTTP ${response.statusCode}');
         _handleUnreachable(childFcmToken);
@@ -386,6 +472,27 @@ class VolumeRepository extends ChangeNotifier {
       debugPrint('VolumeRepository: LAN volume_report error: $e');
       _handleUnreachable(childFcmToken);
     }
+  }
+
+  Future<void> _triggerChatNotificationIfNeeded() async {
+    final devId = (_deviceId != null && _deviceId!.isNotEmpty)
+        ? _deviceId!
+        : (_activeChildToken ?? '');
+    if (devId.isEmpty) return;
+    final devName = (_deviceName != null && _deviceName!.isNotEmpty)
+        ? _deviceName!
+        : 'Child Tablet';
+    final service = _notificationService ?? ChatNotificationService.instance;
+    await service.maybeNotifyFromReport(
+      deviceId: devId,
+      deviceName: devName,
+      unreadCount: _volumeState.unreadChatCount,
+      latestMessageId: _volumeState.latestChildChatId,
+      latestMessageType: _volumeState.latestChildChatType,
+      latestMessageText: _volumeState.latestChildChatText,
+      latestTimestamp: _volumeState.latestChildChatTimestamp,
+      latestDurationMs: _volumeState.latestChildChatDurationMs,
+    );
   }
 
   /// Polls the volume and music status from the child device (alias for requestVolumeReport)

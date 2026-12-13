@@ -46,26 +46,37 @@ class WalkieTalkieAudioManager(
         private const val MAX_RECORDING_MS = 120_000L
 
         /**
-         * Resolves and ensures the local directory holding walkie-talkie `.m4a` clips.
+         * Resolves and ensures the local directory holding walkie-talkie `.m4a` clips under [filesDir].
          */
-        fun getAudioDir(context: Context): File {
-            return File(context.filesDir, AUDIO_DIR_NAME).apply {
+        fun getAudioDir(filesDir: File): File {
+            return File(filesDir, AUDIO_DIR_NAME).apply {
                 if (!exists()) mkdirs()
             }
         }
 
         /**
-         * Resolves a safe `.m4a` file inside [getAudioDir] using sanitized message ID.
+         * Resolves and ensures the local directory holding walkie-talkie `.m4a` clips.
          */
-        fun getAudioFile(context: Context, messageId: String): File {
-            val dir = getAudioDir(context)
+        fun getAudioDir(context: Context): File = getAudioDir(context.filesDir)
+
+        /**
+         * Resolves a safe `.m4a` file inside [filesDir]/[AUDIO_DIR_NAME] using sanitized message ID.
+         */
+        fun resolveAudioFile(filesDir: File, messageId: String): File {
+            val dir = getAudioDir(filesDir)
             val safeId = FamilyChatMessage.sanitizeMessageId(messageId)
             val candidate = File(dir, "$safeId.m4a")
-            if (!candidate.canonicalPath.startsWith(dir.canonicalPath)) {
+            if (!candidate.canonicalPath.startsWith(dir.canonicalPath + File.separator)) {
                 throw SecurityException("Invalid audio file path")
             }
             return candidate
         }
+
+        /**
+         * Resolves a safe `.m4a` file inside [getAudioDir] using sanitized message ID.
+         */
+        fun getAudioFile(context: Context, messageId: String): File =
+            resolveAudioFile(context.filesDir, messageId)
 
         /**
          * Normalizes [MediaRecorder.getMaxAmplitude] (0..32767) into a perceptual 0..100 integer.

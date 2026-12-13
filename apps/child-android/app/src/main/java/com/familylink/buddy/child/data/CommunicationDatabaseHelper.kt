@@ -26,7 +26,9 @@ data class FamilyChatMessage(
     val audioFileName: String = "",
     val durationMs: Long = 0L,
     val waveform: List<Int> = emptyList(),
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val editedAt: Long? = null,
+    val reactions: Map<String, String> = emptyMap()
 ) {
     /**
      * Serializes this message into the port 8085 LAN JSON wire representation.
@@ -42,6 +44,10 @@ data class FamilyChatMessage(
             put("durationMs", durationMs)
             put("waveform", waveArray)
             put("timestamp", timestamp)
+            if (editedAt != null) {
+                put("editedAt", editedAt)
+            }
+            put("reactions", reactionsToJsonObject())
         }
     }
 
@@ -53,6 +59,26 @@ data class FamilyChatMessage(
         waveform.forEach { array.put(it.coerceIn(0, 100)) }
         return array.toString()
     }
+
+    /**
+     * Builds a JSONObject mapping reactor role (`parent` / `child`) to emoji string.
+     */
+    fun reactionsToJsonObject(): JSONObject {
+        val obj = JSONObject()
+        reactions.forEach { (reactor, emoji) ->
+            val key = reactor.trim().lowercase()
+            val value = emoji.trim()
+            if (key.isNotEmpty() && value.isNotEmpty()) {
+                obj.put(key, value)
+            }
+        }
+        return obj
+    }
+
+    /**
+     * Serializes [reactions] to a compact JSON object string for SQLite storage.
+     */
+    fun reactionsJsonString(): String = reactionsToJsonObject().toString()
 
     companion object {
         private val INVALID_ID_REGEX = Regex("[^a-zA-Z0-9_-]")
@@ -82,6 +108,29 @@ data class FamilyChatMessage(
             }
         }
 
+        /**
+         * Parses a stored JSON object string into a reactor -> emoji map.
+         */
+        fun parseReactionsJson(raw: String?): Map<String, String> {
+            if (raw.isNullOrBlank()) return emptyMap()
+            return try {
+                val obj = JSONObject(raw)
+                val result = LinkedHashMap<String, String>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val rawKey = keys.next()
+                    val key = rawKey.trim().lowercase()
+                    val emoji = obj.optString(rawKey, "").trim()
+                    if (key.isNotEmpty() && emoji.isNotEmpty()) {
+                        result[key] = emoji
+                    }
+                }
+                result
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        }
+
         fun fromJson(json: JSONObject): FamilyChatMessage {
             val rawId = json.optString("id", "").trim()
             val safeId = if (rawId.isNotEmpty()) sanitizeMessageId(rawId) else UUID.randomUUID().toString()
@@ -91,6 +140,17 @@ data class FamilyChatMessage(
             } else {
                 emptyList()
             }
+            val editedAt = if (json.has("editedAt") && !json.isNull("editedAt")) {
+                json.optLong("editedAt", 0L).takeIf { it > 0L }
+            } else {
+                null
+            }
+            val reactionsObj = json.optJSONObject("reactions")
+            val reactions = if (reactionsObj != null) {
+                parseReactionsJson(reactionsObj.toString())
+            } else {
+                parseReactionsJson(json.optString("reactionsJson", ""))
+            }
             return FamilyChatMessage(
                 id = safeId,
                 sender = json.optString("sender", "").trim().lowercase(),
@@ -99,10 +159,24 @@ data class FamilyChatMessage(
                 audioFileName = json.optString("audioFileName", ""),
                 durationMs = json.optLong("durationMs", 0L).coerceAtLeast(0L),
                 waveform = waveformList,
-                timestamp = json.optLong("timestamp", System.currentTimeMillis())
+                timestamp = json.optLong("timestamp", System.currentTimeMillis()),
+                editedAt = editedAt,
+                reactions = reactions
             )
         }
     }
+}
+
+/**
+ * Result of attempting to edit a [FamilyChatMessage], allowing callers to distinguish
+ * validation, authorization, and missing-record cases.
+ */
+sealed class FamilyMessageEditOutcome {
+    data class Success(val message: FamilyChatMessage) : FamilyMessageEditOutcome()
+    object InvalidInput : FamilyMessageEditOutcome()
+    object NotFound : FamilyMessageEditOutcome()
+    object Forbidden : FamilyMessageEditOutcome()
+    object NotTextMessage : FamilyMessageEditOutcome()
 }
 
 /**
@@ -115,7 +189,11 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
     companion object {
         private const val TAG = "CommsDbHelper"
         const val DATABASE_NAME = "comms_history.db"
-        const val DATABASE_VERSION = 3
+        const val DATABASE_VERSION = 4
+
+        const val PREFS_CHAT_READ = "comms_chat_read_prefs"
+        const val KEY_PARENT_LAST_READ_TS = "parent_last_read_ts"
+        const val KEY_CHILD_LAST_READ_TS = "child_last_read_ts"
 
         const val TABLE_CALL_RECORDS = "call_records"
         const val COLUMN_CALL_ID = "id"
@@ -149,6 +227,8 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
         const val COLUMN_FAMILY_DURATION_MS = "duration_ms"
         const val COLUMN_FAMILY_WAVEFORM = "waveform"
         const val COLUMN_FAMILY_TIMESTAMP = "timestamp"
+        const val COLUMN_CHAT_MSG_EDITED_AT = "edited_at"
+        const val COLUMN_CHAT_MSG_REACTIONS = "reactions_json"
 
         val SQL_CREATE_CALL_TABLE = """
             CREATE TABLE IF NOT EXISTS $TABLE_CALL_RECORDS (
@@ -191,7 +271,9 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
                 $COLUMN_FAMILY_AUDIO_FILE TEXT NOT NULL,
                 $COLUMN_FAMILY_DURATION_MS INTEGER NOT NULL,
                 $COLUMN_FAMILY_WAVEFORM TEXT NOT NULL,
-                $COLUMN_FAMILY_TIMESTAMP INTEGER NOT NULL
+                $COLUMN_FAMILY_TIMESTAMP INTEGER NOT NULL,
+                $COLUMN_CHAT_MSG_EDITED_AT INTEGER,
+                $COLUMN_CHAT_MSG_REACTIONS TEXT NOT NULL DEFAULT '{}'
             );
         """.trimIndent()
 
@@ -269,6 +351,10 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
                 db.execSQL(SQL_CREATE_FAMILY_MESSAGES_TABLE)
                 db.execSQL(SQL_INDEX_FAMILY_MESSAGES_TIMESTAMP)
             }
+            if (oldVersion < 4) {
+                db.execSQL("ALTER TABLE $TABLE_FAMILY_MESSAGES ADD COLUMN $COLUMN_CHAT_MSG_EDITED_AT INTEGER")
+                db.execSQL("ALTER TABLE $TABLE_FAMILY_MESSAGES ADD COLUMN $COLUMN_CHAT_MSG_REACTIONS TEXT NOT NULL DEFAULT '{}'")
+            }
         }
     }
 
@@ -278,11 +364,23 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
         null
     }
 
+    private val readPrefs = if (!useInMemory && context != null) {
+        context.applicationContext.getSharedPreferences(PREFS_CHAT_READ, Context.MODE_PRIVATE)
+    } else {
+        null
+    }
+
     // In-memory collections for fast caching / JVM unit test execution
     private val memoryCalls = ConcurrentHashMap<String, CallRecord>()
     private val memoryChats = ConcurrentHashMap<String, ChatMessageRecord>()
     private val memoryAppHistory = ConcurrentHashMap<String, AppOpeningRecord>()
     private val memoryFamilyMessages = ConcurrentHashMap<String, FamilyChatMessage>()
+    private val lastReadTimestamps = ConcurrentHashMap<String, Long>().apply {
+        readPrefs?.let { prefs ->
+            put("parent", prefs.getLong(KEY_PARENT_LAST_READ_TS, 0L))
+            put("child", prefs.getLong(KEY_CHILD_LAST_READ_TS, 0L))
+        }
+    }
     private val lock = Any()
 
     private val _familyMessagesUpdatedFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
@@ -651,38 +749,273 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
         }
     }
 
+    private fun familyMessageColumns(): Array<String> = arrayOf(
+        COLUMN_FAMILY_ID,
+        COLUMN_FAMILY_SENDER,
+        COLUMN_FAMILY_TYPE,
+        COLUMN_FAMILY_TEXT,
+        COLUMN_FAMILY_AUDIO_FILE,
+        COLUMN_FAMILY_DURATION_MS,
+        COLUMN_FAMILY_WAVEFORM,
+        COLUMN_FAMILY_TIMESTAMP,
+        COLUMN_CHAT_MSG_EDITED_AT,
+        COLUMN_CHAT_MSG_REACTIONS
+    )
+
+    private fun persistFamilyMessageLocked(message: FamilyChatMessage): Long {
+        memoryFamilyMessages[message.id] = message
+        val helper = openHelper ?: return 1L
+        return try {
+            val db = helper.writableDatabase
+            val cv = ContentValues().apply {
+                put(COLUMN_FAMILY_ID, message.id)
+                put(COLUMN_FAMILY_SENDER, message.sender)
+                put(COLUMN_FAMILY_TYPE, message.type)
+                put(COLUMN_FAMILY_TEXT, message.text)
+                put(COLUMN_FAMILY_AUDIO_FILE, message.audioFileName)
+                put(COLUMN_FAMILY_DURATION_MS, message.durationMs)
+                put(COLUMN_FAMILY_WAVEFORM, message.waveformJsonString())
+                put(COLUMN_FAMILY_TIMESTAMP, message.timestamp)
+                if (message.editedAt != null) {
+                    put(COLUMN_CHAT_MSG_EDITED_AT, message.editedAt)
+                } else {
+                    putNull(COLUMN_CHAT_MSG_EDITED_AT)
+                }
+                put(COLUMN_CHAT_MSG_REACTIONS, message.reactionsJsonString())
+            }
+            db.insertWithOnConflict(TABLE_FAMILY_MESSAGES, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error persisting family message: ${e.message}", e)
+            -1L
+        }
+    }
+
+    private fun getFamilyMessageByIdLocked(id: String): FamilyChatMessage? {
+        if (id.isBlank()) return null
+        val helper = openHelper ?: return memoryFamilyMessages[id]
+        var cursor: Cursor? = null
+        return try {
+            val db = helper.readableDatabase
+            cursor = db.query(
+                TABLE_FAMILY_MESSAGES,
+                familyMessageColumns(),
+                "$COLUMN_FAMILY_ID = ?",
+                arrayOf(id),
+                null,
+                null,
+                null,
+                "1"
+            )
+            if (cursor != null && cursor.moveToFirst()) {
+                readFamilyMessageFromCursor(cursor)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error looking up family message $id: ${e.message}", e)
+            memoryFamilyMessages[id]
+        } finally {
+            cursor?.close()
+        }
+    }
+
     /**
      * Inserts or replaces a [FamilyChatMessage] in the local family_messages table and notifies listeners.
      */
     fun insertFamilyMessage(message: FamilyChatMessage): Long {
-        val result: Long
-        synchronized(lock) {
-            memoryFamilyMessages[message.id] = message
-            val helper = openHelper
-            result = if (helper == null) {
-                1L
-            } else {
-                try {
-                    val db = helper.writableDatabase
-                    val cv = ContentValues().apply {
-                        put(COLUMN_FAMILY_ID, message.id)
-                        put(COLUMN_FAMILY_SENDER, message.sender)
-                        put(COLUMN_FAMILY_TYPE, message.type)
-                        put(COLUMN_FAMILY_TEXT, message.text)
-                        put(COLUMN_FAMILY_AUDIO_FILE, message.audioFileName)
-                        put(COLUMN_FAMILY_DURATION_MS, message.durationMs)
-                        put(COLUMN_FAMILY_WAVEFORM, message.waveformJsonString())
-                        put(COLUMN_FAMILY_TIMESTAMP, message.timestamp)
-                    }
-                    db.insertWithOnConflict(TABLE_FAMILY_MESSAGES, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error inserting family message: ${e.message}", e)
-                    -1L
-                }
-            }
+        val result = synchronized(lock) {
+            persistFamilyMessageLocked(message)
         }
         _familyMessagesUpdatedFlow.tryEmit(Unit)
         return result
+    }
+
+    /**
+     * Edits an existing text [FamilyChatMessage] when [requester] matches its original sender,
+     * returning a typed [FamilyMessageEditOutcome] so callers can distinguish error causes.
+     */
+    fun editFamilyMessageWithOutcome(
+        id: String,
+        requester: String,
+        newText: String,
+        editedAt: Long = System.currentTimeMillis()
+    ): FamilyMessageEditOutcome {
+        val trimmedId = id.trim()
+        val normalizedRequester = requester.trim().lowercase()
+        val trimmedText = newText.trim()
+        if (trimmedId.isBlank() || trimmedText.isBlank() ||
+            (normalizedRequester != "parent" && normalizedRequester != "child")
+        ) {
+            return FamilyMessageEditOutcome.InvalidInput
+        }
+
+        val outcome = synchronized(lock) {
+            val existing = getFamilyMessageByIdLocked(trimmedId)
+                ?: return@synchronized FamilyMessageEditOutcome.NotFound
+            if (existing.sender != normalizedRequester) {
+                return@synchronized FamilyMessageEditOutcome.Forbidden
+            }
+            if (existing.type != "text") {
+                return@synchronized FamilyMessageEditOutcome.NotTextMessage
+            }
+            val updated = existing.copy(text = trimmedText, editedAt = editedAt)
+            persistFamilyMessageLocked(updated)
+            FamilyMessageEditOutcome.Success(updated)
+        }
+
+        if (outcome is FamilyMessageEditOutcome.Success) {
+            _familyMessagesUpdatedFlow.tryEmit(Unit)
+        }
+        return outcome
+    }
+
+    /**
+     * Edits an existing text [FamilyChatMessage] when [requester] matches its sender,
+     * returning the updated message or `null` if invalid/forbidden/not found.
+     */
+    fun editFamilyMessage(
+        id: String,
+        requester: String,
+        newText: String,
+        editedAt: Long = System.currentTimeMillis()
+    ): FamilyChatMessage? {
+        return (editFamilyMessageWithOutcome(id, requester, newText, editedAt) as? FamilyMessageEditOutcome.Success)?.message
+    }
+
+    /**
+     * Sets or removes [reactor]'s emoji reaction on message [id]. If [reactions][reactor] already
+     * equals [emoji] or [emoji] is blank, the reaction for [reactor] is removed.
+     */
+    fun toggleFamilyMessageReaction(id: String, reactor: String, emoji: String): FamilyChatMessage? {
+        val trimmedId = id.trim()
+        val normalizedReactor = reactor.trim().lowercase()
+        val trimmedEmoji = emoji.trim()
+        if (trimmedId.isBlank() || (normalizedReactor != "parent" && normalizedReactor != "child")) {
+            return null
+        }
+
+        val updated = synchronized(lock) {
+            val existing = getFamilyMessageByIdLocked(trimmedId) ?: return@synchronized null
+            val nextReactions = LinkedHashMap(existing.reactions)
+            if (trimmedEmoji.isBlank() || nextReactions[normalizedReactor] == trimmedEmoji) {
+                nextReactions.remove(normalizedReactor)
+            } else {
+                nextReactions[normalizedReactor] = trimmedEmoji
+            }
+            val updatedMessage = existing.copy(reactions = nextReactions)
+            persistFamilyMessageLocked(updatedMessage)
+            updatedMessage
+        }
+
+        if (updated != null) {
+            _familyMessagesUpdatedFlow.tryEmit(Unit)
+        }
+        return updated
+    }
+
+    /**
+     * Updates the read cursor timestamp for [viewer] (`parent` or `child`) and notifies observers.
+     */
+    fun markFamilyMessagesRead(viewer: String, timestamp: Long = System.currentTimeMillis()) {
+        val normalizedViewer = viewer.trim().lowercase()
+        if (normalizedViewer != "parent" && normalizedViewer != "child") return
+        val safeTs = timestamp.coerceAtLeast(0L)
+        synchronized(lock) {
+            lastReadTimestamps[normalizedViewer] = safeTs
+            readPrefs?.edit()?.putLong(readPrefKeyForViewer(normalizedViewer), safeTs)?.apply()
+        }
+        _familyMessagesUpdatedFlow.tryEmit(Unit)
+    }
+
+    /**
+     * Returns the persisted last-read timestamp for [viewer] (`parent` or `child`).
+     */
+    fun getLastReadTimestamp(viewer: String): Long {
+        val normalizedViewer = viewer.trim().lowercase()
+        if (normalizedViewer != "parent" && normalizedViewer != "child") return 0L
+        return synchronized(lock) {
+            lastReadTimestamps[normalizedViewer] ?: 0L
+        }
+    }
+
+    /**
+     * Counts unread messages sent by the opposite party after [viewer]'s last-read timestamp.
+     */
+    fun getUnreadCountForViewer(viewer: String): Int {
+        val normalizedViewer = viewer.trim().lowercase()
+        if (normalizedViewer != "parent" && normalizedViewer != "child") return 0
+        val otherSender = if (normalizedViewer == "parent") "child" else "parent"
+        synchronized(lock) {
+            val lastReadTs = lastReadTimestamps[normalizedViewer] ?: 0L
+            val helper = openHelper
+            if (helper == null) {
+                return memoryFamilyMessages.values.count {
+                    it.sender == otherSender && it.timestamp > lastReadTs
+                }
+            }
+            var cursor: Cursor? = null
+            return try {
+                val db = helper.readableDatabase
+                cursor = db.rawQuery(
+                    "SELECT COUNT(*) FROM $TABLE_FAMILY_MESSAGES WHERE $COLUMN_FAMILY_SENDER = ? AND $COLUMN_FAMILY_TIMESTAMP > ?",
+                    arrayOf(otherSender, lastReadTs.toString())
+                )
+                if (cursor != null && cursor.moveToFirst()) cursor.getInt(0) else 0
+            } catch (e: Exception) {
+                Log.e(TAG, "Error counting unread messages for $normalizedViewer: ${e.message}", e)
+                memoryFamilyMessages.values.count {
+                    it.sender == otherSender && it.timestamp > lastReadTs
+                }
+            } finally {
+                cursor?.close()
+            }
+        }
+    }
+
+    /**
+     * Returns the most recent [FamilyChatMessage] authored by [sender] (`parent` or `child`).
+     */
+    fun getLatestMessageFromSender(sender: String): FamilyChatMessage? {
+        val normalizedSender = sender.trim().lowercase()
+        if (normalizedSender != "parent" && normalizedSender != "child") return null
+        synchronized(lock) {
+            val helper = openHelper
+            if (helper == null) {
+                return memoryFamilyMessages.values
+                    .filter { it.sender == normalizedSender }
+                    .maxWithOrNull(compareBy<FamilyChatMessage> { it.timestamp }.thenBy { it.id })
+            }
+            var cursor: Cursor? = null
+            return try {
+                val db = helper.readableDatabase
+                cursor = db.query(
+                    TABLE_FAMILY_MESSAGES,
+                    familyMessageColumns(),
+                    "$COLUMN_FAMILY_SENDER = ?",
+                    arrayOf(normalizedSender),
+                    null,
+                    null,
+                    "$COLUMN_FAMILY_TIMESTAMP DESC, $COLUMN_FAMILY_ID DESC",
+                    "1"
+                )
+                if (cursor != null && cursor.moveToFirst()) {
+                    readFamilyMessageFromCursor(cursor)
+                } else {
+                    null
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error fetching latest message from $normalizedSender: ${e.message}", e)
+                memoryFamilyMessages.values
+                    .filter { it.sender == normalizedSender }
+                    .maxWithOrNull(compareBy<FamilyChatMessage> { it.timestamp }.thenBy { it.id })
+            } finally {
+                cursor?.close()
+            }
+        }
+    }
+
+    private fun readPrefKeyForViewer(viewer: String): String {
+        return if (viewer == "parent") KEY_PARENT_LAST_READ_TS else KEY_CHILD_LAST_READ_TS
     }
 
     /**
@@ -705,16 +1038,7 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
                 val db = helper.readableDatabase
                 cursor = db.query(
                     TABLE_FAMILY_MESSAGES,
-                    arrayOf(
-                        COLUMN_FAMILY_ID,
-                        COLUMN_FAMILY_SENDER,
-                        COLUMN_FAMILY_TYPE,
-                        COLUMN_FAMILY_TEXT,
-                        COLUMN_FAMILY_AUDIO_FILE,
-                        COLUMN_FAMILY_DURATION_MS,
-                        COLUMN_FAMILY_WAVEFORM,
-                        COLUMN_FAMILY_TIMESTAMP
-                    ),
+                    familyMessageColumns(),
                     null,
                     null,
                     null,
@@ -746,40 +1070,7 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
     fun getFamilyMessageById(id: String): FamilyChatMessage? {
         if (id.isBlank()) return null
         synchronized(lock) {
-            val helper = openHelper ?: return memoryFamilyMessages[id]
-            var cursor: Cursor? = null
-            return try {
-                val db = helper.readableDatabase
-                cursor = db.query(
-                    TABLE_FAMILY_MESSAGES,
-                    arrayOf(
-                        COLUMN_FAMILY_ID,
-                        COLUMN_FAMILY_SENDER,
-                        COLUMN_FAMILY_TYPE,
-                        COLUMN_FAMILY_TEXT,
-                        COLUMN_FAMILY_AUDIO_FILE,
-                        COLUMN_FAMILY_DURATION_MS,
-                        COLUMN_FAMILY_WAVEFORM,
-                        COLUMN_FAMILY_TIMESTAMP
-                    ),
-                    "$COLUMN_FAMILY_ID = ?",
-                    arrayOf(id),
-                    null,
-                    null,
-                    null,
-                    "1"
-                )
-                if (cursor != null && cursor.moveToFirst()) {
-                    readFamilyMessageFromCursor(cursor)
-                } else {
-                    null
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error looking up family message $id: ${e.message}", e)
-                memoryFamilyMessages[id]
-            } finally {
-                cursor?.close()
-            }
+            return getFamilyMessageByIdLocked(id)
         }
     }
 
@@ -817,6 +1108,8 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
     fun clearFamilyMessages() {
         synchronized(lock) {
             memoryFamilyMessages.clear()
+            lastReadTimestamps.clear()
+            readPrefs?.edit()?.clear()?.apply()
             val helper = openHelper
             if (helper != null) {
                 try {
@@ -830,6 +1123,18 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
     }
 
     private fun readFamilyMessageFromCursor(cursor: Cursor): FamilyChatMessage {
+        val editedAtIdx = cursor.getColumnIndex(COLUMN_CHAT_MSG_EDITED_AT)
+        val editedAt = if (editedAtIdx >= 0 && !cursor.isNull(editedAtIdx)) {
+            cursor.getLong(editedAtIdx).takeIf { it > 0L }
+        } else {
+            null
+        }
+        val reactionsIdx = cursor.getColumnIndex(COLUMN_CHAT_MSG_REACTIONS)
+        val reactions = if (reactionsIdx >= 0 && !cursor.isNull(reactionsIdx)) {
+            FamilyChatMessage.parseReactionsJson(cursor.getString(reactionsIdx))
+        } else {
+            emptyMap()
+        }
         return FamilyChatMessage(
             id = cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_FAMILY_ID)),
             sender = cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_FAMILY_SENDER)),
@@ -840,7 +1145,9 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
             waveform = FamilyChatMessage.parseWaveformJson(
                 cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_FAMILY_WAVEFORM))
             ),
-            timestamp = cursor.getLong(cursor.getColumnIndexOrThrow(COLUMN_FAMILY_TIMESTAMP))
+            timestamp = cursor.getLong(cursor.getColumnIndexOrThrow(COLUMN_FAMILY_TIMESTAMP)),
+            editedAt = editedAt,
+            reactions = reactions
         )
     }
 
@@ -853,17 +1160,21 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
             memoryChats.clear()
             memoryAppHistory.clear()
             memoryFamilyMessages.clear()
+            lastReadTimestamps.clear()
+            readPrefs?.edit()?.clear()?.apply()
 
-            val helper = openHelper ?: return
-            try {
-                val db = helper.writableDatabase
-                db.delete(TABLE_CALL_RECORDS, null, null)
-                db.delete(TABLE_CHAT_RECORDS, null, null)
-                db.delete(TABLE_APP_HISTORY, null, null)
-                db.delete(TABLE_FAMILY_MESSAGES, null, null)
-                Log.i(TAG, "All communication records cleared successfully.")
-            } catch (e: Exception) {
-                Log.e(TAG, "Error clearing communication database: ${e.message}", e)
+            val helper = openHelper
+            if (helper != null) {
+                try {
+                    val db = helper.writableDatabase
+                    db.delete(TABLE_CALL_RECORDS, null, null)
+                    db.delete(TABLE_CHAT_RECORDS, null, null)
+                    db.delete(TABLE_APP_HISTORY, null, null)
+                    db.delete(TABLE_FAMILY_MESSAGES, null, null)
+                    Log.i(TAG, "All communication records cleared successfully.")
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error clearing communication database: ${e.message}", e)
+                }
             }
         }
         _familyMessagesUpdatedFlow.tryEmit(Unit)

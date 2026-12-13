@@ -5,9 +5,18 @@ import com.familylink.buddy.child.data.CallRecord
 import com.familylink.buddy.child.data.CallType
 import com.familylink.buddy.child.data.ChatMessageRecord
 import com.familylink.buddy.child.data.CommunicationDatabaseHelper
+import com.familylink.buddy.child.data.FamilyChatMessage
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -34,7 +43,7 @@ class CommunicationDatabaseHelperTest {
     @Test
     fun testTableAndIndexSchemaDefinitions() {
         assertEquals("comms_history.db", CommunicationDatabaseHelper.DATABASE_NAME)
-        assertEquals(3, CommunicationDatabaseHelper.DATABASE_VERSION)
+        assertEquals(4, CommunicationDatabaseHelper.DATABASE_VERSION)
 
         assertTrue(CommunicationDatabaseHelper.SQL_CREATE_CALL_TABLE.contains("call_records"))
         assertTrue(CommunicationDatabaseHelper.SQL_CREATE_CALL_TABLE.contains("id TEXT PRIMARY KEY"))
@@ -287,5 +296,64 @@ class CommunicationDatabaseHelperTest {
         assertTrue(calls.size in totalExpected..500)
         assertTrue(chats.size in totalExpected..500)
         assertTrue(appHistory.size in totalExpected..500)
+    }
+
+    @Test
+    fun testFamilyMessagesUpdatedFlowAndBlankIdGuards() = runBlocking {
+        // Blank id guards
+        assertNull(dbHelper.getFamilyMessageById(""))
+        assertNull(dbHelper.getFamilyMessageById("   "))
+        assertFalse(dbHelper.deleteFamilyMessage(""))
+        assertFalse(dbHelper.deleteFamilyMessage("   "))
+
+        val emissions = mutableListOf<Unit>()
+        val collectorJob = launch(start = CoroutineStart.UNDISPATCHED) {
+            dbHelper.familyMessagesUpdatedFlow.take(4).toList(emissions)
+        }
+
+        val msg = FamilyChatMessage(
+            id = "flow_1",
+            sender = "parent",
+            type = "text",
+            text = "Hello",
+            timestamp = 1000L
+        )
+        dbHelper.insertFamilyMessage(msg) // emission 1
+        assertTrue(dbHelper.deleteFamilyMessage("flow_1")) // emission 2
+        assertFalse(dbHelper.deleteFamilyMessage("flow_1")) // no emission when missing
+        dbHelper.clearFamilyMessages() // emission 3
+        dbHelper.clearAll() // emission 4
+
+        withTimeout(2000L) {
+            collectorJob.join()
+        }
+        assertEquals(4, emissions.size)
+    }
+
+    @Test
+    fun testPruneOlderThanZeroClampsToOneDayAndAppHistoryLimitClamping() {
+        val now = System.currentTimeMillis()
+        val twoDaysAgo = now - (2L * 24L * 60L * 60L * 1000L)
+        val oneHourAgo = now - (60L * 60L * 1000L)
+
+        dbHelper.insertCall(CallRecord("old", "111", null, CallType.INCOMING, twoDaysAgo, 10L))
+        dbHelper.insertCall(CallRecord("recent", "222", null, CallType.INCOMING, oneHourAgo, 10L))
+
+        // days = 0 must clamp to >= 1 day, keeping 1-hour-old record and pruning 2-day-old record
+        val pruned = dbHelper.pruneOlderThan(days = 0)
+        assertEquals(1, pruned)
+        val remaining = dbHelper.getCallsSince(0L)
+        assertEquals(listOf("recent"), remaining.map { it.id })
+
+        // App history limit clamping: limit <= 0 clamps to 1
+        dbHelper.insertAppOpening("com.a", "A", now - 200L)
+        dbHelper.insertAppOpening("com.b", "B", now - 100L)
+        val clampedMin = dbHelper.getAppHistorySince(0L, limit = 0)
+        assertEquals(1, clampedMin.size)
+        assertEquals("com.b", clampedMin[0].packageName)
+
+        // limit > 1000 clamps safely to 1000 without throwing
+        val clampedMax = dbHelper.getAppHistorySince(0L, limit = 5000)
+        assertEquals(2, clampedMax.size)
     }
 }

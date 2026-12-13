@@ -8,6 +8,7 @@ import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -179,11 +180,27 @@ object SetupGuideHelper {
     }
 
     /**
+     * Pure SharedPreferences overload checking whether the parent/user acknowledged marking
+     * the app as "Always Allowed" in Google Family Link.
+     */
+    internal fun isFamilyLinkAlwaysAllowedAcknowledged(prefs: SharedPreferences): Boolean {
+        return prefs.getBoolean(KEY_FAMILY_LINK_CONFIRMED, false)
+    }
+
+    /**
+     * Pure SharedPreferences overload persisting the acknowledgment state for Google Family Link
+     * "Always Allowed".
+     */
+    internal fun setFamilyLinkAlwaysAllowedAcknowledged(prefs: SharedPreferences, acknowledged: Boolean) {
+        prefs.edit().putBoolean(KEY_FAMILY_LINK_CONFIRMED, acknowledged).apply()
+    }
+
+    /**
      * Checks if the parent/user has acknowledged marking the app as "Always Allowed" in Google Family Link.
      */
     fun isFamilyLinkAlwaysAllowedAcknowledged(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getBoolean(KEY_FAMILY_LINK_CONFIRMED, false)
+        return isFamilyLinkAlwaysAllowedAcknowledged(prefs)
     }
 
     /**
@@ -191,7 +208,7 @@ object SetupGuideHelper {
      */
     fun setFamilyLinkAlwaysAllowedAcknowledged(context: Context, acknowledged: Boolean) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putBoolean(KEY_FAMILY_LINK_CONFIRMED, acknowledged).apply()
+        setFamilyLinkAlwaysAllowedAcknowledged(prefs, acknowledged)
     }
 
     /**

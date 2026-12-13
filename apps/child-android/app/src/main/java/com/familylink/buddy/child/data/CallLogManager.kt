@@ -59,6 +59,39 @@ object CallLogManager {
     }
 
     /**
+     * Clamps the call log sync query limit to `[1, 500]`.
+     */
+    fun clampSyncLimit(limit: Int): Int = limit.coerceIn(1, 500)
+
+    /**
+     * Builds a normalized [CallRecord] from raw Android call-log column values.
+     */
+    fun buildCallRecord(
+        rawId: String?,
+        phoneNumber: String?,
+        contactName: String?,
+        callLogType: Int,
+        timestamp: Long,
+        durationSeconds: Long
+    ): CallRecord {
+        val number = phoneNumber ?: "Unknown"
+        val safeRawId = rawId ?: ""
+        val callRecordId = if (safeRawId.isNotBlank()) {
+            "call_$safeRawId"
+        } else {
+            "call_${timestamp}_${number.hashCode()}"
+        }
+        return CallRecord(
+            id = callRecordId,
+            phoneNumber = number,
+            contactName = contactName,
+            callType = CallType.fromCallLogType(callLogType),
+            timestamp = timestamp,
+            durationSeconds = durationSeconds
+        )
+    }
+
+    /**
      * Reads call history from CallLog.Calls.CONTENT_URI and stores new entries into
      * CommunicationDatabaseHelper.
      * Returns count of calls synced.
@@ -69,7 +102,7 @@ object CallLogManager {
             return 0
         }
 
-        val safeLimit = limit.coerceIn(1, 500)
+        val safeLimit = clampSyncLimit(limit)
         val projection = arrayOf(
             CallLog.Calls._ID,
             CallLog.Calls.NUMBER,
@@ -113,12 +146,11 @@ object CallLogManager {
                         cachedName = resolveContactName(context, number)
                     }
 
-                    val callRecordId = if (rawId.isNotBlank()) "call_$rawId" else "call_${date}_${number.hashCode()}"
-                    val callRecord = CallRecord(
-                        id = callRecordId,
+                    val callRecord = buildCallRecord(
+                        rawId = rawId,
                         phoneNumber = number,
                         contactName = cachedName,
-                        callType = CallType.fromCallLogType(type),
+                        callLogType = type,
                         timestamp = date,
                         durationSeconds = duration
                     )

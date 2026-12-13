@@ -2,6 +2,7 @@ package com.familylink.buddy.child
 
 import com.familylink.buddy.child.data.CommunicationDatabaseHelper
 import com.familylink.buddy.child.data.FamilyChatMessage
+import com.familylink.buddy.child.data.FamilyMessageEditOutcome
 import com.familylink.buddy.child.data.WalkieTalkieAudioManager
 import com.familylink.buddy.child.service.LocalHttpServer
 import org.json.JSONArray
@@ -34,12 +35,14 @@ class WalkieTalkieChatLogicTest {
 
     @Test
     fun testFamilyMessagesSchemaAndMigrationConstants() {
-        assertEquals(3, CommunicationDatabaseHelper.DATABASE_VERSION)
+        assertEquals(4, CommunicationDatabaseHelper.DATABASE_VERSION)
         assertEquals("family_messages", CommunicationDatabaseHelper.TABLE_FAMILY_MESSAGES)
         assertTrue(CommunicationDatabaseHelper.SQL_CREATE_FAMILY_MESSAGES_TABLE.contains("family_messages"))
         assertTrue(CommunicationDatabaseHelper.SQL_CREATE_FAMILY_MESSAGES_TABLE.contains("audio_file TEXT NOT NULL"))
         assertTrue(CommunicationDatabaseHelper.SQL_CREATE_FAMILY_MESSAGES_TABLE.contains("duration_ms INTEGER NOT NULL"))
         assertTrue(CommunicationDatabaseHelper.SQL_CREATE_FAMILY_MESSAGES_TABLE.contains("waveform TEXT NOT NULL"))
+        assertTrue(CommunicationDatabaseHelper.SQL_CREATE_FAMILY_MESSAGES_TABLE.contains("edited_at INTEGER"))
+        assertTrue(CommunicationDatabaseHelper.SQL_CREATE_FAMILY_MESSAGES_TABLE.contains("reactions_json TEXT NOT NULL DEFAULT '{}'"))
         assertTrue(CommunicationDatabaseHelper.SQL_INDEX_FAMILY_MESSAGES_TIMESTAMP.contains("idx_family_messages_timestamp"))
     }
 
@@ -296,5 +299,219 @@ class WalkieTalkieChatLogicTest {
         assertEquals("0:04", WalkieTalkieAudioManager.formatDurationMs(4200L))
         assertEquals("1:05", WalkieTalkieAudioManager.formatDurationMs(65000L))
         assertEquals("10:00", WalkieTalkieAudioManager.formatDurationMs(600000L))
+    }
+
+    @Test
+    fun testFamilyChatMessageEditReactionSerializationAndRoundTrip() {
+        val msg = FamilyChatMessage(
+            id = "m_edit_1",
+            sender = "parent",
+            type = "text",
+            text = "Edited dinner time",
+            timestamp = 1734000000000L,
+            editedAt = 1734000050000L,
+            reactions = mapOf("child" to "❤️", "parent" to "👍")
+        )
+        val json = msg.toJson()
+        assertEquals(1734000050000L, json.getLong("editedAt"))
+        val reactionsJson = json.getJSONObject("reactions")
+        assertEquals("❤️", reactionsJson.getString("child"))
+        assertEquals("👍", reactionsJson.getString("parent"))
+
+        val roundTrip = FamilyChatMessage.fromJson(json)
+        assertEquals(1734000050000L, roundTrip.editedAt)
+        assertEquals(mapOf("child" to "❤️", "parent" to "👍"), roundTrip.reactions)
+        assertEquals(emptyMap<String, String>(), FamilyChatMessage.parseReactionsJson("not_json"))
+    }
+
+    @Test
+    fun testEditFamilyMessageEnforcesSenderAndTextOnly() {
+        val pText = FamilyChatMessage(
+            id = "p_text",
+            sender = "parent",
+            type = "text",
+            text = "Original parent msg",
+            timestamp = 1000L
+        )
+        val cText = FamilyChatMessage(
+            id = "c_text",
+            sender = "child",
+            type = "text",
+            text = "Original child msg",
+            timestamp = 2000L
+        )
+        val cVoice = FamilyChatMessage(
+            id = "c_voice",
+            sender = "child",
+            type = "voice",
+            audioFileName = "c_voice.m4a",
+            durationMs = 2000L,
+            timestamp = 3000L
+        )
+        dbHelper.insertFamilyMessage(pText)
+        dbHelper.insertFamilyMessage(cText)
+        dbHelper.insertFamilyMessage(cVoice)
+
+        // Forbidden cross-sender edit
+        assertEquals(
+            FamilyMessageEditOutcome.Forbidden,
+            dbHelper.editFamilyMessageWithOutcome("p_text", "child", "Hacked", 5000L)
+        )
+        assertNull(dbHelper.editFamilyMessage("p_text", "child", "Hacked", 5000L))
+
+        // Voice message cannot be edited
+        assertEquals(
+            FamilyMessageEditOutcome.NotTextMessage,
+            dbHelper.editFamilyMessageWithOutcome("c_voice", "child", "Transcript", 5000L)
+        )
+
+        // Missing ID & blank input
+        assertEquals(
+            FamilyMessageEditOutcome.NotFound,
+            dbHelper.editFamilyMessageWithOutcome("missing", "child", "Hello", 5000L)
+        )
+        assertEquals(
+            FamilyMessageEditOutcome.InvalidInput,
+            dbHelper.editFamilyMessageWithOutcome("c_text", "child", "   ", 5000L)
+        )
+
+        // Valid same-sender text edit
+        val edited = dbHelper.editFamilyMessage("c_text", "child", "Updated child msg", 5555L)
+        assertNotNull(edited)
+        assertEquals("Updated child msg", edited?.text)
+        assertEquals(5555L, edited?.editedAt)
+        assertEquals("Updated child msg", dbHelper.getFamilyMessageById("c_text")?.text)
+    }
+
+    @Test
+    fun testToggleReactionsUnreadCursorsAndLatestSender() {
+        val p1 = FamilyChatMessage(id = "p1", sender = "parent", type = "text", text = "Hi", timestamp = 1000L)
+        val c1 = FamilyChatMessage(id = "c1", sender = "child", type = "text", text = "Hey", timestamp = 2000L)
+        val p2 = FamilyChatMessage(id = "p2", sender = "parent", type = "text", text = "Ready?", timestamp = 3000L)
+        val c2 = FamilyChatMessage(id = "c2", sender = "child", type = "voice", audioFileName = "c2.m4a", durationMs = 3100L, timestamp = 4000L)
+        dbHelper.insertFamilyMessage(p1)
+        dbHelper.insertFamilyMessage(c1)
+        dbHelper.insertFamilyMessage(p2)
+        dbHelper.insertFamilyMessage(c2)
+
+        // Reactions: add, replace, toggle-off same, clear with blank
+        val r1 = dbHelper.toggleFamilyMessageReaction("p1", "child", "❤️")
+        assertEquals(mapOf("child" to "❤️"), r1?.reactions)
+        val r2 = dbHelper.toggleFamilyMessageReaction("p1", "parent", "👍")
+        assertEquals(mapOf("child" to "❤️", "parent" to "👍"), r2?.reactions)
+        val r3 = dbHelper.toggleFamilyMessageReaction("p1", "child", "😂")
+        assertEquals(mapOf("child" to "😂", "parent" to "👍"), r3?.reactions)
+        val r4 = dbHelper.toggleFamilyMessageReaction("p1", "child", "😂")
+        assertEquals(mapOf("parent" to "👍"), r4?.reactions)
+        val r5 = dbHelper.toggleFamilyMessageReaction("p1", "parent", "")
+        assertTrue(r5?.reactions?.isEmpty() == true)
+
+        // Unread counts start with all opposite-sender messages unread
+        assertEquals(2, dbHelper.getUnreadCountForViewer("child"))
+        assertEquals(2, dbHelper.getUnreadCountForViewer("parent"))
+
+        dbHelper.markFamilyMessagesRead("child", 1500L)
+        assertEquals(1500L, dbHelper.getLastReadTimestamp("child"))
+        assertEquals(1, dbHelper.getUnreadCountForViewer("child"))
+
+        dbHelper.markFamilyMessagesRead("child", 3000L)
+        assertEquals(0, dbHelper.getUnreadCountForViewer("child"))
+
+        dbHelper.markFamilyMessagesRead("parent", 4000L)
+        assertEquals(0, dbHelper.getUnreadCountForViewer("parent"))
+
+        // Latest message from sender
+        val latestChild = dbHelper.getLatestMessageFromSender("child")
+        assertEquals("c2", latestChild?.id)
+        val latestParent = dbHelper.getLatestMessageFromSender("parent")
+        assertEquals("p2", latestParent?.id)
+    }
+
+    @Test
+    fun testEditReactReadAndStatusSummaryEndpointValidators() {
+        val pMsg = FamilyChatMessage(id = "p_10", sender = "parent", type = "text", text = "Hello", timestamp = 1000L)
+        val cMsg = FamilyChatMessage(id = "c_10", sender = "child", type = "text", text = "Hi!", timestamp = 2000L)
+        val cVoice = FamilyChatMessage(id = "c_11", sender = "child", type = "voice", audioFileName = "c_11.m4a", durationMs = 1500L, timestamp = 3000L)
+        dbHelper.insertFamilyMessage(pMsg)
+        dbHelper.insertFamilyMessage(cMsg)
+        dbHelper.insertFamilyMessage(cVoice)
+
+        // Edit endpoint validation
+        assertEquals(
+            403,
+            LocalHttpServer.validateAndEditFamilyMessage(
+                dbHelper,
+                JSONObject().put("id", "c_10").put("requester", "parent").put("text", "Nope")
+            ).httpStatus
+        )
+        assertEquals(
+            400,
+            LocalHttpServer.validateAndEditFamilyMessage(
+                dbHelper,
+                JSONObject().put("id", "c_11").put("requester", "child").put("text", "Cannot edit voice")
+            ).httpStatus
+        )
+        assertEquals(
+            404,
+            LocalHttpServer.validateAndEditFamilyMessage(
+                dbHelper,
+                JSONObject().put("id", "missing").put("requester", "parent").put("text", "Hi")
+            ).httpStatus
+        )
+        val editOk = LocalHttpServer.validateAndEditFamilyMessage(
+            dbHelper,
+            JSONObject().put("id", "p_10").put("requester", "parent").put("text", "Hello there!"),
+            editedAt = 9999L
+        )
+        assertEquals(200, editOk.httpStatus)
+        assertEquals("Hello there!", editOk.updatedMessage?.text)
+        assertEquals(9999L, editOk.updatedMessage?.editedAt)
+
+        // React endpoint validation
+        assertEquals(
+            400,
+            LocalHttpServer.validateAndToggleFamilyReaction(
+                dbHelper,
+                JSONObject().put("id", "c_10").put("reactor", "stranger").put("emoji", "❤️")
+            ).httpStatus
+        )
+        val reactOk = LocalHttpServer.validateAndToggleFamilyReaction(
+            dbHelper,
+            JSONObject().put("id", "c_10").put("reactor", "parent").put("emoji", "❤️")
+        )
+        assertEquals(200, reactOk.httpStatus)
+        assertEquals(mapOf("parent" to "❤️"), reactOk.updatedMessage?.reactions)
+
+        // Status / volume_report summary helper before read
+        val statusJson = JSONObject()
+        LocalHttpServer.appendChatSummaryToStatusJson(statusJson, dbHelper)
+        assertEquals(2, statusJson.getInt("unreadChatCount"))
+        assertEquals("c_11", statusJson.getString("latestChildChatId"))
+        assertEquals("voice", statusJson.getString("latestChildChatType"))
+        assertEquals(1500L, statusJson.getLong("latestChildChatDurationMs"))
+        assertEquals(3000L, statusJson.getLong("latestChildChatTimestamp"))
+
+        // GET /comms/messages includes unreadCount
+        val listBeforeRead = LocalHttpServer.buildFamilyMessagesListResponse(dbHelper, 200, "parent")
+        assertEquals(2, listBeforeRead.getInt("unreadCount"))
+
+        // POST /comms/messages/read
+        assertEquals(
+            400,
+            LocalHttpServer.validateAndMarkFamilyMessagesRead(
+                dbHelper,
+                JSONObject().put("viewer", "invalid")
+            ).httpStatus
+        )
+        val readOk = LocalHttpServer.validateAndMarkFamilyMessagesRead(
+            dbHelper,
+            JSONObject().put("viewer", "parent").put("timestamp", 3000L)
+        )
+        assertEquals(200, readOk.httpStatus)
+        assertEquals(0, readOk.unreadCount)
+
+        val statusAfterRead = JSONObject()
+        LocalHttpServer.appendChatSummaryToStatusJson(statusAfterRead, dbHelper)
+        assertEquals(0, statusAfterRead.getInt("unreadChatCount"))
     }
 }

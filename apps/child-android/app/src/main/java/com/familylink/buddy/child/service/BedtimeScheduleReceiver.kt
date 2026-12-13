@@ -176,6 +176,36 @@ class BedtimeScheduleReceiver : BroadcastReceiver() {
             return decision.updatedSchedule
         }
 
+        internal data class ScheduledTriggerTimes(
+            val nextBedtimeMillis: Long,
+            val nextWakeupMillis: Long,
+            val shouldScheduleBedtime: Boolean,
+            val shouldScheduleWakeup: Boolean
+        )
+
+        /**
+         * Computes the next bedtime and wakeup alarm trigger timestamps, returning `null` if
+         * bedtime scheduling is disabled or has no active days.
+         */
+        internal fun computeScheduledTriggerTimes(
+            schedule: BedtimeSchedule,
+            now: Long,
+            minBedtimeFromMillis: Long = now,
+            minWakeupFromMillis: Long = now
+        ): ScheduledTriggerTimes? {
+            if (!schedule.isEnabled || schedule.activeDays.isEmpty()) {
+                return null
+            }
+            val nextBedtimeMillis = schedule.getNextBedtimeMillis(maxOf(now, minBedtimeFromMillis))
+            val nextWakeupMillis = schedule.getNextWakeupMillis(maxOf(now, minWakeupFromMillis))
+            return ScheduledTriggerTimes(
+                nextBedtimeMillis = nextBedtimeMillis,
+                nextWakeupMillis = nextWakeupMillis,
+                shouldScheduleBedtime = nextBedtimeMillis > now,
+                shouldScheduleWakeup = nextWakeupMillis > now
+            )
+        }
+
         /**
          * Schedules the next exact alarms for bedtime and wakeup using AlarmManager.
          */
@@ -192,19 +222,25 @@ class BedtimeScheduleReceiver : BroadcastReceiver() {
                 return
             }
 
-            if (!schedule.isEnabled || schedule.activeDays.isEmpty()) {
+            val triggers = computeScheduledTriggerTimes(
+                schedule = schedule,
+                now = now,
+                minBedtimeFromMillis = minBedtimeFromMillis,
+                minWakeupFromMillis = minWakeupFromMillis
+            )
+            if (triggers == null) {
                 Log.i(TAG, "Bedtime schedule disabled or activeDays empty. Canceling alarms.")
                 cancelAlarms(context)
                 return
             }
 
-            val nextBedtimeMillis = schedule.getNextBedtimeMillis(maxOf(now, minBedtimeFromMillis))
-            val nextWakeupMillis = schedule.getNextWakeupMillis(maxOf(now, minWakeupFromMillis))
+            val nextBedtimeMillis = triggers.nextBedtimeMillis
+            val nextWakeupMillis = triggers.nextWakeupMillis
 
             Log.i(TAG, "Scheduling next alarms: bedtimeMillis=$nextBedtimeMillis, wakeupMillis=$nextWakeupMillis (now=$now)")
 
             // 1. Schedule next Bedtime alarm
-            if (nextBedtimeMillis > now) {
+            if (triggers.shouldScheduleBedtime) {
                 val bedtimeIntent = Intent(context, BedtimeScheduleReceiver::class.java).apply {
                     action = ACTION_TRIGGER_BEDTIME
                 }
@@ -219,7 +255,7 @@ class BedtimeScheduleReceiver : BroadcastReceiver() {
             }
 
             // 2. Schedule next Wakeup alarm
-            if (nextWakeupMillis > now) {
+            if (triggers.shouldScheduleWakeup) {
                 val wakeupIntent = Intent(context, BedtimeScheduleReceiver::class.java).apply {
                     action = ACTION_TRIGGER_WAKEUP
                 }

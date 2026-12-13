@@ -5,6 +5,7 @@ import com.familylink.buddy.child.data.CallType
 import com.familylink.buddy.child.data.ChatMessageRecord
 import com.familylink.buddy.child.data.toJsonArray
 import com.familylink.buddy.child.service.ChatNotificationListenerService
+import com.familylink.buddy.child.service.LocalHttpServer
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -129,32 +130,23 @@ class LocalHttpServerCommsTest {
             // Must NOT be public
             assertFalse("Path $path must require authentication", publicPaths.contains(path))
 
-            // Test token validation logic
-            val checkAuth = { incomingToken: String? ->
-                pairedToken.isNotEmpty() && !publicPaths.contains(path) && (incomingToken == null || incomingToken != pairedToken)
-            }
-
             // Missing token -> unauthorized
-            assertTrue(checkAuth(null))
+            assertFalse(LocalHttpServer.isAuthorizedRequest(path, pairedToken, null))
 
             // Wrong token -> unauthorized
-            assertTrue(checkAuth("wrong_token"))
+            assertFalse(LocalHttpServer.isAuthorizedRequest(path, pairedToken, "wrong_token"))
 
             // Correct token -> authorized
-            assertFalse(checkAuth("sec_test_secret_token_123"))
+            assertTrue(LocalHttpServer.isAuthorizedRequest(path, pairedToken, "sec_test_secret_token_123"))
         }
     }
 
     @Test
     fun testQueryParamsParsingAndClamping() {
-        val params = mapOf(
-            "since" to "1731500000000",
-            "limit" to "1000", // exceeds max 500
-            "package" to "com.whatsapp"
-        )
+        val params = LocalHttpServer.parseQueryParams("since=1731500000000&limit=1000&package=com.whatsapp")
 
         val since = params["since"]?.toLongOrNull() ?: 0L
-        val limit = params["limit"]?.toIntOrNull()?.coerceIn(1, 500) ?: 100
+        val limit = LocalHttpServer.clampLogsLimit(params["limit"], defaultVal = 100, maxVal = 500)
         val pkg = params["package"]?.takeIf { it.isNotBlank() }
 
         assertEquals(1731500000000L, since)
@@ -162,7 +154,7 @@ class LocalHttpServerCommsTest {
         assertEquals("com.whatsapp", pkg)
 
         // Negative limit
-        val negLimit = "-10".toIntOrNull()?.coerceIn(1, 500) ?: 100
+        val negLimit = LocalHttpServer.clampLogsLimit("-10", defaultVal = 100, maxVal = 500)
         assertEquals(1, negLimit) // clamped to 1
     }
 

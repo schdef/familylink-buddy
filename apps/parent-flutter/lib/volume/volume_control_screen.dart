@@ -14,6 +14,7 @@ import '../screenshot/screenshot_screen.dart';
 import '../app_limits/app_limits_screen.dart';
 import '../time_bank/time_bank_screen.dart';
 import '../comms/calls_screen.dart';
+import '../comms/chat_notification_service.dart';
 import '../comms/chats_screen.dart';
 import '../comms/comms_screen.dart';
 import '../alarm_clock/alarm_clock_screen.dart';
@@ -51,6 +52,7 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
   Timer? _refreshTimeoutTimer;
   late PairedDevice _currentDevice;
   List<PairedDevice> _allDevices = [];
+  StreamSubscription<String>? _openChatSub;
 
   @override
   void initState() {
@@ -70,10 +72,12 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     _volumeRepository.addListener(_onRepositoryUpdate);
     DeviceRediscoveryCoordinator.instance.addOnIpUpdatedListener(_onCoordinatorIpUpdated);
     _volumeRepository.initialize().then((_) {
+      if (!mounted) return;
       _volumeRepository.subscribeToDevice(
         _currentDevice.fcmToken,
         ipAddress: _currentDevice.localIpAddress,
         deviceId: _currentDevice.id,
+        deviceName: _currentDevice.name,
         pairingRepo: PairingRepository(),
         discoveryService: LanDiscoveryService(),
         rediscoveryCoordinator: DeviceRediscoveryCoordinator.instance,
@@ -81,6 +85,67 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
       _volumeRepository.requestVolumeReport(_currentDevice.fcmToken);
     });
     _loadAllDevices();
+
+    unawaited(ChatNotificationService.instance.initialize());
+    unawaited(ChatNotificationService.instance.requestNotificationPermission());
+    _openChatSub = ChatNotificationService.instance.onOpenChatDeviceStream
+        .listen(_openChatForDeviceId);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final pendingDeviceId =
+          await ChatNotificationService.instance.consumePendingOpenChatDeviceId();
+      if (mounted && pendingDeviceId != null && pendingDeviceId.isNotEmpty) {
+        await _openChatForDeviceId(pendingDeviceId);
+      }
+    });
+  }
+
+  Future<void> _openChatForDeviceId(String deviceId) async {
+    if (!mounted) return;
+    if (ChatNotificationService.instance.activeChatDeviceId == deviceId) return;
+
+    PairedDevice? target;
+    if (_currentDevice.id == deviceId || _currentDevice.token == deviceId) {
+      target = _currentDevice;
+    } else {
+      target = _allDevices.cast<PairedDevice?>().firstWhere(
+            (d) => d?.id == deviceId || d?.token == deviceId,
+            orElse: () => null,
+          );
+      if (target == null) {
+        final loaded = await PairingRepository().loadAllPairedDevices();
+        if (!mounted) return;
+        target = loaded.cast<PairedDevice?>().firstWhere(
+              (d) => d?.id == deviceId || d?.token == deviceId,
+              orElse: () => null,
+            );
+      }
+    }
+
+    target ??= _currentDevice;
+    if (target.id != _currentDevice.id) {
+      _switchDevice(target);
+    }
+
+    final effectiveIp = (_volumeRepository.localIpAddress != null &&
+            _volumeRepository.localIpAddress!.isNotEmpty)
+        ? _volumeRepository.localIpAddress
+        : target.localIpAddress;
+
+    if (!mounted) return;
+    await Navigator.of(context)
+        .push(
+      MaterialPageRoute(
+        builder: (_) => CommsScreen(
+          device: target!,
+          localIpAddress: effectiveIp,
+        ),
+      ),
+    )
+        .then((_) {
+      if (!mounted) return;
+      _volumeRepository.clearUnreadChatCount();
+      unawaited(_volumeRepository.requestVolumeReport(_currentDevice.fcmToken));
+    });
   }
 
   void _onCoordinatorIpUpdated(String deviceId, String newIp, int port) {
@@ -126,6 +191,7 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
       newDevice.fcmToken,
       ipAddress: newDevice.localIpAddress,
       deviceId: newDevice.id,
+      deviceName: newDevice.name,
       pairingRepo: PairingRepository(),
       discoveryService: LanDiscoveryService(),
       rediscoveryCoordinator: DeviceRediscoveryCoordinator.instance,
@@ -188,6 +254,7 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
 
   @override
   void dispose() {
+    _openChatSub?.cancel();
     _refreshTimeoutTimer?.cancel();
     DeviceRediscoveryCoordinator.instance.removeOnIpUpdatedListener(_onCoordinatorIpUpdated);
     _volumeRepository.removeListener(_onRepositoryUpdate);
@@ -637,13 +704,15 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
         const SizedBox(height: 10),
         Row(
           children: [
-            // 7. Walkie-Talkie & Chat
+            // 7. Chat
             Expanded(
               child: _buildQuickActionCard(
                 key: const ValueKey('action_walkie_talkie_button'),
-                icon: Icons.mic_rounded,
+                icon: Icons.chat_rounded,
                 label: strings.quickActionWalkieTalkie,
                 accentColor: const Color(0xFF6366F1),
+                badgeCount: repo.unreadChatCount,
+                badgeKey: const ValueKey('chat_unread_badge'),
                 onTap: () {
                   final effectiveIp = (repo.localIpAddress != null && repo.localIpAddress!.isNotEmpty)
                       ? repo.localIpAddress
@@ -655,7 +724,11 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
                         localIpAddress: effectiveIp,
                       ),
                     ),
-                  );
+                  ).then((_) {
+                    if (!mounted) return;
+                    repo.clearUnreadChatCount();
+                    unawaited(repo.requestVolumeReport(_currentDevice.fcmToken));
+                  });
                 },
               ),
             ),
@@ -691,6 +764,8 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     required String label,
     required Color accentColor,
     required VoidCallback onTap,
+    int badgeCount = 0,
+    Key? badgeKey,
   }) {
     return Container(
       key: key,
@@ -723,43 +798,74 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
           borderRadius: BorderRadius.circular(16),
           splashColor: accentColor.withOpacity(0.2),
           highlightColor: accentColor.withOpacity(0.1),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: accentColor.withOpacity(0.18),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: accentColor.withOpacity(0.3),
-                      width: 1,
-                    ),
-                  ),
-                  child: Icon(
-                    icon,
-                    color: accentColor,
-                    size: 22,
+          child: Stack(
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: accentColor.withOpacity(0.18),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: accentColor.withOpacity(0.3),
+                            width: 1,
+                          ),
+                        ),
+                        child: Icon(
+                          icon,
+                          color: accentColor,
+                          size: 22,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          label,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 10),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    label,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -0.2,
+              ),
+              if (badgeCount > 0)
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: Container(
+                    key: badgeKey,
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEF4444),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: const Color(0xFF0F172A),
+                        width: 1.5,
+                      ),
+                    ),
+                    child: Text(
+                      badgeCount > 99 ? '99+' : '$badgeCount',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                 ),
-              ],
-            ),
+            ],
           ),
         ),
       ),

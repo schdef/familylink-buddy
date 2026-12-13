@@ -40,6 +40,22 @@ import com.familylink.buddy.child.service.WifiAccessibilityHelperService
 import com.familylink.buddy.child.widget.FamilyBuddyWidget
 import kotlinx.coroutines.launch
 
+internal fun formatVolumeLabel(volume: Int, maxVolume: Int): String {
+    return if (volume >= 0) "$volume/$maxVolume" else "N/A"
+}
+
+internal fun formatShortToken(token: String, loadingFallback: String): String {
+    return if (token.isNotEmpty()) {
+        if (token.length > 25) {
+            token.substring(0, 10) + "..." + token.substring(token.length - 10)
+        } else {
+            token
+        }
+    } else {
+        loadingFallback
+    }
+}
+
 @Composable
 fun ParentMenuScreen(
     repository: FamilyTimeRepository,
@@ -219,15 +235,15 @@ fun ParentMenuScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 VolumeRow(
                     label = stringResource(R.string.volume_media_label),
-                    value = if (volumeState.mediaVolume >= 0) "${volumeState.mediaVolume}/${volumeState.maxMediaVolume}" else "N/A"
+                    value = formatVolumeLabel(volumeState.mediaVolume, volumeState.maxMediaVolume)
                 )
                 VolumeRow(
                     label = stringResource(R.string.volume_ringtone_label),
-                    value = if (volumeState.ringtoneVolume >= 0) "${volumeState.ringtoneVolume}/${volumeState.maxRingtoneVolume}" else "N/A"
+                    value = formatVolumeLabel(volumeState.ringtoneVolume, volumeState.maxRingtoneVolume)
                 )
                 VolumeRow(
                     label = stringResource(R.string.volume_alarm_label),
-                    value = if (volumeState.alarmVolume >= 0) "${volumeState.alarmVolume}/${volumeState.maxAlarmVolume}" else "N/A"
+                    value = formatVolumeLabel(volumeState.alarmVolume, volumeState.maxAlarmVolume)
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -241,11 +257,7 @@ fun ParentMenuScreen(
 
                 val token = volumeState.deviceToken
                 val loadingTokenText = stringResource(R.string.volume_loading_token)
-                val displayToken = if (token.isNotEmpty()) {
-                    if (token.length > 25) token.substring(0, 10) + "..." + token.substring(token.length - 10) else token
-                } else {
-                    loadingTokenText
-                }
+                val displayToken = formatShortToken(token, loadingTokenText)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

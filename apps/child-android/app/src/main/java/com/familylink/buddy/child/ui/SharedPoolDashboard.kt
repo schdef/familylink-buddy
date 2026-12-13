@@ -57,6 +57,128 @@ data class SharedPoolSlice(
     val color: Color
 )
 
+internal enum class PoolRemainingSeverity {
+    DEPLETED,
+    LOW,
+    HEALTHY
+}
+
+internal data class DonutArcSegment(
+    val label: String,
+    val startAngle: Float,
+    val sweepAngle: Float,
+    val isRemaining: Boolean,
+    val isDepletedFallback: Boolean = false
+)
+
+internal data class AppSliceProgressMetrics(
+    val hasIndividualCap: Boolean,
+    val isAppCapReached: Boolean,
+    val isPoolExhausted: Boolean,
+    val effectiveLeftMinutes: Int,
+    val progressFraction: Float
+)
+
+internal fun classifyPoolRemainingSeverity(remainingMinutes: Int): PoolRemainingSeverity {
+    val safeRemaining = remainingMinutes.coerceAtLeast(0)
+    return when {
+        safeRemaining <= 0 -> PoolRemainingSeverity.DEPLETED
+        safeRemaining <= 5 -> PoolRemainingSeverity.LOW
+        else -> PoolRemainingSeverity.HEALTHY
+    }
+}
+
+internal fun computeDonutArcSegments(
+    effectiveTotalMinutes: Int,
+    remainingMinutes: Int,
+    slices: List<SharedPoolSlice>
+): List<DonutArcSegment> {
+    val safeEffective = effectiveTotalMinutes.coerceAtLeast(0)
+    val safeRemaining = remainingMinutes.coerceAtLeast(0)
+    val activeSlices = slices.filter { it.usedMinutes > 0 }
+    val totalSliceUnits = (activeSlices.sumOf { it.usedMinutes } + safeRemaining).toFloat()
+
+    if (safeEffective <= 0 || (safeRemaining <= 0 && activeSlices.isEmpty())) {
+        return listOf(
+            DonutArcSegment(
+                label = "DEPLETED",
+                startAngle = -90f,
+                sweepAngle = 360f,
+                isRemaining = false,
+                isDepletedFallback = true
+            )
+        )
+    }
+    if (totalSliceUnits <= 0f) return emptyList()
+
+    val segmentCount = activeSlices.size + (if (safeRemaining > 0) 1 else 0)
+    val gapAngle = if (segmentCount > 1) 2.5f else 0f
+    val usableDegrees = 360f - (gapAngle * segmentCount)
+    var currentStart = -90f
+    val result = mutableListOf<DonutArcSegment>()
+
+    activeSlices.forEach { slice ->
+        val sweep = (slice.usedMinutes.toFloat() / totalSliceUnits) * usableDegrees
+        if (sweep > 0.5f) {
+            result.add(
+                DonutArcSegment(
+                    label = slice.packageName,
+                    startAngle = currentStart,
+                    sweepAngle = sweep,
+                    isRemaining = false
+                )
+            )
+        }
+        currentStart += sweep + gapAngle
+    }
+
+    if (safeRemaining > 0) {
+        val remSweep = (safeRemaining.toFloat() / totalSliceUnits) * usableDegrees
+        if (remSweep > 0.5f) {
+            result.add(
+                DonutArcSegment(
+                    label = "REMAINING",
+                    startAngle = currentStart,
+                    sweepAngle = remSweep,
+                    isRemaining = true
+                )
+            )
+        }
+    }
+
+    return result
+}
+
+internal fun computeAppSliceProgressMetrics(
+    usedMinutes: Int,
+    appCapMinutes: Int,
+    poolRemainingMinutes: Int,
+    poolEffectiveMinutes: Int
+): AppSliceProgressMetrics {
+    val hasIndividualCap = appCapMinutes > 0
+    val isAppCapReached = hasIndividualCap && usedMinutes >= appCapMinutes
+    val isPoolExhausted = poolRemainingMinutes <= 0
+    val effectiveLeft = if (hasIndividualCap) {
+        minOf((appCapMinutes - usedMinutes).coerceAtLeast(0), poolRemainingMinutes)
+    } else {
+        poolRemainingMinutes
+    }
+    val progressFraction = when {
+        hasIndividualCap && appCapMinutes > 0 ->
+            (usedMinutes.toFloat() / appCapMinutes.toFloat()).coerceIn(0f, 1f)
+        poolEffectiveMinutes > 0 ->
+            (usedMinutes.toFloat() / poolEffectiveMinutes.toFloat()).coerceIn(0f, 1f)
+        else -> 0f
+    }
+    return AppSliceProgressMetrics(
+        hasIndividualCap = hasIndividualCap,
+        isAppCapReached = isAppCapReached,
+        isPoolExhausted = isPoolExhausted,
+        effectiveLeftMinutes = effectiveLeft,
+        progressFraction = progressFraction
+    )
+}
+
 @Composable
 fun SharedPoolPieChartCard(
     poolTitle: String,
@@ -69,10 +191,10 @@ fun SharedPoolPieChartCard(
 ) {
     val safeEffective = effectiveTotalMinutes.coerceAtLeast(0)
     val safeRemaining = remainingMinutes.coerceAtLeast(0)
-    val centerNumberColor = when {
-        safeRemaining <= 0 -> DEPLETED_RING_COLOR
-        safeRemaining <= 5 -> Color(0xFFF59E0B)
-        else -> Color(0xFF66FCF1)
+    val centerNumberColor = when (classifyPoolRemainingSeverity(safeRemaining)) {
+        PoolRemainingSeverity.DEPLETED -> DEPLETED_RING_COLOR
+        PoolRemainingSeverity.LOW -> Color(0xFFF59E0B)
+        PoolRemainingSeverity.HEALTHY -> Color(0xFF66FCF1)
     }
 
     Card(
@@ -148,48 +270,38 @@ fun SharedPoolPieChartCard(
                         style = Stroke(width = strokeWidth)
                     )
 
-                    val activeSlices = slices.filter { it.usedMinutes > 0 }
-                    val totalSliceUnits = (activeSlices.sumOf { it.usedMinutes } + safeRemaining).toFloat()
-
-                    if (safeEffective <= 0 || (safeRemaining <= 0 && activeSlices.isEmpty())) {
-                        drawArc(
-                            color = DEPLETED_RING_COLOR,
-                            startAngle = -90f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            topLeft = topLeft,
-                            size = arcSize,
-                            style = Stroke(width = strokeWidth)
-                        )
-                    } else if (totalSliceUnits > 0f) {
-                        val segmentCount = activeSlices.size + (if (safeRemaining > 0) 1 else 0)
-                        val gapAngle = if (segmentCount > 1) 2.5f else 0f
-                        val usableDegrees = 360f - (gapAngle * segmentCount)
-                        var currentStart = -90f
-
-                        activeSlices.forEach { slice ->
-                            val sweep = (slice.usedMinutes.toFloat() / totalSliceUnits) * usableDegrees
-                            if (sweep > 0.5f) {
+                    val segments = computeDonutArcSegments(safeEffective, safeRemaining, slices)
+                    val colorByPkg = slices.associate { it.packageName to it.color }
+                    segments.forEach { seg ->
+                        when {
+                            seg.isDepletedFallback -> {
                                 drawArc(
-                                    color = slice.color,
-                                    startAngle = currentStart,
-                                    sweepAngle = sweep,
+                                    color = DEPLETED_RING_COLOR,
+                                    startAngle = seg.startAngle,
+                                    sweepAngle = seg.sweepAngle,
+                                    useCenter = false,
+                                    topLeft = topLeft,
+                                    size = arcSize,
+                                    style = Stroke(width = strokeWidth)
+                                )
+                            }
+                            seg.isRemaining -> {
+                                drawArc(
+                                    color = REMAINING_SLICE_COLOR,
+                                    startAngle = seg.startAngle,
+                                    sweepAngle = seg.sweepAngle,
                                     useCenter = false,
                                     topLeft = topLeft,
                                     size = arcSize,
                                     style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
                                 )
                             }
-                            currentStart += sweep + gapAngle
-                        }
-
-                        if (safeRemaining > 0) {
-                            val remSweep = (safeRemaining.toFloat() / totalSliceUnits) * usableDegrees
-                            if (remSweep > 0.5f) {
+                            else -> {
+                                val sliceColor = colorByPkg[seg.label] ?: REMAINING_SLICE_COLOR
                                 drawArc(
-                                    color = REMAINING_SLICE_COLOR,
-                                    startAngle = currentStart,
-                                    sweepAngle = remSweep,
+                                    color = sliceColor,
+                                    startAngle = seg.startAngle,
+                                    sweepAngle = seg.sweepAngle,
                                     useCenter = false,
                                     topLeft = topLeft,
                                     size = arcSize,
@@ -327,22 +439,17 @@ private fun AppSliceProgressCard(
     poolRemainingMinutes: Int,
     poolEffectiveMinutes: Int
 ) {
-    val hasIndividualCap = slice.appCapMinutes > 0
-    val isAppCapReached = hasIndividualCap && slice.usedMinutes >= slice.appCapMinutes
-    val isPoolExhausted = poolRemainingMinutes <= 0
-    val effectiveLeft = if (hasIndividualCap) {
-        minOf((slice.appCapMinutes - slice.usedMinutes).coerceAtLeast(0), poolRemainingMinutes)
-    } else {
-        poolRemainingMinutes
-    }
-
-    val progressFraction = when {
-        hasIndividualCap && slice.appCapMinutes > 0 ->
-            (slice.usedMinutes.toFloat() / slice.appCapMinutes.toFloat()).coerceIn(0f, 1f)
-        poolEffectiveMinutes > 0 ->
-            (slice.usedMinutes.toFloat() / poolEffectiveMinutes.toFloat()).coerceIn(0f, 1f)
-        else -> 0f
-    }
+    val metrics = computeAppSliceProgressMetrics(
+        usedMinutes = slice.usedMinutes,
+        appCapMinutes = slice.appCapMinutes,
+        poolRemainingMinutes = poolRemainingMinutes,
+        poolEffectiveMinutes = poolEffectiveMinutes
+    )
+    val hasIndividualCap = metrics.hasIndividualCap
+    val isAppCapReached = metrics.isAppCapReached
+    val isPoolExhausted = metrics.isPoolExhausted
+    val effectiveLeft = metrics.effectiveLeftMinutes
+    val progressFraction = metrics.progressFraction
 
     val barColor = if (isAppCapReached || isPoolExhausted) DEPLETED_RING_COLOR else slice.color
 
