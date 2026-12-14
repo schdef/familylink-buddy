@@ -783,17 +783,17 @@ void main() {
       final timeoutRes = await UpdaterService.fetchLatestRelease(
         client: MockClient((_) async => throw TimeoutException('timeout')),
       );
-      expect(timeoutRes?.tagName, 'v1.2.1');
+      expect(timeoutRes?.tagName, 'v1.2.2');
 
       final malformedRes = await UpdaterService.fetchLatestRelease(
         client: MockClient((_) async => http.Response('not-json', 200)),
       );
-      expect(malformedRes?.tagName, 'v1.2.1');
+      expect(malformedRes?.tagName, 'v1.2.2');
 
       final errRes = await UpdaterService.fetchLatestRelease(
         client: MockClient((_) async => throw const SocketException('offline')),
       );
-      expect(errRes?.tagName, 'v1.2.1');
+      expect(errRes?.tagName, 'v1.2.2');
     });
 
     test('downloadAndInstallParentApk returns installFailed when native installer returns false or throws', () async {
@@ -979,7 +979,7 @@ void main() {
         if (req.url.path.endsWith('/releases/latest')) {
           return http.Response(
             jsonEncode({
-              'tag_name': 'v1.2.1',
+              'tag_name': 'v1.2.2',
               'body': '',
               'html_url': 'https://github.com/schdef/familylink-buddy/releases',
               'assets': [

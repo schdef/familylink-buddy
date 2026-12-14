@@ -5,7 +5,7 @@
 > FamilyLink Buddy gives parents real-time visibility, audio controls, silent camera checks, communication monitoring, bedtime Wi-Fi automation, category app limits, and screen controls for their children's Android tablets — **completely offline on your home Wi-Fi**, without cloud accounts, Firebase, subscriptions, or external servers.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/Version-v1.2.1-informational.svg)]()
+[![Version](https://img.shields.io/badge/Version-v1.2.2-informational.svg)]()
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen.svg)]()
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Flutter%20%7C%20Web%20PWA-blue.svg)]()
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local--First-green.svg)]()
@@ -69,7 +69,12 @@ Most third-party parental control apps upload private screenshots, camera photos
 
 ---
 
-## 🆕 What's New in v1.2.1
+## 🆕 What's New in v1.2.2
+
+* **WLAN-Gated Background Chat Notifications (`Variante 1`):** Native Android `ChatMonitorForegroundService` (`TRANSPORT_WIFI`-gated) with a sleeping LAN SSE stream (`/comms/events`) on Parent Android so incoming child chat messages trigger notifications immediately in the home Wi-Fi while using zero polling/battery outside Wi-Fi, paired with Android 13+ `POST_NOTIFICATIONS` permission reliability, clock-skew-safe read cursors, and duplicate-open prevention.
+* **Focus & Overview Parent Dashboard (`Fokus` | `Übersicht`):** Reorganized `VolumeControlScreen` into a streamlined default `Fokus` tab (Live Screenshot, Live Alarm Check status, Shared Category remaining time, Media Volume + Active Audio Stop, expandable Ringtone/Alarm sliders) and an organized `Übersicht` tab for all remaining tools.
+
+### Previous Release Highlights (v1.2.1)
 
 * **Full EN & DE Localization (German Default):** Complete English and German translations across both Child Android (`values/strings.xml`, `values-de/strings.xml`, `values-en/strings.xml`) and Parent Flutter apps/PWA (`AppStringsDe`, `AppStringsEn`), with German (`de`) as the default fallback language.
 * **Accurate Shared Category Timer Fix:** Eliminated double-counting from zombie Accessibility ticker instances, paused tracking reliably on Lock Screen / Keyguard and unresolved foreground states, and prevented `UsageEvents`/`UsageStats` from resurrecting paused or stopped apps.
@@ -232,7 +237,7 @@ familylink-buddy/
 
 ## 🚀 Installation & Setup
 
-### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.1)
+### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.2)
 Download the latest signed APKs or Web PWA bundle directly from the [GitHub Releases](../../releases) page or from the local `build/` directory:
 * **Child Tablet:** `child-app-release.apk`
 * **Parent Phone:** `parent-app-release.apk`
