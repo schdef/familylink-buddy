@@ -631,7 +631,9 @@ class MainActivity : ComponentActivity() {
                                             timeBankDeltaMinutes = deltaMin,
                                             effectiveTotalMinutes = effectiveMin,
                                             remainingMinutes = catRemainingMin,
-                                            slices = categorySlices
+                                            slices = categorySlices,
+                                            allowedTimeWindow = category.takeIf { it.timeWindowEnabled }?.formatAllowedTimeWindow(),
+                                            isOutsideAllowedTimeWindow = category.timeWindowEnabled && !limitsManager.isCategoryWithinAllowedTimeWindow(category)
                                         )
                                         Spacer(modifier = Modifier.height(14.dp))
                                     }

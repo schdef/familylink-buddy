@@ -879,5 +879,47 @@ class LocalHttpServerLogicTest {
         assertEquals("Games", activeJson.getString("sharedPoolCategoryName"))
         assertEquals(70, activeJson.getInt("sharedPoolTotalMinutes"))
         assertEquals(51, activeJson.getInt("sharedPoolRemainingMinutes"))
+        assertFalse(activeJson.has("sharedPoolTimeWindow"))
+        assertFalse(activeJson.has("sharedPoolOutsideWindow"))
+
+        // Primary category with timeWindowEnabled emits sharedPoolTimeWindow and sharedPoolOutsideWindow
+        var nowMinutes = 16 * 60 // inside 15:00 - 19:00
+        manager.setMinutesOfDayProvider { nowMinutes }
+        manager.updateRules(
+            AppRules(
+                categories = listOf(
+                    CategoryConfig(
+                        id = "games",
+                        name = "Games",
+                        dailyMinutes = 40,
+                        packages = setOf("com.game.a"),
+                        timeWindowEnabled = true,
+                        allowedStartHour = 15,
+                        allowedStartMinute = 0,
+                        allowedEndHour = 19,
+                        allowedEndMinute = 0
+                    )
+                )
+            )
+        )
+
+        val insideWindowJson = JSONObject()
+        LocalHttpServer.appendFocusSummaryToVolumeReport(
+            insideWindowJson,
+            AlarmClockConfig(isEnabled = false, hour = 7, minute = 0, activeDays = listOf(1, 2, 3, 4, 5)),
+            manager
+        )
+        assertEquals("15:00 \u2013 19:00", insideWindowJson.getString("sharedPoolTimeWindow"))
+        assertFalse(insideWindowJson.getBoolean("sharedPoolOutsideWindow"))
+
+        nowMinutes = 19 * 60 // outside [15:00, 19:00)
+        val outsideWindowJson = JSONObject()
+        LocalHttpServer.appendFocusSummaryToVolumeReport(
+            outsideWindowJson,
+            AlarmClockConfig(isEnabled = false, hour = 7, minute = 0, activeDays = listOf(1, 2, 3, 4, 5)),
+            manager
+        )
+        assertEquals("15:00 \u2013 19:00", outsideWindowJson.getString("sharedPoolTimeWindow"))
+        assertTrue(outsideWindowJson.getBoolean("sharedPoolOutsideWindow"))
     }
 }

@@ -596,7 +596,7 @@ void main() {
 
       expect(find.byKey(const ValueKey('app_version_badge')), findsOneWidget);
       expect(find.text('v${UpdaterService.currentVersion}'), findsOneWidget);
-      expect(find.text('v1.2.2'), findsOneWidget);
+      expect(find.text('v1.2.3'), findsOneWidget);
     });
 
     testWidgets('VolumeControlScreen updates active audio card immediately when next song plays', (tester) async {
@@ -663,6 +663,8 @@ void main() {
       expect(defaults.sharedPoolCategoryName, isNull);
       expect(defaults.sharedPoolRemainingMinutes, isNull);
       expect(defaults.sharedPoolTotalMinutes, isNull);
+      expect(defaults.sharedPoolTimeWindow, isNull);
+      expect(defaults.sharedPoolOutsideWindow, isFalse);
 
       final parsed = VolumeState.fromJson({
         'mediaVolume': 7,
@@ -675,6 +677,8 @@ void main() {
         'sharedPoolCategoryName': 'Spiele',
         'sharedPoolRemainingMinutes': 26,
         'sharedPoolTotalMinutes': 60,
+        'sharedPoolTimeWindow': '15:00 – 19:00',
+        'sharedPoolOutsideWindow': true,
       });
 
       expect(parsed.alarmEnabled, isTrue);
@@ -684,10 +688,17 @@ void main() {
       expect(parsed.sharedPoolCategoryName, 'Spiele');
       expect(parsed.sharedPoolRemainingMinutes, 26);
       expect(parsed.sharedPoolTotalMinutes, 60);
+      expect(parsed.sharedPoolTimeWindow, '15:00 – 19:00');
+      expect(parsed.sharedPoolOutsideWindow, isTrue);
 
-      final copied = parsed.copyWith(alarmEnabled: false, sharedPoolRemainingMinutes: 0);
+      final copied = parsed.copyWith(
+        alarmEnabled: false,
+        sharedPoolRemainingMinutes: 0,
+        sharedPoolOutsideWindow: false,
+      );
       expect(copied.alarmEnabled, isFalse);
       expect(copied.sharedPoolRemainingMinutes, 0);
+      expect(copied.sharedPoolOutsideWindow, isFalse);
       expect(copied == parsed, isFalse);
       expect(parsed.copyWith() == parsed, isTrue);
       expect(parsed.copyWith().hashCode, parsed.hashCode);
@@ -786,6 +797,52 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('focus_screenshot_card')), findsOneWidget);
       expect(find.byKey(const ValueKey('btn_mute_all')), findsOneWidget);
+    });
+
+    testWidgets('Focus Shared Apps card renders sharedPoolTimeWindow and outside-window badge',
+        (tester) async {
+      final repo = VolumeRepository();
+      repo.localIpAddress = '192.168.1.100';
+      repo.volumeStateForTesting = VolumeState(
+        mediaVolume: 8,
+        ringtoneVolume: 5,
+        alarmVolume: 6,
+        sharedPoolCategoryName: 'Spiele',
+        sharedPoolRemainingMinutes: 20,
+        sharedPoolTotalMinutes: 60,
+        sharedPoolTimeWindow: '15:00 – 19:00',
+        sharedPoolOutsideWindow: false,
+        timestamp: DateTime.now(),
+      );
+
+      final device = PairedDevice(
+        id: 'dev-window',
+        name: 'Emma Tablet',
+        token: 'tok-window',
+        localIpAddress: '192.168.1.100',
+        lastSeen: DateTime.now(),
+      );
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<VolumeRepository>.value(
+          value: repo,
+          child: MaterialApp(home: VolumeControlScreen(device: device)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('focus_shared_pool_window')), findsOneWidget);
+      expect(find.text('🕒 15:00 – 19:00'), findsOneWidget);
+
+      repo.volumeStateForTesting = repo.volumeState.copyWith(
+        sharedPoolOutsideWindow: true,
+      );
+      await tester.pump();
+
+      expect(
+        find.text('🕒 15:00 – 19:00 • Außerhalb der Spielzeit'),
+        findsOneWidget,
+      );
     });
   });
 }

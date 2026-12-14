@@ -170,6 +170,7 @@
     <string name="app_blocked_toast">%1$s is blocked on this tablet</string>
     <string name="app_limit_toast">Daily limit for \'%1$s\' (%2$d min) reached</string>
     <string name="category_limit_toast">Time limit for \'%1$s\' reached for today</string>
+    <string name="category_outside_window_toast">%1$s is only allowed from %2$s</string>
     <string name="toast_app_closed_by_parent">App was closed by parent</string>
     <string name="toast_screen_locked_by_parent">Screen was locked by parent</string>
     <string name="label_home_screen">Home Screen</string>
@@ -377,6 +378,8 @@
     <string name="chart_limit_reached">Time\'s up!</string>
     <string name="chart_pool_breakdown">Base %1$d min %2$s Time Bank = %3$d min</string>
     <string name="chart_pool_base_only">Daily Pool: %1$d min</string>
+    <string name="chart_allowed_window">Allowed: %1$s</string>
+    <string name="chart_outside_window">Paused · Allowed: %1$s</string>
     <string name="chart_remaining_legend">Remaining (%1$d min)</string>
     <string name="chart_app_used_short">%1$d min</string>
     <string name="chart_app_cap_progress">%1$d min / %2$d min max</string>

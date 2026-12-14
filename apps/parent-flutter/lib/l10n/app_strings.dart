@@ -425,6 +425,13 @@ abstract class AppStrings {
   String get showFewerApps;
   String formatMinutes(int minutes);
   String minuteChipLabel(int minutes);
+  String get allowedTimeWindowLabel;
+  String get allowedTimeWindowToggleHint;
+  String get allowedTimeStart;
+  String get allowedTimeEnd;
+  String get allowedTimeWindowInvalidEqual;
+  String get outsideAllowedWindowBadge;
+  String allowedWindowBadge(String window);
 
   // ===========================================================================
   // 7. BEDTIME SCHEDULE SCREEN
@@ -1318,6 +1325,21 @@ class AppStringsEn extends AppStrings {
   String get showAllApps => 'Show all';
   @override
   String get showFewerApps => 'Show fewer';
+  @override
+  String get allowedTimeWindowLabel => 'Allowed time window';
+  @override
+  String get allowedTimeWindowToggleHint => 'Restrict usage to specific hours';
+  @override
+  String get allowedTimeStart => 'From';
+  @override
+  String get allowedTimeEnd => 'To';
+  @override
+  String get allowedTimeWindowInvalidEqual =>
+      'Start and end time cannot be the same.';
+  @override
+  String get outsideAllowedWindowBadge => 'Outside allowed hours';
+  @override
+  String allowedWindowBadge(String window) => 'Allowed: $window';
   @override
   String formatMinutes(int minutes) {
     if (minutes <= 0) return '0 min';
@@ -2437,6 +2459,22 @@ class AppStringsDe extends AppStrings {
   String get showAllApps => 'Alle zeigen';
   @override
   String get showFewerApps => 'Weniger';
+  @override
+  String get allowedTimeWindowLabel => 'Erlaubter Zeitraum';
+  @override
+  String get allowedTimeWindowToggleHint =>
+      'Nutzung auf bestimmte Uhrzeiten beschränken';
+  @override
+  String get allowedTimeStart => 'Von';
+  @override
+  String get allowedTimeEnd => 'Bis';
+  @override
+  String get allowedTimeWindowInvalidEqual =>
+      'Start- und Endzeit dürfen nicht gleich sein.';
+  @override
+  String get outsideAllowedWindowBadge => 'Außerhalb der Spielzeit';
+  @override
+  String allowedWindowBadge(String window) => 'Erlaubt: $window';
   @override
   String formatMinutes(int minutes) {
     if (minutes <= 0) return '0 Min.';

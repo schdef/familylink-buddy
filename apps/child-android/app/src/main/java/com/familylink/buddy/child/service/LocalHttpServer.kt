@@ -569,6 +569,13 @@ class LocalHttpServer(
                 json.put("sharedPoolCategoryName", primary.name)
                 json.put("sharedPoolTotalMinutes", totalMinutes)
                 json.put("sharedPoolRemainingMinutes", remainingMinutes)
+                if (primary.timeWindowEnabled) {
+                    json.put("sharedPoolTimeWindow", primary.formatAllowedTimeWindow())
+                    json.put(
+                        "sharedPoolOutsideWindow",
+                        !appLimitsManager.isCategoryWithinAllowedTimeWindow(primary)
+                    )
+                }
             }
         }
 

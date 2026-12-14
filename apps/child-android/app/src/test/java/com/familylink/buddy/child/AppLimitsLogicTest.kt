@@ -989,6 +989,181 @@ class AppLimitsLogicTest {
         assertEquals(mapOf("games" to 15, "video" to 5), rulesFromMapFallback.bonusMinutes)
     }
 
+    @Test
+    fun testCategoryTimeWindowSameDayOvernightDisabledAndEqualBoundaries() {
+        // 1. Disabled window allows all minutes of day
+        val disabledCat = CategoryConfig(
+            id = "games",
+            name = "Spiele",
+            dailyMinutes = 30,
+            timeWindowEnabled = false,
+            allowedStartHour = 15,
+            allowedStartMinute = 0,
+            allowedEndHour = 19,
+            allowedEndMinute = 0
+        )
+        assertTrue(disabledCat.isWithinAllowedTimeWindow(0))
+        assertTrue(disabledCat.isWithinAllowedTimeWindow(14 * 60 + 59))
+        assertTrue(disabledCat.isWithinAllowedTimeWindow(19 * 60))
+
+        // 2. Same-day window 15:00 - 19:00 -> half-open [900, 1140)
+        val sameDayCat = disabledCat.copy(timeWindowEnabled = true)
+        assertEquals("15:00 \u2013 19:00", sameDayCat.formatAllowedTimeWindow())
+        assertFalse(sameDayCat.isWithinAllowedTimeWindow(14 * 60 + 59)) // 14:59
+        assertTrue(sameDayCat.isWithinAllowedTimeWindow(15 * 60))       // 15:00
+        assertTrue(sameDayCat.isWithinAllowedTimeWindow(18 * 60 + 59))  // 18:59
+        assertFalse(sameDayCat.isWithinAllowedTimeWindow(19 * 60))      // 19:00
+
+        // 3. Overnight window 18:00 - 08:00
+        val overnightCat = CategoryConfig(
+            id = "games",
+            name = "Spiele",
+            dailyMinutes = 30,
+            timeWindowEnabled = true,
+            allowedStartHour = 18,
+            allowedStartMinute = 0,
+            allowedEndHour = 8,
+            allowedEndMinute = 0
+        )
+        assertEquals("18:00 \u2013 08:00", overnightCat.formatAllowedTimeWindow())
+        assertFalse(overnightCat.isWithinAllowedTimeWindow(17 * 60 + 59)) // 17:59
+        assertTrue(overnightCat.isWithinAllowedTimeWindow(18 * 60))       // 18:00
+        assertTrue(overnightCat.isWithinAllowedTimeWindow(23 * 60 + 59))  // 23:59
+        assertTrue(overnightCat.isWithinAllowedTimeWindow(0))             // 00:00
+        assertTrue(overnightCat.isWithinAllowedTimeWindow(7 * 60 + 59))   // 07:59
+        assertFalse(overnightCat.isWithinAllowedTimeWindow(8 * 60))       // 08:00
+        assertFalse(overnightCat.isWithinAllowedTimeWindow(12 * 60))      // 12:00
+
+        // 4. Equal start and end (15:00 - 15:00) treats window as unrestricted
+        val equalWindowCat = sameDayCat.copy(allowedEndHour = 15, allowedEndMinute = 0)
+        assertTrue(equalWindowCat.isWithinAllowedTimeWindow(0))
+        assertTrue(equalWindowCat.isWithinAllowedTimeWindow(15 * 60))
+        assertTrue(equalWindowCat.isWithinAllowedTimeWindow(23 * 60 + 59))
+    }
+
+    @Test
+    fun testCategoryTimeWindowSerializationAndLegacyDefaults() {
+        val configured = CategoryConfig(
+            id = "games",
+            name = "Spiele",
+            dailyMinutes = 45,
+            packages = setOf("com.roblox.client"),
+            timeWindowEnabled = true,
+            allowedStartHour = 14,
+            allowedStartMinute = 30,
+            allowedEndHour = 18,
+            allowedEndMinute = 15
+        )
+        val rules = AppRules(categories = listOf(configured))
+
+        val fromJson = AppRules.fromJson(rules.toJson())
+        assertEquals(1, fromJson.categories.size)
+        assertEquals(configured, fromJson.categories[0])
+
+        val fromMap = AppRules.fromMap(rules.toMap())
+        assertEquals(1, fromMap.categories.size)
+        assertEquals(configured, fromMap.categories[0])
+
+        // Legacy JSON missing time window keys defaults to false, 15:00 - 19:00
+        val legacyJson = """
+            {
+              "blacklistedPackages": [],
+              "categories": [
+                {
+                  "id": "games",
+                  "name": "Spiele",
+                  "dailyMinutes": 45,
+                  "packages": ["com.roblox.client"]
+                }
+              ]
+            }
+        """.trimIndent()
+        val legacyCat = AppRules.fromJson(legacyJson).categories[0]
+        assertFalse(legacyCat.timeWindowEnabled)
+        assertEquals(15, legacyCat.allowedStartHour)
+        assertEquals(0, legacyCat.allowedStartMinute)
+        assertEquals(19, legacyCat.allowedEndHour)
+        assertEquals(0, legacyCat.allowedEndMinute)
+
+        // Clamping out-of-range hour/minute values on parse
+        val clamped = CategoryConfig.fromMap(
+            mapOf(
+                "id" to "games",
+                "name" to "Spiele",
+                "dailyMinutes" to 30,
+                "timeWindowEnabled" to true,
+                "allowedStartHour" to -3,
+                "allowedStartMinute" to 75,
+                "allowedEndHour" to 29,
+                "allowedEndMinute" to -10
+            )
+        )
+        assertEquals(0, clamped.allowedStartHour)
+        assertEquals(59, clamped.allowedStartMinute)
+        assertEquals(23, clamped.allowedEndHour)
+        assertEquals(0, clamped.allowedEndMinute)
+    }
+
+    @Test
+    fun testTimeWindowEnforcementPriorityMidPlayKickoutAndBonusDoesNotBypass() {
+        var nowMinutes = 14 * 60 + 59 // 14:59
+        val manager = AppLimitsManager(
+            currentDateProvider = { "2026-12-14" },
+            currentMinutesOfDayProvider = { nowMinutes }
+        )
+        val gamesCat = CategoryConfig(
+            id = "games",
+            name = "Spiele",
+            dailyMinutes = 30,
+            packages = setOf("com.roblox.client"),
+            perAppLimitsMinutes = mapOf("com.roblox.client" to 10),
+            timeWindowEnabled = true,
+            allowedStartHour = 15,
+            allowedStartMinute = 0,
+            allowedEndHour = 19,
+            allowedEndMinute = 0
+        )
+        manager.updateRules(AppRules(categories = listOf(gamesCat)))
+        // Pre-exhaust per-app & category limits to verify outside-window takes priority
+        manager.setPackageUsageSeconds("com.roblox.client", 600L)
+        manager.setCategoryUsageSeconds("games", 1800L)
+
+        // 1. At 14:59 -> BlockedOutsideTimeWindow takes priority over app/category limits
+        val beforeWindow = manager.onPackageChanged("com.roblox.client", "Roblox")
+        assertTrue(beforeWindow is AppInterceptionResult.BlockedOutsideTimeWindow)
+        val blockedBefore = beforeWindow as AppInterceptionResult.BlockedOutsideTimeWindow
+        assertEquals("games", blockedBefore.categoryId)
+        assertEquals("Spiele", blockedBefore.categoryName)
+        assertEquals("15:00 \u2013 19:00", blockedBefore.allowedWindow)
+        assertEquals("Spiele ist nur von 15:00 \u2013 19:00 erlaubt", blockedBefore.message)
+        assertNull(manager.activeCategoryId)
+
+        // 2. Granting bonus minutes or Time Bank delta while outside window does NOT bypass
+        val bonusRes = manager.addBonusMinutes("games", 30)
+        assertTrue(bonusRes is AppInterceptionResult.BlockedOutsideTimeWindow)
+        val bankRes = manager.adjustGlobalTimeBankDelta(15)
+        assertTrue(bankRes is AppInterceptionResult.BlockedOutsideTimeWindow)
+        assertNull(manager.activeCategoryId)
+
+        // 3. Reset usage and advance clock to 18:59 -> app opens and ticks normally
+        manager.setPackageUsageSeconds("com.roblox.client", 0L)
+        manager.setCategoryUsageSeconds("games", 0L)
+        nowMinutes = 18 * 60 + 59
+        assertTrue(manager.onPackageChanged("com.roblox.client", "Roblox") is AppInterceptionResult.Allowed)
+        assertEquals("games", manager.activeCategoryId)
+        assertEquals(AppInterceptionResult.None, manager.onTick(isScreenInteractive = true))
+        assertEquals(1L, manager.getCategoryUsageSeconds("games"))
+        assertEquals(1L, manager.getPackageUsageSeconds("com.roblox.client"))
+
+        // 4. Mid-play crosses 19:00 -> onTick immediately returns BlockedOutsideTimeWindow without adding seconds
+        nowMinutes = 19 * 60
+        val midPlayKickout = manager.onTick(isScreenInteractive = true)
+        assertTrue(midPlayKickout is AppInterceptionResult.BlockedOutsideTimeWindow)
+        assertNull(manager.activeCategoryId)
+        assertEquals(1L, manager.getCategoryUsageSeconds("games"))
+        assertEquals(1L, manager.getPackageUsageSeconds("com.roblox.client"))
+    }
+
     private class FakeSharedPreferences : android.content.SharedPreferences {
         val map = mutableMapOf<String, Any?>()
 

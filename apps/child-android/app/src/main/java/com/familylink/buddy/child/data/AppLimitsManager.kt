@@ -6,6 +6,7 @@ import android.util.Log
 import com.familylink.buddy.child.R
 import org.json.JSONObject
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -14,6 +15,17 @@ class AppLimitsManager(
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     }
 ) {
+    private var currentMinutesOfDayProvider: () -> Int = {
+        val cal = Calendar.getInstance()
+        cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+    }
+
+    constructor(
+        currentDateProvider: () -> String,
+        currentMinutesOfDayProvider: () -> Int
+    ) : this(currentDateProvider) {
+        this.currentMinutesOfDayProvider = currentMinutesOfDayProvider
+    }
     private var appContext: Context? = null
     private var hasLoadedFromPrefs: Boolean = false
     private var rules = AppRules()
@@ -85,6 +97,33 @@ class AppLimitsManager(
     @Synchronized
     fun setDateProvider(provider: () -> String) {
         this.currentDateProvider = provider
+    }
+
+    @Synchronized
+    fun setMinutesOfDayProvider(provider: () -> Int) {
+        this.currentMinutesOfDayProvider = provider
+    }
+
+    /**
+     * Evaluates whether [category] is currently inside its configured allowed daily time window.
+     */
+    @Synchronized
+    fun isCategoryWithinAllowedTimeWindow(category: CategoryConfig): Boolean =
+        category.isWithinAllowedTimeWindow(currentMinutesOfDayProvider())
+
+    private fun buildOutsideTimeWindowBlock(category: CategoryConfig): AppInterceptionResult.BlockedOutsideTimeWindow {
+        val allowedWindow = category.formatAllowedTimeWindow()
+        val message = appContext?.getString(
+            R.string.category_outside_window_toast,
+            category.name,
+            allowedWindow
+        ) ?: AppInterceptionResult.formatOutsideWindowMessage(category.name, allowedWindow)
+        return AppInterceptionResult.BlockedOutsideTimeWindow(
+            categoryId = category.id,
+            categoryName = category.name,
+            allowedWindow = allowedWindow,
+            message = message
+        )
     }
 
     @Synchronized
@@ -227,7 +266,13 @@ class AppLimitsManager(
         // 2. Category match
         val matchingCategory = rules.categories.firstOrNull { it.packages.contains(packageName) }
         if (matchingCategory != null) {
-            // Check individual per-app cap first
+            // Check allowed daily time window before per-app cap and category quota
+            if (!isCategoryWithinAllowedTimeWindow(matchingCategory)) {
+                activeCategoryId = null
+                return buildOutsideTimeWindowBlock(matchingCategory)
+            }
+
+            // Check individual per-app cap next
             val appCapMin = matchingCategory.perAppLimitsMinutes[packageName]
             if (appCapMin != null && appCapMin > 0) {
                 val appUsedSeconds = packageUsageTodaySeconds[packageName] ?: 0L
@@ -285,6 +330,12 @@ class AppLimitsManager(
         val catId = activeCategoryId ?: return AppInterceptionResult.None
         val pkg = activePackageName ?: return AppInterceptionResult.None
         val cat = rules.categories.firstOrNull { it.id == catId } ?: return AppInterceptionResult.None
+
+        // Check allowed time window before consuming any usage seconds
+        if (!isCategoryWithinAllowedTimeWindow(cat)) {
+            activeCategoryId = null
+            return buildOutsideTimeWindowBlock(cat)
+        }
 
         val currentCatSeconds = (categoryUsageTodaySeconds[catId] ?: 0L) + 1L
         categoryUsageTodaySeconds[catId] = currentCatSeconds

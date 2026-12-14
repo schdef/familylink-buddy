@@ -284,18 +284,14 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                                 checkAndInterceptPackage(livePkg)
                             } else if (manager.activePackageName != livePkg || manager.activeCategoryId == null) {
                                 val interception = checkAndInterceptPackage(livePkg)
-                                if (interception is AppInterceptionResult.BlockedBlacklist ||
-                                    interception is AppInterceptionResult.BlockedCategoryLimit ||
-                                    interception is AppInterceptionResult.BlockedAppLimit) {
+                                if (isBlockedResult(interception)) {
                                     return
                                 }
                             }
                         }
                     } else {
                         val interception = checkAndInterceptPackage(pkg)
-                        if (interception is AppInterceptionResult.BlockedBlacklist ||
-                            interception is AppInterceptionResult.BlockedCategoryLimit ||
-                            interception is AppInterceptionResult.BlockedAppLimit) {
+                        if (isBlockedResult(interception)) {
                             return
                         }
                     }
@@ -491,6 +487,13 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                 performGlobalAction(GLOBAL_ACTION_HOME)
                 showInterceptionToast(getString(R.string.category_limit_toast, result.categoryName))
             }
+            is AppInterceptionResult.BlockedOutsideTimeWindow -> {
+                Log.w(TAG, "Blocking app outside time window: $pkg ($appLabel) - Category: ${result.categoryName} (${result.allowedWindow})")
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                showInterceptionToast(
+                    getString(R.string.category_outside_window_toast, result.categoryName, result.allowedWindow)
+                )
+            }
             is AppInterceptionResult.Allowed -> {
                 Log.d(TAG, "App allowed: $pkg (activeCategory=${result.activeCategoryId})")
             }
@@ -498,6 +501,12 @@ class WifiAccessibilityHelperService : AccessibilityService() {
         }
         return result
     }
+
+    private fun isBlockedResult(result: AppInterceptionResult): Boolean =
+        result is AppInterceptionResult.BlockedBlacklist ||
+            result is AppInterceptionResult.BlockedCategoryLimit ||
+            result is AppInterceptionResult.BlockedAppLimit ||
+            result is AppInterceptionResult.BlockedOutsideTimeWindow
 
     private fun getAppLabel(pkg: String): String {
         return try {
@@ -690,10 +699,7 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                 }
                 if (fgPkg != manager.activePackageName || manager.activeCategoryId == null) {
                     val preInterception = checkAndInterceptPackage(fgPkg)
-                    if (preInterception is AppInterceptionResult.BlockedBlacklist ||
-                        preInterception is AppInterceptionResult.BlockedAppLimit ||
-                        preInterception is AppInterceptionResult.BlockedCategoryLimit
-                    ) {
+                    if (isBlockedResult(preInterception)) {
                         persistAppLimits(manager)
                         syncRepositoryAndWidget(manager)
                         return
@@ -704,7 +710,8 @@ class WifiAccessibilityHelperService : AccessibilityService() {
             val activeCatBeforeTick = manager.activeCategoryId
             val result = manager.onTick(decision.shouldTickActive)
             val hitLimit = result is AppInterceptionResult.BlockedAppLimit ||
-                result is AppInterceptionResult.BlockedCategoryLimit
+                result is AppInterceptionResult.BlockedCategoryLimit ||
+                result is AppInterceptionResult.BlockedOutsideTimeWindow
 
             when (result) {
                 is AppInterceptionResult.BlockedAppLimit -> {
@@ -716,6 +723,13 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                     Log.i(TAG, "Limit reached during active foreground usage for category ${result.categoryName}")
                     performGlobalAction(GLOBAL_ACTION_HOME)
                     showInterceptionToast(getString(R.string.category_limit_toast, result.categoryName))
+                }
+                is AppInterceptionResult.BlockedOutsideTimeWindow -> {
+                    Log.i(TAG, "Category ${result.categoryName} exited allowed time window (${result.allowedWindow}) during active usage")
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                    showInterceptionToast(
+                        getString(R.string.category_outside_window_toast, result.categoryName, result.allowedWindow)
+                    )
                 }
                 else -> {}
             }

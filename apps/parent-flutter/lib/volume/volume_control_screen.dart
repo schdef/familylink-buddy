@@ -639,6 +639,18 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     return strings.sharedPoolRemainingMinutesOnly(remaining);
   }
 
+  String? _resolveSharedPoolWindowSummary(
+    VolumeState state,
+    AppStrings strings,
+  ) {
+    final window = state.sharedPoolTimeWindow;
+    if (window == null || window.isEmpty) return null;
+    if (state.sharedPoolOutsideWindow) {
+      return '🕒 $window • ${strings.outsideAllowedWindowBadge}';
+    }
+    return '🕒 $window';
+  }
+
   Widget _buildHeaderChatButton(
     BuildContext context,
     VolumeRepository repo,
@@ -806,35 +818,44 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
         const SizedBox(height: 12),
 
         // 2 & 3. Wecker-Check & Geteilte Apps Focus Cards
-        Row(
-          children: [
-            Expanded(
-              child: _buildFocusStatusCard(
-                key: const ValueKey('action_alarm_clock_button'),
-                statusKey: const ValueKey('focus_alarm_status'),
-                icon: Icons.alarm_rounded,
-                label: strings.quickActionAlarmClock,
-                statusText: alarmSummary,
-                accentColor: const Color(0xFFF97316),
-                isHighlight: repo.volumeState.alarmEnabled,
-                onTap: () => _openAlarmClockScreen(repo),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: _buildFocusStatusCard(
+                  key: const ValueKey('action_alarm_clock_button'),
+                  statusKey: const ValueKey('focus_alarm_status'),
+                  icon: Icons.alarm_rounded,
+                  label: strings.quickActionAlarmClock,
+                  statusText: alarmSummary,
+                  accentColor: const Color(0xFFF97316),
+                  isHighlight: repo.volumeState.alarmEnabled,
+                  onTap: () => _openAlarmClockScreen(repo),
+                ),
               ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _buildFocusStatusCard(
-                key: const ValueKey('action_app_limits_button'),
-                statusKey: const ValueKey('focus_shared_pool_status'),
-                icon: Icons.timer_outlined,
-                label: strings.quickActionAppLimits,
-                statusText: sharedPoolSummary,
-                accentColor: const Color(0xFFEC4899),
-                isHighlight: (repo.volumeState.sharedPoolRemainingMinutes ?? 1) > 0 &&
-                    repo.volumeState.sharedPoolRemainingMinutes != null,
-                onTap: () => _openAppLimitsScreen(repo),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _buildFocusStatusCard(
+                  key: const ValueKey('action_app_limits_button'),
+                  statusKey: const ValueKey('focus_shared_pool_status'),
+                  icon: Icons.timer_outlined,
+                  label: strings.quickActionAppLimits,
+                  statusText: sharedPoolSummary,
+                  secondaryText: _resolveSharedPoolWindowSummary(
+                    repo.volumeState,
+                    strings,
+                  ),
+                  secondaryAlert: repo.volumeState.sharedPoolOutsideWindow,
+                  secondaryKey: const ValueKey('focus_shared_pool_window'),
+                  accentColor: const Color(0xFFEC4899),
+                  isHighlight: (repo.volumeState.sharedPoolRemainingMinutes ?? 1) > 0 &&
+                      repo.volumeState.sharedPoolRemainingMinutes != null,
+                  onTap: () => _openAppLimitsScreen(repo),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
         const SizedBox(height: 20),
 
@@ -950,6 +971,9 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     required IconData icon,
     required String label,
     required String statusText,
+    String? secondaryText,
+    bool secondaryAlert = false,
+    Key? secondaryKey,
     required Color accentColor,
     required bool isHighlight,
     required VoidCallback onTap,
@@ -1034,6 +1058,24 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
                     ),
                   ),
                 ),
+                if (secondaryText != null && secondaryText.isNotEmpty) ...[
+                  const SizedBox(height: 5),
+                  Text(
+                    secondaryText,
+                    key: secondaryKey,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: secondaryAlert
+                          ? const Color(0xFFFBBF24)
+                          : const Color(0xFF94A3B8),
+                      fontSize: 10.5,
+                      fontWeight:
+                          secondaryAlert ? FontWeight.w600 : FontWeight.w500,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

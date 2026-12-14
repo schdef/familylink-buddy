@@ -463,14 +463,19 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                strings.blockedApps(blocked.length),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
+              Expanded(
+                child: Text(
+                  strings.blockedApps(blocked.length),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               ElevatedButton.icon(
                 key: const ValueKey('btn_add_blacklist'),
                 icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
@@ -798,14 +803,19 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                strings.timeCategoriesHeader(categories.length),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
+              Expanded(
+                child: Text(
+                  strings.timeCategoriesHeader(categories.length),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               ElevatedButton.icon(
                 key: const ValueKey('btn_new_category'),
                 icon: const Icon(Icons.add_rounded, size: 18),
@@ -1010,6 +1020,55 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
               ),
             ],
           ),
+
+          if (category.timeWindowEnabled) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                Container(
+                  key: ValueKey('badge_time_window_${category.id}'),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0EA5E9).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: const Color(0xFF0EA5E9).withValues(alpha: 0.4),
+                    ),
+                  ),
+                  child: Text(
+                    '🕒 ${category.allowedTimeWindowFormatted}',
+                    style: const TextStyle(
+                      color: Color(0xFF7DD3FC),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                if (!category.isWithinAllowedTimeWindow())
+                  Container(
+                    key: ValueKey('badge_outside_window_${category.id}'),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF59E0B).withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: const Color(0xFFF59E0B).withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Text(
+                      strings.outsideAllowedWindowBadge,
+                      style: const TextStyle(
+                        color: Color(0xFFFBBF24),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
 
           if (memberPackages.isNotEmpty) ...[
             const SizedBox(height: 10),
@@ -1360,14 +1419,19 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              strings.availableApps,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
+            Expanded(
+              child: Text(
+                strings.availableApps,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
+            const SizedBox(width: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
@@ -2102,8 +2166,14 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
   late int _limitMinutes;
   late Set<String> _selectedPackages;
   late Map<String, int> _perAppLimits;
+  late bool _timeWindowEnabled;
+  late int _allowedStartHour;
+  late int _allowedStartMinute;
+  late int _allowedEndHour;
+  late int _allowedEndMinute;
   final TextEditingController _searchCtrl = TextEditingController();
   String? _poolLimitError;
+  String? _timeWindowError;
 
   static const List<int> _quickMinuteOptions = [15, 30, 45, 60, 90, 120, 180];
   static const List<int> _perAppCapOptions = [5, 10, 15, 20, 30, 45, 60];
@@ -2119,6 +2189,11 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
     _perAppLimits = Map<String, int>.from(
       widget.existing?.perAppLimitsMinutes ?? const {},
     );
+    _timeWindowEnabled = widget.existing?.timeWindowEnabled ?? false;
+    _allowedStartHour = widget.existing?.allowedStartHour ?? 15;
+    _allowedStartMinute = widget.existing?.allowedStartMinute ?? 0;
+    _allowedEndHour = widget.existing?.allowedEndHour ?? 19;
+    _allowedEndMinute = widget.existing?.allowedEndMinute ?? 0;
   }
 
   @override
@@ -2146,6 +2221,120 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
     }
   }
 
+  String _formatWindowTime(int hour, int minute, AppStrings strings) {
+    final hh = hour.clamp(0, 23).toString().padLeft(2, '0');
+    final mm = minute.clamp(0, 59).toString().padLeft(2, '0');
+    return '$hh:$mm${strings.timeUnit}';
+  }
+
+  Future<void> _pickWindowTime({required bool isStart}) async {
+    final strings = context.strings;
+    final initialHour = isStart ? _allowedStartHour : _allowedEndHour;
+    final initialMinute = isStart ? _allowedStartMinute : _allowedEndMinute;
+
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: initialHour, minute: initialMinute),
+      helpText: isStart ? strings.allowedTimeStart : strings.allowedTimeEnd,
+      cancelText: strings.cancel,
+      confirmText: strings.apply,
+      builder: (context, child) {
+        return Theme(
+          data: ThemeData.dark().copyWith(
+            colorScheme: const ColorScheme.dark(
+              primary: Color(0xFF8B5CF6),
+              onPrimary: Colors.white,
+              surface: Color(0xFF1E293B),
+              onSurface: Colors.white,
+            ),
+            timePickerTheme: const TimePickerThemeData(
+              backgroundColor: Color(0xFF1E293B),
+              hourMinuteColor: Color(0xFF0F172A),
+              hourMinuteTextColor: Colors.white,
+              dialBackgroundColor: Color(0xFF0F172A),
+              dialHandColor: Color(0xFF8B5CF6),
+              dialTextColor: Colors.white,
+              entryModeIconColor: Color(0xFF94A3B8),
+            ),
+          ),
+          child: child!,
+        );
+      },
+    );
+
+    if (picked != null && mounted) {
+      setState(() {
+        if (isStart) {
+          _allowedStartHour = picked.hour;
+          _allowedStartMinute = picked.minute;
+        } else {
+          _allowedEndHour = picked.hour;
+          _allowedEndMinute = picked.minute;
+        }
+        _timeWindowError = null;
+      });
+    }
+  }
+
+  Widget _buildWindowTimeTile({
+    required Key key,
+    required String title,
+    required String time,
+    required IconData icon,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      key: key,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFF0F172A),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: _timeWindowError != null
+                ? const Color(0xFFEF4444)
+                : const Color(0xFF334155),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, color: color, size: 15),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      color: Color(0xFF94A3B8),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              time,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _submit() {
     final strings = context.strings;
     final name = _nameCtrl.text.trim();
@@ -2168,6 +2357,17 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
     }
     _limitMinutes = parsedPool;
 
+    if (_timeWindowEnabled) {
+      final startTotal = _allowedStartHour * 60 + _allowedStartMinute;
+      final endTotal = _allowedEndHour * 60 + _allowedEndMinute;
+      if (startTotal == endTotal) {
+        setState(() {
+          _timeWindowError = strings.allowedTimeWindowInvalidEqual;
+        });
+        return;
+      }
+    }
+
     final cleanPerAppLimits = <String, int>{};
     for (final pkg in _selectedPackages) {
       final cap = _perAppLimits[pkg];
@@ -2187,6 +2387,11 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
       perAppLimitsMinutes: cleanPerAppLimits,
       iconName: widget.existing?.iconName,
       colorHex: widget.existing?.colorHex,
+      timeWindowEnabled: _timeWindowEnabled,
+      allowedStartHour: _allowedStartHour,
+      allowedStartMinute: _allowedStartMinute,
+      allowedEndHour: _allowedEndHour,
+      allowedEndMinute: _allowedEndMinute,
     );
 
     widget.onSave(rule);
@@ -2205,14 +2410,14 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
 
     return Padding(
       padding: EdgeInsets.only(
-        top: 20,
+        top: 12,
         left: 16,
         right: 16,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 12,
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.85,
+          maxHeight: MediaQuery.of(context).size.height * 0.88,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -2229,7 +2434,7 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                 ),
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 8),
 
             // Title
             Text(
@@ -2240,223 +2445,357 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                 fontWeight: FontWeight.bold,
               ),
             ),
-            const SizedBox(height: 16),
-
-            // Category Name Input
-            TextField(
-              key: const ValueKey('input_category_name'),
-              controller: _nameCtrl,
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                labelText: strings.categoryNameLabel,
-                labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
-                filled: true,
-                fillColor: const Color(0xFF0F172A),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: Color(0xFF334155)),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: Color(0xFF334155)),
-                ),
-                focusedBorder: const OutlineInputBorder(
-                  borderRadius: BorderRadius.all(Radius.circular(12)),
-                  borderSide: BorderSide(color: Color(0xFF8B5CF6)),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // Shared Daily Pool Limit Selector
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  '${strings.sharedDailyPool}:',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      strings.formatMinutes(_limitMinutes),
-                      style: const TextStyle(
-                        color: Color(0xFF8B5CF6),
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    SizedBox(
-                      width: 78,
-                      child: TextField(
-                        key: const ValueKey('input_pool_limit_minutes'),
-                        controller: _poolLimitCtrl,
-                        keyboardType: TextInputType.number,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                        ),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 6,
-                          ),
-                          hintText: strings.customPoolLimitLabel,
-                          filled: true,
-                          fillColor: const Color(0xFF0F172A),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            borderSide: BorderSide(
-                              color: _poolLimitError != null
-                                  ? const Color(0xFFEF4444)
-                                  : const Color(0xFF334155),
-                            ),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            borderSide: BorderSide(
-                              color: _poolLimitError != null
-                                  ? const Color(0xFFEF4444)
-                                  : const Color(0xFF334155),
-                            ),
-                          ),
-                        ),
-                        onChanged: (val) {
-                          final parsed = int.tryParse(val.trim());
-                          setState(() {
-                            if (parsed != null && parsed >= 1 && parsed <= 1440) {
-                              _limitMinutes = parsed;
-                              _poolLimitError = null;
-                            } else {
-                              _poolLimitError = strings.enterMinutesRangeValidator;
-                            }
-                          });
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-            if (_poolLimitError != null) ...[
-              const SizedBox(height: 4),
-              Text(
-                _poolLimitError!,
-                style: const TextStyle(color: Color(0xFFEF4444), fontSize: 11),
-              ),
-            ],
-            const SizedBox(height: 2),
-            Text(
-              strings.sharedPoolHint,
-              style: const TextStyle(
-                color: Color(0xFF94A3B8),
-                fontSize: 11,
-              ),
-            ),
             const SizedBox(height: 8),
 
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: _quickMinuteOptions.map((mins) {
-                  final isSelected = _limitMinutes == mins;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      key: ValueKey('chip_limit_$mins'),
-                      label: Text(strings.minuteChipLabel(mins)),
-                      selected: isSelected,
-                      selectedColor: const Color(0xFF8B5CF6),
-                      backgroundColor: const Color(0xFF0F172A),
-                      labelStyle: TextStyle(
-                        color: isSelected ? Colors.white : const Color(0xFF94A3B8),
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                      ),
-                      onSelected: (selected) {
-                        if (selected) {
-                          setState(() {
-                            _limitMinutes = mins;
-                            _poolLimitCtrl.text = '$mins';
-                            _poolLimitError = null;
-                          });
-                        }
-                      },
-                    ),
-                  );
-                }).toList(),
-              ),
-            ),
-
-            const SizedBox(height: 18),
-
-            // Select Apps Header
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Text(
-                    strings.selectAppsForCategory,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  strings.selectedAppsCount(_selectedPackages.length),
-                  style: const TextStyle(
-                    color: Color(0xFF94A3B8),
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-
-            // Filter apps TextField
-            TextField(
-              controller: _searchCtrl,
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                hintText: strings.searchApps,
-                hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
-                prefixIcon: const Icon(Icons.search, color: Color(0xFF94A3B8), size: 18),
-                filled: true,
-                fillColor: const Color(0xFF0F172A),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: const BorderSide(color: Color(0xFF334155)),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: const BorderSide(color: Color(0xFF334155)),
-                ),
-                focusedBorder: const OutlineInputBorder(
-                  borderRadius: BorderRadius.all(Radius.circular(10)),
-                  borderSide: BorderSide(color: Color(0xFF8B5CF6)),
-                ),
-              ),
-              onChanged: (_) => setState(() {}),
-            ),
-            const SizedBox(height: 8),
-
-            // Apps checklist with optional per-app max cap
             Flexible(
-              child: ListView.separated(
-                shrinkWrap: true,
-                itemCount: filtered.length,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Category Name Input
+                    TextField(
+                      key: const ValueKey('input_category_name'),
+                      controller: _nameCtrl,
+                      style: const TextStyle(color: Colors.white),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        labelText: strings.categoryNameLabel,
+                        labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                        filled: true,
+                        fillColor: const Color(0xFF0F172A),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(color: Color(0xFF334155)),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(color: Color(0xFF334155)),
+                        ),
+                        focusedBorder: const OutlineInputBorder(
+                          borderRadius: BorderRadius.all(Radius.circular(12)),
+                          borderSide: BorderSide(color: Color(0xFF8B5CF6)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+
+                    // Shared Daily Pool Limit Selector
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            '${strings.sharedDailyPool}:',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              strings.formatMinutes(_limitMinutes),
+                              style: const TextStyle(
+                                color: Color(0xFF8B5CF6),
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            SizedBox(
+                              width: 78,
+                              child: TextField(
+                                key: const ValueKey('input_pool_limit_minutes'),
+                                controller: _poolLimitCtrl,
+                                keyboardType: TextInputType.number,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 6,
+                                  ),
+                                  hintText: strings.customPoolLimitLabel,
+                                  filled: true,
+                                  fillColor: const Color(0xFF0F172A),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                    borderSide: BorderSide(
+                                      color: _poolLimitError != null
+                                          ? const Color(0xFFEF4444)
+                                          : const Color(0xFF334155),
+                                    ),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                    borderSide: BorderSide(
+                                      color: _poolLimitError != null
+                                          ? const Color(0xFFEF4444)
+                                          : const Color(0xFF334155),
+                                    ),
+                                  ),
+                                ),
+                                onChanged: (val) {
+                                  final parsed = int.tryParse(val.trim());
+                                  setState(() {
+                                    if (parsed != null && parsed >= 1 && parsed <= 1440) {
+                                      _limitMinutes = parsed;
+                                      _poolLimitError = null;
+                                    } else {
+                                      _poolLimitError = strings.enterMinutesRangeValidator;
+                                    }
+                                  });
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    if (_poolLimitError != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        _poolLimitError!,
+                        style: const TextStyle(color: Color(0xFFEF4444), fontSize: 11),
+                      ),
+                    ],
+                    const SizedBox(height: 2),
+                    Text(
+                      strings.sharedPoolHint,
+                      style: const TextStyle(
+                        color: Color(0xFF94A3B8),
+                        fontSize: 11,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: _quickMinuteOptions.map((mins) {
+                          final isSelected = _limitMinutes == mins;
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              key: ValueKey('chip_limit_$mins'),
+                              visualDensity: VisualDensity.compact,
+                              label: Text(strings.minuteChipLabel(mins)),
+                              selected: isSelected,
+                              selectedColor: const Color(0xFF8B5CF6),
+                              backgroundColor: const Color(0xFF0F172A),
+                              labelStyle: TextStyle(
+                                color: isSelected ? Colors.white : const Color(0xFF94A3B8),
+                                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                              ),
+                              onSelected: (selected) {
+                                if (selected) {
+                                  setState(() {
+                                    _limitMinutes = mins;
+                                    _poolLimitCtrl.text = '$mins';
+                                    _poolLimitError = null;
+                                  });
+                                }
+                              },
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+
+                    const SizedBox(height: 6),
+
+                    // Allowed Daily Time Window Card
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0F172A).withValues(alpha: 0.65),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: _timeWindowError != null
+                              ? const Color(0xFFEF4444)
+                              : (_timeWindowEnabled
+                                  ? const Color(0xFF0EA5E9).withValues(alpha: 0.45)
+                                  : const Color(0xFF334155)),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.schedule_rounded,
+                                color: Color(0xFF38BDF8),
+                                size: 17,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      strings.allowedTimeWindowLabel,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    Text(
+                                      strings.allowedTimeWindowToggleHint,
+                                      style: const TextStyle(
+                                        color: Color(0xFF94A3B8),
+                                        fontSize: 10.5,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Switch(
+                                key: const ValueKey('switch_category_time_window'),
+                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                value: _timeWindowEnabled,
+                                activeThumbColor: Colors.white,
+                                activeTrackColor: const Color(0xFF0EA5E9),
+                                onChanged: (val) {
+                                  setState(() {
+                                    _timeWindowEnabled = val;
+                                    if (!val) _timeWindowError = null;
+                                  });
+                                },
+                              ),
+                            ],
+                          ),
+                          if (_timeWindowEnabled) ...[
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _buildWindowTimeTile(
+                                    key: const ValueKey('btn_category_start_time'),
+                                    title: strings.allowedTimeStart,
+                                    time: _formatWindowTime(
+                                      _allowedStartHour,
+                                      _allowedStartMinute,
+                                      strings,
+                                    ),
+                                    icon: Icons.wb_sunny_outlined,
+                                    color: const Color(0xFF38BDF8),
+                                    onTap: () => _pickWindowTime(isStart: true),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: _buildWindowTimeTile(
+                                    key: const ValueKey('btn_category_end_time'),
+                                    title: strings.allowedTimeEnd,
+                                    time: _formatWindowTime(
+                                      _allowedEndHour,
+                                      _allowedEndMinute,
+                                      strings,
+                                    ),
+                                    icon: Icons.nights_stay_outlined,
+                                    color: const Color(0xFF8B5CF6),
+                                    onTap: () => _pickWindowTime(isStart: false),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (_timeWindowError != null) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                _timeWindowError!,
+                                key: const ValueKey('error_category_time_window'),
+                                style: const TextStyle(
+                                  color: Color(0xFFEF4444),
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 4),
+                          ],
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 8),
+
+                    // Select Apps Header
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            strings.selectAppsForCategory,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          strings.selectedAppsCount(_selectedPackages.length),
+                          style: const TextStyle(
+                            color: Color(0xFF94A3B8),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+
+                    // Filter apps TextField
+                    TextField(
+                      controller: _searchCtrl,
+                      style: const TextStyle(color: Colors.white),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: strings.searchApps,
+                        hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                        prefixIcon: const Icon(Icons.search, color: Color(0xFF94A3B8), size: 18),
+                        filled: true,
+                        fillColor: const Color(0xFF0F172A),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(color: Color(0xFF334155)),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(color: Color(0xFF334155)),
+                        ),
+                        focusedBorder: const OutlineInputBorder(
+                          borderRadius: BorderRadius.all(Radius.circular(10)),
+                          borderSide: BorderSide(color: Color(0xFF8B5CF6)),
+                        ),
+                      ),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                    const SizedBox(height: 8),
+
+                    // Apps checklist with optional per-app max cap
+                    ListView.separated(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: filtered.length,
                 separatorBuilder: (context, index) => const Divider(
                   color: Color(0xFF334155),
                   height: 1,
@@ -2519,14 +2858,17 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                                     color: Color(0xFF818CF8),
                                   ),
                                   const SizedBox(width: 6),
-                                  Text(
-                                    '${strings.perAppCapLabel}:',
-                                    style: const TextStyle(
-                                      color: Color(0xFF94A3B8),
-                                      fontSize: 12,
+                                  Expanded(
+                                    child: Text(
+                                      '${strings.perAppCapLabel}:',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Color(0xFF94A3B8),
+                                        fontSize: 12,
+                                      ),
                                     ),
                                   ),
-                                  const Spacer(),
+                                  const SizedBox(width: 8),
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 10),
                                     decoration: BoxDecoration(
@@ -2616,9 +2958,12 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                   );
                 },
               ),
+                  ],
+                ),
+              ),
             ),
 
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
 
             // Save and Cancel buttons
             Row(

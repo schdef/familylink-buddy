@@ -170,6 +170,7 @@
     <string name="app_blocked_toast">%1$s ist auf diesem Tablet gesperrt</string>
     <string name="app_limit_toast">Tageslimit für \'%1$s\' (%2$d Min.) erreicht</string>
     <string name="category_limit_toast">Zeitlimit für \'%1$s\' heute aufgebraucht</string>
+    <string name="category_outside_window_toast">%1$s ist nur von %2$s erlaubt</string>
     <string name="toast_app_closed_by_parent">App wurde von einem Elternteil beendet</string>
     <string name="toast_screen_locked_by_parent">Bildschirm wurde von einem Elternteil gesperrt</string>
     <string name="label_home_screen">Startbildschirm</string>
@@ -377,6 +378,8 @@
     <string name="chart_limit_reached">Zeit um!</string>
     <string name="chart_pool_breakdown">Basis %1$d Min. %2$s Zeitkonto = %3$d Min.</string>
     <string name="chart_pool_base_only">Tageslimit: %1$d Min.</string>
+    <string name="chart_allowed_window">Erlaubt: %1$s</string>
+    <string name="chart_outside_window">Pausiert · Erlaubt: %1$s</string>
     <string name="chart_remaining_legend">Übrig (%1$d Min.)</string>
     <string name="chart_app_used_short">%1$d Min.</string>
     <string name="chart_app_cap_progress">%1$d Min. / %2$d Min. max.</string>

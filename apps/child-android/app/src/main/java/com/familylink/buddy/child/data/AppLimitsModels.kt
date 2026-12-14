@@ -2,6 +2,7 @@ package com.familylink.buddy.child.data
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 data class CategoryConfig(
     val id: String,
@@ -9,8 +10,42 @@ data class CategoryConfig(
     val dailyMinutes: Int,
     val packages: Set<String> = emptySet(),
     val icon: String? = null,
-    val perAppLimitsMinutes: Map<String, Int> = emptyMap()
+    val perAppLimitsMinutes: Map<String, Int> = emptyMap(),
+    val timeWindowEnabled: Boolean = false,
+    val allowedStartHour: Int = DEFAULT_ALLOWED_START_HOUR,
+    val allowedStartMinute: Int = DEFAULT_ALLOWED_START_MINUTE,
+    val allowedEndHour: Int = DEFAULT_ALLOWED_END_HOUR,
+    val allowedEndMinute: Int = DEFAULT_ALLOWED_END_MINUTE
 ) {
+    /**
+     * Formats the configured allowed daily window as `"HH:mm – HH:mm"`.
+     */
+    fun formatAllowedTimeWindow(): String = String.format(
+        Locale.US,
+        "%02d:%02d \u2013 %02d:%02d",
+        allowedStartHour.coerceIn(0, 23),
+        allowedStartMinute.coerceIn(0, 59),
+        allowedEndHour.coerceIn(0, 23),
+        allowedEndMinute.coerceIn(0, 59)
+    )
+
+    /**
+     * Evaluates whether [minutesOfDay] falls within the half-open `[start, end)` allowed window.
+     * Returns `true` when [timeWindowEnabled] is `false` or when start and end times are equal.
+     */
+    fun isWithinAllowedTimeWindow(minutesOfDay: Int): Boolean {
+        if (!timeWindowEnabled) return true
+        val startMin = allowedStartHour.coerceIn(0, 23) * 60 + allowedStartMinute.coerceIn(0, 59)
+        val endMin = allowedEndHour.coerceIn(0, 23) * 60 + allowedEndMinute.coerceIn(0, 59)
+        if (startMin == endMin) return true
+        val normalizedNow = ((minutesOfDay % 1440) + 1440) % 1440
+        return if (startMin < endMin) {
+            normalizedNow in startMin until endMin
+        } else {
+            normalizedNow >= startMin || normalizedNow < endMin
+        }
+    }
+
     fun toMap(): Map<String, Any?> = mapOf(
         "id" to id,
         "name" to name,
@@ -20,7 +55,12 @@ data class CategoryConfig(
         "packageNames" to packages.toList(),
         "icon" to icon,
         "iconName" to icon,
-        "perAppLimitsMinutes" to perAppLimitsMinutes
+        "perAppLimitsMinutes" to perAppLimitsMinutes,
+        "timeWindowEnabled" to timeWindowEnabled,
+        "allowedStartHour" to allowedStartHour.coerceIn(0, 23),
+        "allowedStartMinute" to allowedStartMinute.coerceIn(0, 59),
+        "allowedEndHour" to allowedEndHour.coerceIn(0, 23),
+        "allowedEndMinute" to allowedEndMinute.coerceIn(0, 59)
     )
 
     fun toJsonObject(): JSONObject = JSONObject().apply {
@@ -41,9 +81,19 @@ data class CategoryConfig(
         val perAppObj = JSONObject()
         perAppLimitsMinutes.forEach { (pkg, min) -> perAppObj.put(pkg, min) }
         put("perAppLimitsMinutes", perAppObj)
+        put("timeWindowEnabled", timeWindowEnabled)
+        put("allowedStartHour", allowedStartHour.coerceIn(0, 23))
+        put("allowedStartMinute", allowedStartMinute.coerceIn(0, 59))
+        put("allowedEndHour", allowedEndHour.coerceIn(0, 23))
+        put("allowedEndMinute", allowedEndMinute.coerceIn(0, 59))
     }
 
     companion object {
+        const val DEFAULT_ALLOWED_START_HOUR = 15
+        const val DEFAULT_ALLOWED_START_MINUTE = 0
+        const val DEFAULT_ALLOWED_END_HOUR = 19
+        const val DEFAULT_ALLOWED_END_MINUTE = 0
+
         fun fromMap(map: Map<String, Any?>): CategoryConfig {
             val id = (map["id"] as? String) ?: ""
             val name = (map["name"] as? String) ?: id
@@ -66,7 +116,46 @@ data class CategoryConfig(
                     perAppLimits[pkg] = min
                 }
             }
-            return CategoryConfig(id, name, dailyMinutes, packages, icon, perAppLimits)
+            val timeWindowEnabled = (map["timeWindowEnabled"] as? Boolean)
+                ?: map["timeWindowEnabled"]?.toString()?.toBooleanStrictOrNull()
+                ?: false
+            val allowedStartHour = parseClampedInt(
+                map["allowedStartHour"],
+                DEFAULT_ALLOWED_START_HOUR,
+                0,
+                23
+            )
+            val allowedStartMinute = parseClampedInt(
+                map["allowedStartMinute"],
+                DEFAULT_ALLOWED_START_MINUTE,
+                0,
+                59
+            )
+            val allowedEndHour = parseClampedInt(
+                map["allowedEndHour"],
+                DEFAULT_ALLOWED_END_HOUR,
+                0,
+                23
+            )
+            val allowedEndMinute = parseClampedInt(
+                map["allowedEndMinute"],
+                DEFAULT_ALLOWED_END_MINUTE,
+                0,
+                59
+            )
+            return CategoryConfig(
+                id = id,
+                name = name,
+                dailyMinutes = dailyMinutes,
+                packages = packages,
+                icon = icon,
+                perAppLimitsMinutes = perAppLimits,
+                timeWindowEnabled = timeWindowEnabled,
+                allowedStartHour = allowedStartHour,
+                allowedStartMinute = allowedStartMinute,
+                allowedEndHour = allowedEndHour,
+                allowedEndMinute = allowedEndMinute
+            )
         }
 
         fun fromJsonObject(json: JSONObject): CategoryConfig {
@@ -107,7 +196,42 @@ data class CategoryConfig(
                     }
                 }
             }
-            return CategoryConfig(id, name, dailyMinutes, pkgs, icon, perAppLimits)
+            val timeWindowEnabled = if (json.has("timeWindowEnabled") && !json.isNull("timeWindowEnabled")) {
+                json.optBoolean("timeWindowEnabled", false)
+            } else {
+                false
+            }
+            val allowedStartHour = optClampedInt(json, "allowedStartHour", DEFAULT_ALLOWED_START_HOUR, 0, 23)
+            val allowedStartMinute = optClampedInt(json, "allowedStartMinute", DEFAULT_ALLOWED_START_MINUTE, 0, 59)
+            val allowedEndHour = optClampedInt(json, "allowedEndHour", DEFAULT_ALLOWED_END_HOUR, 0, 23)
+            val allowedEndMinute = optClampedInt(json, "allowedEndMinute", DEFAULT_ALLOWED_END_MINUTE, 0, 59)
+            return CategoryConfig(
+                id = id,
+                name = name,
+                dailyMinutes = dailyMinutes,
+                packages = pkgs,
+                icon = icon,
+                perAppLimitsMinutes = perAppLimits,
+                timeWindowEnabled = timeWindowEnabled,
+                allowedStartHour = allowedStartHour,
+                allowedStartMinute = allowedStartMinute,
+                allowedEndHour = allowedEndHour,
+                allowedEndMinute = allowedEndMinute
+            )
+        }
+
+        private fun parseClampedInt(raw: Any?, defaultValue: Int, min: Int, max: Int): Int {
+            val parsed = (raw as? Number)?.toInt() ?: raw?.toString()?.toIntOrNull() ?: defaultValue
+            return parsed.coerceIn(min, max)
+        }
+
+        private fun optClampedInt(json: JSONObject, key: String, defaultValue: Int, min: Int, max: Int): Int {
+            val value = if (json.has(key) && !json.isNull(key)) {
+                json.optInt(key, defaultValue)
+            } else {
+                defaultValue
+            }
+            return value.coerceIn(min, max)
         }
     }
 }
@@ -249,6 +373,12 @@ sealed class AppInterceptionResult {
         val appLimitMinutes: Int,
         val message: String = formatAppLimitMessage(appName, appLimitMinutes)
     ) : AppInterceptionResult()
+    data class BlockedOutsideTimeWindow(
+        val categoryId: String,
+        val categoryName: String,
+        val allowedWindow: String,
+        val message: String = formatOutsideWindowMessage(categoryName, allowedWindow)
+    ) : AppInterceptionResult()
 
     companion object {
         fun formatBlacklistMessage(
@@ -269,6 +399,16 @@ sealed class AppInterceptionResult {
             String.format(template, appName, appLimitMinutes)
         } else {
             "Zeitlimit für '$appName' ($appLimitMinutes Min.) heute aufgebraucht"
+        }
+
+        fun formatOutsideWindowMessage(
+            categoryName: String,
+            allowedWindow: String,
+            template: String? = null
+        ): String = if (template != null) {
+            String.format(template, categoryName, allowedWindow)
+        } else {
+            "$categoryName ist nur von $allowedWindow erlaubt"
         }
     }
 }

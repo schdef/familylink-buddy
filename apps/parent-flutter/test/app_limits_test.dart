@@ -186,6 +186,122 @@ void main() {
       expect(rule.totalAllowedMinutes, 0);
       expect(rule.remainingMinutes, 0);
     });
+
+    test('Time window defaults, legacy JSON fallback, clamping, equality, and copyWith', () {
+      const defaults = AppCategoryRule(id: 'cat-def', name: 'Default');
+      expect(defaults.timeWindowEnabled, isFalse);
+      expect(defaults.allowedStartHour, 15);
+      expect(defaults.allowedStartMinute, 0);
+      expect(defaults.allowedEndHour, 19);
+      expect(defaults.allowedEndMinute, 0);
+      expect(defaults.allowedTimeWindowFormatted, '15:00 – 19:00');
+
+      // Legacy JSON without time window fields
+      final legacy = AppCategoryRule.fromJson({
+        'id': 'cat-leg',
+        'name': 'Legacy',
+        'dailyLimitMinutes': 45,
+      });
+      expect(legacy.timeWindowEnabled, isFalse);
+      expect(legacy.allowedStartHour, 15);
+      expect(legacy.allowedStartMinute, 0);
+      expect(legacy.allowedEndHour, 19);
+      expect(legacy.allowedEndMinute, 0);
+
+      // Out-of-bounds clamping
+      final clamped = AppCategoryRule.fromJson({
+        'id': 'cat-clamp',
+        'name': 'Clamped',
+        'timeWindowEnabled': true,
+        'allowedStartHour': -3,
+        'allowedStartMinute': 75,
+        'allowedEndHour': 30,
+        'allowedEndMinute': -1,
+      });
+      expect(clamped.timeWindowEnabled, isTrue);
+      expect(clamped.allowedStartHour, 0);
+      expect(clamped.allowedStartMinute, 59);
+      expect(clamped.allowedEndHour, 23);
+      expect(clamped.allowedEndMinute, 0);
+      expect(clamped.allowedTimeWindowFormatted, '00:59 – 23:00');
+
+      // Round-trip & equality
+      const configured = AppCategoryRule(
+        id: 'cat-win',
+        name: 'Spiele',
+        timeWindowEnabled: true,
+        allowedStartHour: 15,
+        allowedStartMinute: 30,
+        allowedEndHour: 19,
+        allowedEndMinute: 45,
+      );
+      final json = configured.toJson();
+      expect(json['timeWindowEnabled'], isTrue);
+      expect(json['allowedStartHour'], 15);
+      expect(json['allowedStartMinute'], 30);
+      expect(json['allowedEndHour'], 19);
+      expect(json['allowedEndMinute'], 45);
+
+      final restored = AppCategoryRule.fromJson(json);
+      expect(restored, equals(configured));
+      expect(restored.hashCode, equals(configured.hashCode));
+
+      final modified = configured.copyWith(allowedEndHour: 20);
+      expect(modified == configured, isFalse);
+      expect(modified.allowedTimeWindowFormatted, '15:30 – 20:45');
+    });
+
+    test('isWithinAllowedTimeWindow evaluates disabled, equal, same-day, and overnight half-open windows', () {
+      const disabled = AppCategoryRule(
+        id: 'c1',
+        name: 'Disabled',
+        timeWindowEnabled: false,
+        allowedStartHour: 15,
+        allowedEndHour: 19,
+      );
+      expect(disabled.isWithinAllowedTimeWindow(DateTime(2026, 5, 1, 3, 0)), isTrue);
+
+      const equalBounds = AppCategoryRule(
+        id: 'c2',
+        name: 'Equal',
+        timeWindowEnabled: true,
+        allowedStartHour: 15,
+        allowedStartMinute: 0,
+        allowedEndHour: 15,
+        allowedEndMinute: 0,
+      );
+      expect(equalBounds.isWithinAllowedTimeWindow(DateTime(2026, 5, 1, 10, 0)), isTrue);
+
+      const sameDay = AppCategoryRule(
+        id: 'c3',
+        name: 'SameDay',
+        timeWindowEnabled: true,
+        allowedStartHour: 15,
+        allowedStartMinute: 0,
+        allowedEndHour: 19,
+        allowedEndMinute: 0,
+      );
+      expect(sameDay.isWithinAllowedTimeWindow(DateTime(2026, 5, 1, 14, 59)), isFalse);
+      expect(sameDay.isWithinAllowedTimeWindow(DateTime(2026, 5, 1, 15, 0)), isTrue);
+      expect(sameDay.isWithinAllowedTimeWindow(DateTime(2026, 5, 1, 18, 59)), isTrue);
+      expect(sameDay.isWithinAllowedTimeWindow(DateTime(2026, 5, 1, 19, 0)), isFalse);
+
+      const overnight = AppCategoryRule(
+        id: 'c4',
+        name: 'Overnight',
+        timeWindowEnabled: true,
+        allowedStartHour: 18,
+        allowedStartMinute: 0,
+        allowedEndHour: 8,
+        allowedEndMinute: 0,
+      );
+      expect(overnight.isWithinAllowedTimeWindow(DateTime(2026, 5, 1, 17, 59)), isFalse);
+      expect(overnight.isWithinAllowedTimeWindow(DateTime(2026, 5, 1, 18, 0)), isTrue);
+      expect(overnight.isWithinAllowedTimeWindow(DateTime(2026, 5, 1, 23, 30)), isTrue);
+      expect(overnight.isWithinAllowedTimeWindow(DateTime(2026, 5, 2, 0, 0)), isTrue);
+      expect(overnight.isWithinAllowedTimeWindow(DateTime(2026, 5, 2, 7, 59)), isTrue);
+      expect(overnight.isWithinAllowedTimeWindow(DateTime(2026, 5, 2, 8, 0)), isFalse);
+    });
   });
 
   group('AppLimitsState Model Tests', () {
@@ -1444,6 +1560,145 @@ void main() {
       final saved = repo.state.categories.firstWhere((c) => c.name == 'Custom Pool');
       expect(saved.dailyLimitMinutes, 25);
       expect(saved.perAppLimitsMinutes['com.roblox.client'], 35);
+    });
+
+    testWidgets('Category editor configures allowed time window, blocks equal start/end, saves payload, and renders card badges', (tester) async {
+      tester.view.physicalSize = const Size(412, 892);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      Map<String, dynamic>? savedPayload;
+      final mockClient = MockClient((req) async {
+        if (req.url.path == '/set_app_rules') {
+          savedPayload = jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response('{"status":"ok"}', 200);
+        }
+        return http.Response('{}', 200);
+      });
+
+      final now = DateTime.now();
+      final outsideStartHour = (now.hour + 2) % 24;
+      final outsideEndHour = (now.hour + 3) % 24;
+
+      final repo = AppLimitsRepository(httpClient: mockClient);
+      repo.state = AppLimitsState(
+        installedApps: const [
+          InstalledAppInfo(packageName: 'com.roblox.client', appName: 'Roblox'),
+        ],
+        categories: [
+          AppCategoryRule(
+            id: 'cat-existing-outside',
+            name: 'Bestehende Gruppe',
+            packageNames: const ['com.roblox.client'],
+            dailyLimitMinutes: 60,
+            timeWindowEnabled: true,
+            allowedStartHour: outsideStartHour,
+            allowedStartMinute: 0,
+            allowedEndHour: outsideEndHour,
+            allowedEndMinute: 0,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        buildTestScreen(appLimitsRepo: repo, localIpAddress: '192.168.1.100'),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('tab_categories')));
+      await tester.pumpAndSettle();
+
+      // Existing category outside current window shows both time window & outside-window badges
+      final expectedWindow =
+          '${outsideStartHour.toString().padLeft(2, '0')}:00 – ${outsideEndHour.toString().padLeft(2, '0')}:00';
+      expect(find.byKey(const ValueKey('badge_time_window_cat-existing-outside')), findsOneWidget);
+      expect(find.text('🕒 $expectedWindow'), findsOneWidget);
+      expect(find.byKey(const ValueKey('badge_outside_window_cat-existing-outside')), findsOneWidget);
+      expect(find.text('Außerhalb der Spielzeit'), findsOneWidget);
+
+      // Edit existing category and set start == end via time picker to test equal validation
+      await tester.tap(find.byKey(const ValueKey('btn_edit_category_cat-existing-outside')));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const ValueKey('btn_category_start_time')));
+      await tester.tap(find.byKey(const ValueKey('btn_category_start_time')));
+      await tester.pumpAndSettle();
+
+      // Switch to keyboard input mode in TimePicker to enter matching end time
+      final keyboardModeBtn = find.byIcon(Icons.keyboard_outlined);
+      expect(keyboardModeBtn, findsOneWidget);
+      await tester.tap(keyboardModeBtn);
+      await tester.pumpAndSettle();
+      final timeFields = find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byType(TextFormField),
+      );
+      expect(timeFields, findsNWidgets(2));
+      await tester.enterText(
+        timeFields.at(0),
+        outsideEndHour.toString().padLeft(2, '0'),
+      );
+      await tester.enterText(timeFields.at(1), '00');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Übernehmen'));
+      await tester.pumpAndSettle();
+
+      // Saving with start == end must show validation error and keep modal open
+      await tester.tap(find.byKey(const ValueKey('btn_save_category')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('error_category_time_window')),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Start- und Endzeit dürfen nicht gleich sein.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('btn_save_category')), findsOneWidget);
+
+      // Now create a fresh category with switch_category_time_window (defaults 15:00 - 19:00)
+      await tester.tap(find.text('Abbrechen'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('btn_new_category')));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('input_category_name')),
+        'Abendspiele',
+      );
+      await tester.pumpAndSettle();
+
+      final toggleSwitch = find.byKey(const ValueKey('switch_category_time_window'));
+      await tester.ensureVisible(toggleSwitch);
+      await tester.tap(toggleSwitch);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('btn_category_start_time')), findsOneWidget);
+      expect(find.byKey(const ValueKey('btn_category_end_time')), findsOneWidget);
+      expect(find.text('15:00 Uhr'), findsOneWidget);
+      expect(find.text('19:00 Uhr'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('btn_save_category')));
+      await tester.pumpAndSettle();
+
+      final saved = repo.state.categories.firstWhere((c) => c.name == 'Abendspiele');
+      expect(saved.timeWindowEnabled, isTrue);
+      expect(saved.allowedStartHour, 15);
+      expect(saved.allowedStartMinute, 0);
+      expect(saved.allowedEndHour, 19);
+      expect(saved.allowedEndMinute, 0);
+      expect(saved.allowedTimeWindowFormatted, '15:00 – 19:00');
+      expect(find.byKey(ValueKey('badge_time_window_${saved.id}')), findsOneWidget);
+      expect(find.text('🕒 15:00 – 19:00'), findsOneWidget);
+
+      final catsPayload = savedPayload?['categories'] as List<dynamic>;
+      final savedJson = catsPayload
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .firstWhere((c) => c['name'] == 'Abendspiele');
+      expect(savedJson['timeWindowEnabled'], isTrue);
+      expect(savedJson['allowedStartHour'], 15);
+      expect(savedJson['allowedEndHour'], 19);
     });
   });
 }

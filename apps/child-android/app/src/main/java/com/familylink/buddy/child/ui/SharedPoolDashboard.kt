@@ -187,7 +187,9 @@ fun SharedPoolPieChartCard(
     effectiveTotalMinutes: Int,
     remainingMinutes: Int,
     slices: List<SharedPoolSlice>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    allowedTimeWindow: String? = null,
+    isOutsideAllowedTimeWindow: Boolean = false
 ) {
     val safeEffective = effectiveTotalMinutes.coerceAtLeast(0)
     val safeRemaining = remainingMinutes.coerceAtLeast(0)
@@ -363,6 +365,37 @@ fun SharedPoolPieChartCard(
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
+            }
+
+            if (!allowedTimeWindow.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                val pillBg = if (isOutsideAllowedTimeWindow) {
+                    Color(0xFFF59E0B).copy(alpha = 0.18f)
+                } else {
+                    Color(0xFF45A29E).copy(alpha = 0.18f)
+                }
+                val pillTextColor = if (isOutsideAllowedTimeWindow) {
+                    Color(0xFFFBBF24)
+                } else {
+                    Color(0xFF66FCF1)
+                }
+                val windowLabel = if (isOutsideAllowedTimeWindow) {
+                    stringResource(R.string.chart_outside_window, allowedTimeWindow)
+                } else {
+                    stringResource(R.string.chart_allowed_window, allowedTimeWindow)
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = pillBg
+                ) {
+                    Text(
+                        text = windowLabel,
+                        fontSize = 12.sp,
+                        color = pillTextColor,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(14.dp))

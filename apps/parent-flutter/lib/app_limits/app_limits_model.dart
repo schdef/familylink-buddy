@@ -121,6 +121,11 @@ class AppCategoryRule {
   final Map<String, int> perAppLimitsMinutes;
   final String? iconName;
   final int? colorHex;
+  final bool timeWindowEnabled;
+  final int allowedStartHour;
+  final int allowedStartMinute;
+  final int allowedEndHour;
+  final int allowedEndMinute;
 
   const AppCategoryRule({
     required this.id,
@@ -132,6 +137,11 @@ class AppCategoryRule {
     this.perAppLimitsMinutes = const {},
     this.iconName,
     this.colorHex,
+    this.timeWindowEnabled = false,
+    this.allowedStartHour = 15,
+    this.allowedStartMinute = 0,
+    this.allowedEndHour = 19,
+    this.allowedEndMinute = 0,
   });
 
   int get totalAllowedMinutes =>
@@ -195,6 +205,33 @@ class AppCategoryRule {
     return (strings ?? AppStrings.current).formatMinutes(minutes);
   }
 
+  /// Formatted daily time window string, e.g. `15:00 – 19:00`.
+  String get allowedTimeWindowFormatted {
+    final sH = allowedStartHour.clamp(0, 23).toString().padLeft(2, '0');
+    final sM = allowedStartMinute.clamp(0, 59).toString().padLeft(2, '0');
+    final eH = allowedEndHour.clamp(0, 23).toString().padLeft(2, '0');
+    final eM = allowedEndMinute.clamp(0, 59).toString().padLeft(2, '0');
+    return '$sH:$sM – $eH:$eM';
+  }
+
+  /// Half-open `[start, end)` check supporting both same-day and overnight windows.
+  /// Returns `true` when [timeWindowEnabled] is `false` or `start == end`.
+  bool isWithinAllowedTimeWindow([DateTime? now]) {
+    if (!timeWindowEnabled) return true;
+    final startMin =
+        allowedStartHour.clamp(0, 23) * 60 + allowedStartMinute.clamp(0, 59);
+    final endMin =
+        allowedEndHour.clamp(0, 23) * 60 + allowedEndMinute.clamp(0, 59);
+    if (startMin == endMin) return true;
+
+    final current = now ?? DateTime.now();
+    final nowMin = current.hour * 60 + current.minute;
+    if (startMin < endMin) {
+      return nowMin >= startMin && nowMin < endMin;
+    }
+    return nowMin >= startMin || nowMin < endMin;
+  }
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
@@ -208,7 +245,33 @@ class AppCategoryRule {
         if (iconName != null) 'iconName': iconName,
         if (iconName != null) 'icon': iconName,
         if (colorHex != null) 'colorHex': colorHex,
+        'timeWindowEnabled': timeWindowEnabled,
+        'allowedStartHour': allowedStartHour,
+        'allowedStartMinute': allowedStartMinute,
+        'allowedEndHour': allowedEndHour,
+        'allowedEndMinute': allowedEndMinute,
       };
+
+  static bool _parseBool(dynamic value, bool fallback) {
+    if (value is bool) return value;
+    if (value is num) return value != 0;
+    if (value is String) {
+      final lower = value.toLowerCase().trim();
+      if (lower == 'true' || lower == '1') return true;
+      if (lower == 'false' || lower == '0') return false;
+    }
+    return fallback;
+  }
+
+  static int _parseClampedInt(dynamic value, int fallback, int min, int max) {
+    int? parsed;
+    if (value is num) {
+      parsed = value.toInt();
+    } else if (value != null) {
+      parsed = int.tryParse(value.toString());
+    }
+    return (parsed ?? fallback).clamp(min, max);
+  }
 
   factory AppCategoryRule.fromJson(Map<String, dynamic> json) {
     final rawPerApp = json['perAppLimitsMinutes'];
@@ -240,6 +303,11 @@ class AppCategoryRule {
       perAppLimitsMinutes: perAppLimits,
       iconName: (json['iconName'] ?? json['icon']) as String?,
       colorHex: (json['colorHex'] as num?)?.toInt(),
+      timeWindowEnabled: _parseBool(json['timeWindowEnabled'], false),
+      allowedStartHour: _parseClampedInt(json['allowedStartHour'], 15, 0, 23),
+      allowedStartMinute: _parseClampedInt(json['allowedStartMinute'], 0, 0, 59),
+      allowedEndHour: _parseClampedInt(json['allowedEndHour'], 19, 0, 23),
+      allowedEndMinute: _parseClampedInt(json['allowedEndMinute'], 0, 0, 59),
     );
   }
 
@@ -253,6 +321,11 @@ class AppCategoryRule {
     Map<String, int>? perAppLimitsMinutes,
     String? iconName,
     int? colorHex,
+    bool? timeWindowEnabled,
+    int? allowedStartHour,
+    int? allowedStartMinute,
+    int? allowedEndHour,
+    int? allowedEndMinute,
   }) {
     return AppCategoryRule(
       id: id ?? this.id,
@@ -264,6 +337,11 @@ class AppCategoryRule {
       perAppLimitsMinutes: perAppLimitsMinutes ?? this.perAppLimitsMinutes,
       iconName: iconName ?? this.iconName,
       colorHex: colorHex ?? this.colorHex,
+      timeWindowEnabled: timeWindowEnabled ?? this.timeWindowEnabled,
+      allowedStartHour: allowedStartHour ?? this.allowedStartHour,
+      allowedStartMinute: allowedStartMinute ?? this.allowedStartMinute,
+      allowedEndHour: allowedEndHour ?? this.allowedEndHour,
+      allowedEndMinute: allowedEndMinute ?? this.allowedEndMinute,
     );
   }
 
@@ -280,7 +358,12 @@ class AppCategoryRule {
           usedMinutes == other.usedMinutes &&
           mapEquals(perAppLimitsMinutes, other.perAppLimitsMinutes) &&
           iconName == other.iconName &&
-          colorHex == other.colorHex;
+          colorHex == other.colorHex &&
+          timeWindowEnabled == other.timeWindowEnabled &&
+          allowedStartHour == other.allowedStartHour &&
+          allowedStartMinute == other.allowedStartMinute &&
+          allowedEndHour == other.allowedEndHour &&
+          allowedEndMinute == other.allowedEndMinute;
 
   @override
   int get hashCode =>
@@ -294,11 +377,16 @@ class AppCategoryRule {
         perAppLimitsMinutes.entries.map((e) => Object.hash(e.key, e.value)),
       ) ^
       (iconName?.hashCode ?? 0) ^
-      (colorHex?.hashCode ?? 0);
+      (colorHex?.hashCode ?? 0) ^
+      timeWindowEnabled.hashCode ^
+      allowedStartHour.hashCode ^
+      allowedStartMinute.hashCode ^
+      allowedEndHour.hashCode ^
+      allowedEndMinute.hashCode;
 
   @override
   String toString() =>
-      'AppCategoryRule(id: $id, name: $name, limit: $dailyLimitMinutes, used: $usedMinutes, bonus: $bonusMinutes, apps: ${packageNames.length}, perAppLimits: ${perAppLimitsMinutes.length})';
+      'AppCategoryRule(id: $id, name: $name, limit: $dailyLimitMinutes, used: $usedMinutes, bonus: $bonusMinutes, apps: ${packageNames.length}, perAppLimits: ${perAppLimitsMinutes.length}, timeWindowEnabled: $timeWindowEnabled, window: $allowedTimeWindowFormatted)';
 }
 
 @immutable

@@ -33,6 +33,8 @@ class VolumeState {
   final String? sharedPoolCategoryName;
   final int? sharedPoolRemainingMinutes;
   final int? sharedPoolTotalMinutes;
+  final String? sharedPoolTimeWindow;
+  final bool sharedPoolOutsideWindow;
   final DateTime? timestamp;
 
   const VolumeState({
@@ -60,6 +62,8 @@ class VolumeState {
     this.sharedPoolCategoryName,
     this.sharedPoolRemainingMinutes,
     this.sharedPoolTotalMinutes,
+    this.sharedPoolTimeWindow,
+    this.sharedPoolOutsideWindow = false,
     this.timestamp,
   });
 
@@ -112,6 +116,8 @@ class VolumeState {
       sharedPoolRemainingMinutes:
           _parseNullableInt(json['sharedPoolRemainingMinutes']),
       sharedPoolTotalMinutes: _parseNullableInt(json['sharedPoolTotalMinutes']),
+      sharedPoolTimeWindow: _normalizeString(json['sharedPoolTimeWindow']),
+      sharedPoolOutsideWindow: json['sharedPoolOutsideWindow'] == true,
       timestamp: json['timestamp'] != null
           ? DateTime.fromMillisecondsSinceEpoch(_parseInt(json['timestamp']))
           : null,
@@ -143,6 +149,8 @@ class VolumeState {
     String? sharedPoolCategoryName,
     int? sharedPoolRemainingMinutes,
     int? sharedPoolTotalMinutes,
+    String? sharedPoolTimeWindow,
+    bool? sharedPoolOutsideWindow,
     DateTime? timestamp,
   }) {
     return VolumeState(
@@ -175,6 +183,10 @@ class VolumeState {
           sharedPoolRemainingMinutes ?? this.sharedPoolRemainingMinutes,
       sharedPoolTotalMinutes:
           sharedPoolTotalMinutes ?? this.sharedPoolTotalMinutes,
+      sharedPoolTimeWindow:
+          sharedPoolTimeWindow ?? this.sharedPoolTimeWindow,
+      sharedPoolOutsideWindow:
+          sharedPoolOutsideWindow ?? this.sharedPoolOutsideWindow,
       timestamp: timestamp ?? this.timestamp,
     );
   }
@@ -208,7 +220,9 @@ class VolumeState {
         listEquals(other.alarmDays, alarmDays) &&
         other.sharedPoolCategoryName == sharedPoolCategoryName &&
         other.sharedPoolRemainingMinutes == sharedPoolRemainingMinutes &&
-        other.sharedPoolTotalMinutes == sharedPoolTotalMinutes;
+        other.sharedPoolTotalMinutes == sharedPoolTotalMinutes &&
+        other.sharedPoolTimeWindow == sharedPoolTimeWindow &&
+        other.sharedPoolOutsideWindow == sharedPoolOutsideWindow;
   }
 
   @override
@@ -237,6 +251,8 @@ class VolumeState {
         sharedPoolCategoryName,
         sharedPoolRemainingMinutes,
         sharedPoolTotalMinutes,
+        sharedPoolTimeWindow,
+        sharedPoolOutsideWindow,
       ]);
 }
 
