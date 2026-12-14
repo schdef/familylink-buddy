@@ -831,6 +831,59 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
     }
 
     /**
+     * Inserts a [FamilyChatMessage] using the child's authoritative monotonic DB clock so
+     * cross-device clock skew never suppresses unread counts or notifications.
+     * Existing message IDs preserve their original timestamp for idempotent retries.
+     */
+    fun insertFamilyMessageMonotonic(
+        message: FamilyChatMessage,
+        serverNowMs: Long = System.currentTimeMillis()
+    ): FamilyChatMessage {
+        val stored = synchronized(lock) {
+            val existing = getFamilyMessageByIdLocked(message.id)
+            val effectiveTs = existing?.timestamp ?: maxOf(
+                serverNowMs.coerceAtLeast(1L),
+                getLatestFamilyMessageTimestampLocked() + 1L
+            )
+            val normalized = message.copy(timestamp = effectiveTs)
+            persistFamilyMessageLocked(normalized)
+            normalized
+        }
+        _familyMessagesUpdatedFlow.tryEmit(Unit)
+        return stored
+    }
+
+    /**
+     * Returns the maximum timestamp across all stored family chat messages, or 0L if empty.
+     */
+    fun getLatestFamilyMessageTimestamp(): Long {
+        return synchronized(lock) {
+            getLatestFamilyMessageTimestampLocked()
+        }
+    }
+
+    private fun getLatestFamilyMessageTimestampLocked(): Long {
+        val helper = openHelper
+        if (helper == null) {
+            return memoryFamilyMessages.values.maxOfOrNull { it.timestamp } ?: 0L
+        }
+        var cursor: Cursor? = null
+        return try {
+            val db = helper.readableDatabase
+            cursor = db.rawQuery(
+                "SELECT COALESCE(MAX($COLUMN_FAMILY_TIMESTAMP), 0) FROM $TABLE_FAMILY_MESSAGES",
+                null
+            )
+            if (cursor != null && cursor.moveToFirst()) cursor.getLong(0) else 0L
+        } catch (e: Exception) {
+            Log.e(TAG, "Error querying max family message timestamp: ${e.message}", e)
+            memoryFamilyMessages.values.maxOfOrNull { it.timestamp } ?: 0L
+        } finally {
+            cursor?.close()
+        }
+    }
+
+    /**
      * Edits an existing text [FamilyChatMessage] when [requester] matches its original sender,
      * returning a typed [FamilyMessageEditOutcome] so callers can distinguish error causes.
      */

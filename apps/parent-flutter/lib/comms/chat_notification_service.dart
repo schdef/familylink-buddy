@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import '../l10n/app_strings.dart';
+import '../pairing/pairing_repository.dart';
 
 /// Manages local Android chat notifications and deep-link navigation into [CommsScreen].
 class ChatNotificationService {
@@ -17,6 +19,7 @@ class ChatNotificationService {
   bool _allowChannelForTesting;
   bool _handlerRegistered = false;
   bool _permissionRequested = false;
+  bool _backgroundMonitoringEnabled = true;
   String? _activeChatDeviceId;
   final Map<String, String> _lastNotifiedMessageIdByDevice = {};
   final Map<String, int> _lastNotifiedTimestampByDevice = {};
@@ -95,6 +98,116 @@ class ChatNotificationService {
     }
   }
 
+  /// Returns whether Android WLAN background chat monitoring is enabled (default `true`).
+  Future<bool> isBackgroundMonitoringEnabled() async {
+    if (!_canUseMethodChannel) return _backgroundMonitoringEnabled;
+    await initialize();
+    try {
+      final enabled =
+          await _channel.invokeMethod<bool>('isBackgroundMonitoringEnabled');
+      if (enabled != null) {
+        _backgroundMonitoringEnabled = enabled;
+      }
+      return _backgroundMonitoringEnabled;
+    } on MissingPluginException {
+      return _backgroundMonitoringEnabled;
+    } on PlatformException {
+      return _backgroundMonitoringEnabled;
+    } catch (_) {
+      return _backgroundMonitoringEnabled;
+    }
+  }
+
+  /// Enables or disables the Android WLAN background chat monitor service.
+  Future<bool> setBackgroundMonitoringEnabled(bool enabled) async {
+    _backgroundMonitoringEnabled = enabled;
+    if (!_canUseMethodChannel) return false;
+    await initialize();
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'setBackgroundMonitoringEnabled',
+        {'enabled': enabled},
+      );
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Syncs the list of paired child devices with the native WLAN background monitor service.
+  Future<void> syncMonitoredDevices(List<PairedDevice> devices) async {
+    if (!_canUseMethodChannel) return;
+    await initialize();
+    final payload = devices
+        .map((d) {
+          final ip = (d.localIpAddress != null && d.localIpAddress!.isNotEmpty)
+              ? d.localIpAddress!
+              : (d.token == 'emulator' ? '10.0.2.2' : '');
+          return {
+            'id': d.id,
+            'name': d.name,
+            'ip': ip,
+            'port': d.port,
+            'token': d.token,
+          };
+        })
+        .where((m) =>
+            (m['id'] as String).isNotEmpty &&
+            (m['token'] as String).isNotEmpty &&
+            (m['ip'] as String).isNotEmpty)
+        .toList();
+    try {
+      await _channel.invokeMethod<bool>(
+        'syncMonitoredDevices',
+        {'devicesJson': jsonEncode(payload)},
+      );
+    } on MissingPluginException {
+      // Ignore in unit tests or unsupported platforms.
+    } on PlatformException {
+      // Ignore.
+    } catch (_) {}
+  }
+
+  /// Records a message as already notified/seen in both Dart and native persistent prefs.
+  Future<void> markMessageNotified({
+    required String deviceId,
+    required String messageId,
+    int timestamp = 0,
+  }) async {
+    final normalizedDeviceId = deviceId.trim();
+    if (normalizedDeviceId.isEmpty) return;
+    final trimmedMsgId = messageId.trim();
+    if (trimmedMsgId.isNotEmpty) {
+      _lastNotifiedMessageIdByDevice[normalizedDeviceId] = trimmedMsgId;
+    }
+    if (timestamp > 0) {
+      final existingTs = _lastNotifiedTimestampByDevice[normalizedDeviceId] ?? 0;
+      if (timestamp > existingTs) {
+        _lastNotifiedTimestampByDevice[normalizedDeviceId] = timestamp;
+      }
+    }
+    if (!_canUseMethodChannel) return;
+    await initialize();
+    try {
+      await _channel.invokeMethod<bool>(
+        'markMessageNotified',
+        {
+          'deviceId': normalizedDeviceId,
+          'messageId': trimmedMsgId,
+          'timestamp': timestamp,
+        },
+      );
+    } on MissingPluginException {
+      // Ignore.
+    } on PlatformException {
+      // Ignore.
+    } catch (_) {}
+  }
+
   /// Posts a local notification if the chat is not actively open and the message was not already notified.
   Future<bool> showIncomingChatNotification({
     required String deviceId,
@@ -132,6 +245,7 @@ class ChatNotificationService {
           'messageId': trimmedMsgId,
           'senderLabel': senderLabel,
           'bodyText': bodyText,
+          'timestamp': timestamp,
         },
       );
       if (posted == true) {
@@ -230,6 +344,7 @@ class ChatNotificationService {
     _activeChatDeviceId = null;
     _permissionRequested = false;
     _handlerRegistered = false;
+    _backgroundMonitoringEnabled = true;
     _lastNotifiedMessageIdByDevice.clear();
     _lastNotifiedTimestampByDevice.clear();
   }

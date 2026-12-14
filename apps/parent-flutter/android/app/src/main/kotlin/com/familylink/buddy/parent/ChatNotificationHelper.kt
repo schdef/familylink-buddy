@@ -2,20 +2,12 @@ package com.familylink.buddy.parent
 
 import android.Manifest
 import android.app.Activity
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
-import android.media.RingtoneManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.core.app.ActivityCompat
-import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
@@ -25,8 +17,8 @@ class ChatNotificationHelper(
 ) {
     companion object {
         const val CHANNEL_NAME = "com.familylink.buddy.parent/notifications"
-        const val FAMILY_CHAT_CHANNEL_ID = "family_chat_parent"
-        const val EXTRA_OPEN_CHAT_DEVICE_ID = "extra_open_chat_device_id"
+        const val FAMILY_CHAT_CHANNEL_ID = ChatNotificationManager.FAMILY_CHAT_CHANNEL_ID
+        const val EXTRA_OPEN_CHAT_DEVICE_ID = ChatNotificationManager.EXTRA_OPEN_CHAT_DEVICE_ID
         private const val REQUEST_CODE_POST_NOTIFICATIONS = 2002
     }
 
@@ -43,23 +35,53 @@ class ChatNotificationHelper(
                 val messageId = call.argument<String>("messageId")?.trim().orEmpty()
                 val senderLabel = call.argument<String>("senderLabel")?.trim().orEmpty()
                 val bodyText = call.argument<String>("bodyText")?.trim().orEmpty()
-                val posted = showIncomingChatNotification(
+                val timestamp = call.argument<Number>("timestamp")?.toLong() ?: 0L
+                val posted = ChatNotificationManager.showIncomingChatNotification(
+                    context = activity,
                     deviceId = deviceId,
                     deviceName = deviceName,
                     messageId = messageId,
                     senderLabel = senderLabel,
-                    bodyText = bodyText
+                    bodyText = bodyText,
+                    timestamp = timestamp
                 )
                 result.success(posted)
             }
             "cancelChatNotifications" -> {
                 val deviceId = call.argument<String>("deviceId")?.trim()
-                cancelChatNotifications(deviceId)
+                ChatNotificationManager.cancelChatNotifications(activity, deviceId)
                 result.success(true)
             }
             "consumePendingOpenChatDeviceId" -> {
                 val pending = consumePendingOpenChatDeviceId()
                 result.success(pending)
+            }
+            "setBackgroundMonitoringEnabled" -> {
+                val enabled = call.argument<Boolean>("enabled") ?: true
+                ChatNotificationManager.setBackgroundMonitoringEnabled(activity, enabled)
+                ChatNotificationManager.syncServiceState(activity)
+                result.success(true)
+            }
+            "isBackgroundMonitoringEnabled" -> {
+                result.success(ChatNotificationManager.isBackgroundMonitoringEnabled(activity))
+            }
+            "syncMonitoredDevices" -> {
+                val devicesJson = call.argument<String>("devicesJson") ?: "[]"
+                ChatNotificationManager.saveMonitoredDevicesJson(activity, devicesJson)
+                ChatNotificationManager.syncServiceState(activity)
+                result.success(true)
+            }
+            "markMessageNotified" -> {
+                val deviceId = call.argument<String>("deviceId")?.trim().orEmpty()
+                val messageId = call.argument<String>("messageId")?.trim().orEmpty()
+                val timestamp = call.argument<Number>("timestamp")?.toLong() ?: 0L
+                ChatNotificationManager.markMessageNotified(
+                    context = activity,
+                    deviceId = deviceId,
+                    messageId = messageId,
+                    timestamp = timestamp
+                )
+                result.success(true)
             }
             else -> result.notImplemented()
         }
@@ -92,23 +114,17 @@ class ChatNotificationHelper(
         return pending
     }
 
-    private fun hasNotificationPermission(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            return true
-        }
-        return ContextCompat.checkSelfPermission(
-            activity,
-            Manifest.permission.POST_NOTIFICATIONS
-        ) == PackageManager.PERMISSION_GRANTED
-    }
-
     private fun requestNotificationPermission(result: MethodChannel.Result) {
-        if (hasNotificationPermission()) {
+        if (ChatNotificationManager.hasNotificationPermission(activity)) {
             result.success(true)
             return
         }
         if (pendingPermissionResult != null) {
             result.success(false)
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            result.success(true)
             return
         }
         pendingPermissionResult = result
@@ -129,85 +145,6 @@ class ChatNotificationHelper(
         pendingPermissionResult?.success(granted)
         pendingPermissionResult = null
         return true
-    }
-
-    private fun ensureNotificationChannel(manager: NotificationManager, deviceName: String) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-        val audioAttrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
-        val channelName = activity.getString(R.string.family_chat_channel_name)
-        val notifChannel = NotificationChannel(
-            FAMILY_CHAT_CHANNEL_ID,
-            channelName,
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = activity.getString(R.string.family_chat_channel_desc)
-            setSound(soundUri, audioAttrs)
-            enableVibration(true)
-        }
-        manager.createNotificationChannel(notifChannel)
-    }
-
-    private fun showIncomingChatNotification(
-        deviceId: String,
-        deviceName: String,
-        @Suppress("UNUSED_PARAMETER") messageId: String,
-        senderLabel: String,
-        bodyText: String
-    ): Boolean {
-        if (!hasNotificationPermission()) {
-            return false
-        }
-        val manager = activity.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            ?: return false
-
-        ensureNotificationChannel(manager, deviceName)
-
-        val notificationId = if (deviceId.isNotEmpty()) deviceId.hashCode() else 7001
-        val openIntent = Intent(activity, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_OPEN_CHAT_DEVICE_ID, deviceId)
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            activity,
-            notificationId,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val title = when {
-            senderLabel.isNotEmpty() -> senderLabel
-            deviceName.isNotEmpty() -> deviceName
-            else -> activity.getString(R.string.family_chat_fallback_title)
-        }
-        val text = bodyText.ifEmpty { title }
-
-        val notification = NotificationCompat.Builder(activity, FAMILY_CHAT_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.sym_action_chat)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .build()
-
-        manager.notify(notificationId, notification)
-        return true
-    }
-
-    private fun cancelChatNotifications(deviceId: String?) {
-        val manager = activity.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            ?: return
-        if (!deviceId.isNullOrEmpty()) {
-            manager.cancel(deviceId.hashCode())
-        } else {
-            manager.cancelAll()
-        }
     }
 
     fun destroy() {

@@ -26,6 +26,13 @@ class VolumeState {
   final String? latestChildChatText;
   final int latestChildChatTimestamp;
   final int latestChildChatDurationMs;
+  final bool alarmEnabled;
+  final int? alarmHour;
+  final int? alarmMinute;
+  final List<int> alarmDays;
+  final String? sharedPoolCategoryName;
+  final int? sharedPoolRemainingMinutes;
+  final int? sharedPoolTotalMinutes;
   final DateTime? timestamp;
 
   const VolumeState({
@@ -46,6 +53,13 @@ class VolumeState {
     this.latestChildChatText,
     this.latestChildChatTimestamp = 0,
     this.latestChildChatDurationMs = 0,
+    this.alarmEnabled = false,
+    this.alarmHour,
+    this.alarmMinute,
+    this.alarmDays = const [],
+    this.sharedPoolCategoryName,
+    this.sharedPoolRemainingMinutes,
+    this.sharedPoolTotalMinutes,
     this.timestamp,
   });
 
@@ -58,6 +72,17 @@ class VolumeState {
   static int _parseInt(dynamic value, {int fallback = 0}) {
     if (value is num) return value.toInt();
     return int.tryParse(value?.toString() ?? '') ?? fallback;
+  }
+
+  static int? _parseNullableInt(dynamic value) {
+    if (value == null) return null;
+    if (value is num) return value.toInt();
+    return int.tryParse(value.toString());
+  }
+
+  static List<int> _parseIntList(dynamic value) {
+    if (value is! List) return const [];
+    return value.map(_parseNullableInt).whereType<int>().toList(growable: false);
   }
 
   factory VolumeState.fromJson(Map<String, dynamic> json) {
@@ -79,6 +104,14 @@ class VolumeState {
       latestChildChatText: _normalizeString(json['latestChildChatText']),
       latestChildChatTimestamp: _parseInt(json['latestChildChatTimestamp']),
       latestChildChatDurationMs: _parseInt(json['latestChildChatDurationMs']),
+      alarmEnabled: json['alarmEnabled'] as bool? ?? false,
+      alarmHour: _parseNullableInt(json['alarmHour']),
+      alarmMinute: _parseNullableInt(json['alarmMinute']),
+      alarmDays: _parseIntList(json['alarmDays']),
+      sharedPoolCategoryName: _normalizeString(json['sharedPoolCategoryName']),
+      sharedPoolRemainingMinutes:
+          _parseNullableInt(json['sharedPoolRemainingMinutes']),
+      sharedPoolTotalMinutes: _parseNullableInt(json['sharedPoolTotalMinutes']),
       timestamp: json['timestamp'] != null
           ? DateTime.fromMillisecondsSinceEpoch(_parseInt(json['timestamp']))
           : null,
@@ -103,6 +136,13 @@ class VolumeState {
     String? latestChildChatText,
     int? latestChildChatTimestamp,
     int? latestChildChatDurationMs,
+    bool? alarmEnabled,
+    int? alarmHour,
+    int? alarmMinute,
+    List<int>? alarmDays,
+    String? sharedPoolCategoryName,
+    int? sharedPoolRemainingMinutes,
+    int? sharedPoolTotalMinutes,
     DateTime? timestamp,
   }) {
     return VolumeState(
@@ -125,6 +165,16 @@ class VolumeState {
           latestChildChatTimestamp ?? this.latestChildChatTimestamp,
       latestChildChatDurationMs:
           latestChildChatDurationMs ?? this.latestChildChatDurationMs,
+      alarmEnabled: alarmEnabled ?? this.alarmEnabled,
+      alarmHour: alarmHour ?? this.alarmHour,
+      alarmMinute: alarmMinute ?? this.alarmMinute,
+      alarmDays: alarmDays ?? this.alarmDays,
+      sharedPoolCategoryName:
+          sharedPoolCategoryName ?? this.sharedPoolCategoryName,
+      sharedPoolRemainingMinutes:
+          sharedPoolRemainingMinutes ?? this.sharedPoolRemainingMinutes,
+      sharedPoolTotalMinutes:
+          sharedPoolTotalMinutes ?? this.sharedPoolTotalMinutes,
       timestamp: timestamp ?? this.timestamp,
     );
   }
@@ -151,11 +201,18 @@ class VolumeState {
         other.latestChildChatType == latestChildChatType &&
         other.latestChildChatText == latestChildChatText &&
         other.latestChildChatTimestamp == latestChildChatTimestamp &&
-        other.latestChildChatDurationMs == latestChildChatDurationMs;
+        other.latestChildChatDurationMs == latestChildChatDurationMs &&
+        other.alarmEnabled == alarmEnabled &&
+        other.alarmHour == alarmHour &&
+        other.alarmMinute == alarmMinute &&
+        listEquals(other.alarmDays, alarmDays) &&
+        other.sharedPoolCategoryName == sharedPoolCategoryName &&
+        other.sharedPoolRemainingMinutes == sharedPoolRemainingMinutes &&
+        other.sharedPoolTotalMinutes == sharedPoolTotalMinutes;
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
         mediaVolume,
         ringtoneVolume,
         alarmVolume,
@@ -173,7 +230,14 @@ class VolumeState {
         latestChildChatText,
         latestChildChatTimestamp,
         latestChildChatDurationMs,
-      );
+        alarmEnabled,
+        alarmHour,
+        alarmMinute,
+        Object.hashAll(alarmDays),
+        sharedPoolCategoryName,
+        sharedPoolRemainingMinutes,
+        sharedPoolTotalMinutes,
+      ]);
 }
 
 class VolumeRepository extends ChangeNotifier {

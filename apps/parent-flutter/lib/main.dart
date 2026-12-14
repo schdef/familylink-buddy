@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -109,7 +110,10 @@ class _InitialRouterState extends State<InitialRouter> {
   Future<void> _routeInitialScreen() async {
     try {
       await ChatNotificationService.instance.initialize();
-      final pairedDevice = await PairingRepository().loadPairedDevice();
+      final pairingRepo = PairingRepository();
+      final allDevices = await pairingRepo.loadAllPairedDevices();
+      unawaited(ChatNotificationService.instance.syncMonitoredDevices(allDevices));
+      final pairedDevice = await pairingRepo.loadPairedDevice();
       if (mounted) {
         setState(() {
           if (pairedDevice != null) {

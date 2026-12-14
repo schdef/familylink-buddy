@@ -441,4 +441,13 @@
     <string name="wizard_alarm_btn_granted">Ready</string>
     <string name="wizard_alarm_btn_exact">Allow Exact Alarms</string>
     <string name="wizard_alarm_btn_fullscreen">Allow Full-Screen</string>
+
+    <!-- Wizard Chat & System Notifications (POST_NOTIFICATIONS) Strings -->
+    <string name="wizard_post_notif_title">Chat &amp; System Notifications</string>
+    <string name="wizard_post_notif_active">Notifications allowed ✓</string>
+    <string name="wizard_post_notif_inactive">Permission missing — incoming messages won\'t be shown</string>
+    <string name="wizard_post_notif_desc">Allows the tablet to display incoming parent messages, calls, and the Kid Alarm Clock immediately as system notifications.</string>
+    <string name="wizard_post_notif_btn_grant">Allow</string>
+    <string name="wizard_post_notif_btn_settings">Settings</string>
+    <string name="wizard_post_notif_btn_granted">Ready</string>
 </resources>

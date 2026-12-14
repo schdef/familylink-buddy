@@ -213,6 +213,23 @@ abstract class AppStrings {
   String get alarmVolume;
   String get muteAll;
   String get maxVolume;
+  String get dashboardTabFocus;
+  String get dashboardTabOverview;
+  String get otherVolumesSection;
+  String get sectionCommunication;
+  String get sectionTimeAndRules;
+  String get sectionAudioAndSystem;
+  String alarmStatusActive(String time);
+  String get alarmStatusOff;
+  String get alarmStatusUnknown;
+  String sharedPoolRemainingBadge(String category, int minutes);
+  String sharedPoolRemainingMinutesOnly(int minutes);
+  String sharedPoolLimitReached(String category);
+  String get backgroundNotificationsTitle;
+  String get backgroundNotificationsSubtitle;
+  String get takeScreenshotNow;
+  String get headerChatTooltip;
+  String get audioControlsShortcut;
   String get lastSeenNever;
   String get lastSeenJustNow;
   String lastSeenSecondsAgo(int s);
@@ -883,6 +900,42 @@ class AppStringsEn extends AppStrings {
   String get muteAll => 'Mute all';
   @override
   String get maxVolume => 'Maximum';
+  @override
+  String get dashboardTabFocus => 'Focus';
+  @override
+  String get dashboardTabOverview => 'Overview';
+  @override
+  String get otherVolumesSection => 'Other Volumes';
+  @override
+  String get sectionCommunication => 'Communication';
+  @override
+  String get sectionTimeAndRules => 'Time & Rules';
+  @override
+  String get sectionAudioAndSystem => 'Audio & System';
+  @override
+  String alarmStatusActive(String time) => '$time • Active';
+  @override
+  String get alarmStatusOff => 'Off';
+  @override
+  String get alarmStatusUnknown => '—';
+  @override
+  String sharedPoolRemainingBadge(String category, int minutes) =>
+      '$category: $minutes min left';
+  @override
+  String sharedPoolRemainingMinutesOnly(int minutes) => '$minutes min left';
+  @override
+  String sharedPoolLimitReached(String category) => '$category: Limit reached';
+  @override
+  String get backgroundNotificationsTitle => 'Background Notifications';
+  @override
+  String get backgroundNotificationsSubtitle =>
+      'Alert immediately for new chat messages on home Wi-Fi';
+  @override
+  String get takeScreenshotNow => 'Capture now';
+  @override
+  String get headerChatTooltip => 'Family Chat';
+  @override
+  String get audioControlsShortcut => 'Ringtone, Alarm & Mute';
   @override
   String get lastSeenNever => 'No connection history';
   @override
@@ -1965,6 +2018,42 @@ class AppStringsDe extends AppStrings {
   String get muteAll => 'Alles stumm';
   @override
   String get maxVolume => 'Maximal';
+  @override
+  String get dashboardTabFocus => 'Fokus';
+  @override
+  String get dashboardTabOverview => 'Übersicht';
+  @override
+  String get otherVolumesSection => 'Weitere Lautstärken';
+  @override
+  String get sectionCommunication => 'Kommunikation';
+  @override
+  String get sectionTimeAndRules => 'Zeit & Regeln';
+  @override
+  String get sectionAudioAndSystem => 'Audio & System';
+  @override
+  String alarmStatusActive(String time) => '$time • Aktiv';
+  @override
+  String get alarmStatusOff => 'Aus';
+  @override
+  String get alarmStatusUnknown => '—';
+  @override
+  String sharedPoolRemainingBadge(String category, int minutes) =>
+      '$category: $minutes Min. übrig';
+  @override
+  String sharedPoolRemainingMinutesOnly(int minutes) => '$minutes Min. übrig';
+  @override
+  String sharedPoolLimitReached(String category) => '$category: Aufgebraucht';
+  @override
+  String get backgroundNotificationsTitle => 'Hintergrund-Benachrichtigungen';
+  @override
+  String get backgroundNotificationsSubtitle =>
+      'Im Heim-WLAN sofort über neue Chat-Nachrichten informieren';
+  @override
+  String get takeScreenshotNow => 'Jetzt aufnehmen';
+  @override
+  String get headerChatTooltip => 'Familienchat';
+  @override
+  String get audioControlsShortcut => 'Klingelton, Wecker & Stumm';
   @override
   String get lastSeenNever => 'Keine Verbindungshistorie';
   @override

@@ -4,4 +4,10 @@
     <string name="family_chat_channel_name">Familienchat</string>
     <string name="family_chat_channel_desc">Eingehende Nachrichten von gekoppelten Kindergeräten</string>
     <string name="family_chat_fallback_title">Familienchat</string>
+    <string name="family_chat_new_message_from">Neue Nachricht von %1$s</string>
+    <string name="family_chat_new_voice_message">Neue Sprachnachricht</string>
+    <string name="bg_monitor_channel_name">Hintergrund-Chat-Monitor</string>
+    <string name="bg_monitor_channel_desc">Empfängt Familienchat-Nachrichten im Heim-WLAN</string>
+    <string name="bg_monitor_notif_title">FamilyLink Buddy aktiv</string>
+    <string name="bg_monitor_notif_text">Empfängt Familien-Chat im Heim-WLAN</string>
 </resources>

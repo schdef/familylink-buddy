@@ -125,6 +125,15 @@ fun SetupWizardScreen(
     var canUseFullScreenIntent by remember {
         mutableStateOf(SetupGuideHelper.canUseFullScreenIntent(context))
     }
+    var isPostNotificationsGranted by remember {
+        mutableStateOf(SetupGuideHelper.hasPostNotificationsPermission(context))
+    }
+
+    val postNotificationsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        isPostNotificationsGranted = isGranted && SetupGuideHelper.hasPostNotificationsPermission(context)
+    }
 
     LaunchedEffect(isServiceConnected) {
         isAccessibilityActive = SetupGuideHelper.isAccessibilityServiceEnabled(context)
@@ -145,6 +154,7 @@ fun SetupWizardScreen(
                 isNotificationListenerActive = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
                 canScheduleExactAlarms = SetupGuideHelper.canScheduleExactAlarms(context)
                 canUseFullScreenIntent = SetupGuideHelper.canUseFullScreenIntent(context)
+                isPostNotificationsGranted = SetupGuideHelper.hasPostNotificationsPermission(context)
                 if (!SetupStateDetector.isAndroid13OrHigher()) {
                     isRestrictedSettingsUnlocked = true
                 }
@@ -718,6 +728,124 @@ fun SetupWizardScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = if (isNotificationListenerActive) Color.Black else Color.White
                             )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // ==========================================
+            // Chat & System Notifications (POST_NOTIFICATIONS) Card
+            // ==========================================
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF1F2833))
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(if (isPostNotificationsGranted) Color(0xFF10B981) else Color(0xFFF59E0B)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isPostNotificationsGranted) "✓" else "🔔",
+                                fontSize = 15.sp
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.wizard_post_notif_title),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = if (isPostNotificationsGranted) {
+                                    stringResource(R.string.wizard_post_notif_active)
+                                } else {
+                                    stringResource(R.string.wizard_post_notif_inactive)
+                                },
+                                fontSize = 12.sp,
+                                color = if (isPostNotificationsGranted) Color(0xFF10B981) else Color(0xFFF59E0B)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = stringResource(R.string.wizard_post_notif_desc),
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                        color = Color(0xFFCBD5E1)
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!isPostNotificationsGranted) {
+                            OutlinedButton(
+                                onClick = {
+                                    WifiAccessibilityHelperService.unlockAntiTamper()
+                                    SetupGuideHelper.openAppNotificationSettings(context)
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF66FCF1))
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.wizard_post_notif_btn_settings),
+                                    fontSize = 12.sp
+                                )
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                Button(
+                                    onClick = {
+                                        postNotificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF45A29E))
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.wizard_post_notif_btn_grant),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        } else {
+                            Button(
+                                onClick = {},
+                                enabled = false,
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF10B981),
+                                    disabledContainerColor = Color(0xFF10B981).copy(alpha = 0.85f),
+                                    disabledContentColor = Color.Black
+                                )
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.wizard_post_notif_btn_granted),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.Black
+                                )
+                            }
                         }
                     }
                 }

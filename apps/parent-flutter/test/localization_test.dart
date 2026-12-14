@@ -952,6 +952,23 @@ void main() {
         s.downloadUpdateHttpFailed(404),
         s.allDownloadCandidatesFailed,
         s.p2pApkOnlyAndroidDesktop,
+        s.dashboardTabFocus,
+        s.dashboardTabOverview,
+        s.otherVolumesSection,
+        s.sectionCommunication,
+        s.sectionTimeAndRules,
+        s.sectionAudioAndSystem,
+        s.alarmStatusActive('06:45'),
+        s.alarmStatusOff,
+        s.alarmStatusUnknown,
+        s.sharedPoolRemainingBadge('Games', 26),
+        s.sharedPoolRemainingMinutesOnly(26),
+        s.sharedPoolLimitReached('Games'),
+        s.backgroundNotificationsTitle,
+        s.backgroundNotificationsSubtitle,
+        s.takeScreenshotNow,
+        s.headerChatTooltip,
+        s.audioControlsShortcut,
       ];
 
       final enValues = collectAll(en);

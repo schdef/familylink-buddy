@@ -3,6 +3,7 @@ package com.familylink.buddy.child.service
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.RingtoneManager
 import android.os.Build
@@ -172,6 +173,19 @@ class CommsActivity : ComponentActivity() {
         }
 
         /**
+         * Anchors child read cursor strictly to the latest stored parent message timestamp
+         * so device clock skew can never skip future messages.
+         */
+        internal fun computeAnchoredChildReadTimestamp(
+            dbHelper: CommunicationDatabaseHelper,
+            latestTimestamp: Long = 0L
+        ): Long {
+            val maxParentTs = dbHelper.getLatestMessageFromSender("parent")?.timestamp ?: 0L
+            if (maxParentTs <= 0L) return 0L
+            return if (latestTimestamp > 0L) minOf(latestTimestamp, maxParentTs) else maxParentTs
+        }
+
+        /**
          * Marks all parent messages as read for the child viewer, cancels the chat notification,
          * and refreshes the home-screen widget badge.
          */
@@ -180,7 +194,7 @@ class CommsActivity : ComponentActivity() {
             dbHelper: CommunicationDatabaseHelper,
             latestTimestamp: Long = 0L
         ) {
-            val targetTs = maxOf(System.currentTimeMillis(), latestTimestamp)
+            val targetTs = computeAnchoredChildReadTimestamp(dbHelper, latestTimestamp)
             dbHelper.markFamilyMessagesRead("child", targetTs)
             try {
                 val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -237,6 +251,11 @@ class CommsActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
     }
 
     override fun onResume() {
@@ -462,7 +481,7 @@ fun FamilyChatScreen(
                             text = trimmed,
                             timestamp = System.currentTimeMillis()
                         )
-                        dbHelper.insertFamilyMessage(newMsg)
+                        dbHelper.insertFamilyMessageMonotonic(newMsg)
                         messages = dbHelper.getFamilyMessages(200)
                         composerText = ""
                     }
@@ -498,7 +517,7 @@ fun FamilyChatScreen(
                             waveform = result.waveform,
                             timestamp = System.currentTimeMillis()
                         )
-                        dbHelper.insertFamilyMessage(newMsg)
+                        dbHelper.insertFamilyMessageMonotonic(newMsg)
                         messages = dbHelper.getFamilyMessages(200)
                     } else {
                         Toast.makeText(context, R.string.comms_recording_failed, Toast.LENGTH_SHORT).show()

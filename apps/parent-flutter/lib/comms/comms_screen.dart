@@ -153,9 +153,15 @@ class _CommsScreenState extends State<CommsScreen>
     if (messages.isEmpty && _commsRepository.unreadCount <= 0) return;
 
     int latestTs = 0;
+    String latestChildId = '';
+    int latestChildTs = 0;
     for (final m in messages) {
       if (m.timestamp > latestTs) {
         latestTs = m.timestamp;
+      }
+      if (!m.isFromParent && m.timestamp >= latestChildTs) {
+        latestChildTs = m.timestamp;
+        latestChildId = m.id;
       }
     }
     if (_commsRepository.unreadCount > 0 || latestTs > _lastMarkedReadTs) {
@@ -167,6 +173,13 @@ class _CommsScreenState extends State<CommsScreen>
           widget.device.fcmToken,
           timestamp: latestTs > 0 ? latestTs : null,
           localIpAddress: _resolveEffectiveIp(),
+        ),
+      );
+      unawaited(
+        ChatNotificationService.instance.markMessageNotified(
+          deviceId: widget.device.id,
+          messageId: latestChildId,
+          timestamp: latestChildTs > 0 ? latestChildTs : latestTs,
         ),
       );
       unawaited(

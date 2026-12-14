@@ -1109,7 +1109,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(VolumeControlScreen), findsOneWidget);
 
-      // Scroll down to Walkie-Talkie quick action card and tap it
+      // Switch to Overview tab, scroll down to Walkie-Talkie quick action card and tap it
+      await tester.ensureVisible(find.byKey(const ValueKey('dashboard_tab_overview')));
+      await tester.tap(find.byKey(const ValueKey('dashboard_tab_overview')));
+      await tester.pumpAndSettle();
+
       final walkieCard = find.byKey(const ValueKey('action_walkie_talkie_button'));
       await tester.ensureVisible(walkieCard);
       await tester.pumpAndSettle();
@@ -1372,6 +1376,113 @@ void main() {
         calls.where((c) => c.method == 'showIncomingChatNotification').length,
         1,
       );
+
+      // Background monitoring sync, toggle, and persistent dedup markMessageNotified
+      await service.syncMonitoredDevices([
+        PairedDevice(
+          id: 'tab-1',
+          name: 'Emma',
+          token: 'tok-1',
+          localIpAddress: '192.168.1.55',
+          lastSeen: DateTime.now(),
+        ),
+      ]);
+      expect(calls.where((c) => c.method == 'syncMonitoredDevices').length, 1);
+
+      await service.setBackgroundMonitoringEnabled(false);
+      expect(await service.isBackgroundMonitoringEnabled(), isTrue);
+      expect(
+        calls.where((c) => c.method == 'setBackgroundMonitoringEnabled').length,
+        1,
+      );
+
+      await service.markMessageNotified(
+        deviceId: 'tab-2',
+        messageId: 'msg-99',
+        timestamp: 5000,
+      );
+      expect(calls.where((c) => c.method == 'markMessageNotified').length, 1);
+      expect(service.lastNotifiedMessageIdByDevice['tab-2'], 'msg-99');
+      expect(service.lastNotifiedTimestampByDevice['tab-2'], 5000);
+    });
+
+    testWidgets('notification tap pushes CommsScreen once when DeviceListScreen and VolumeControlScreen are stacked',
+        (tester) async {
+      const notifChannel = MethodChannel(ChatNotificationService.channelName);
+      ChatNotificationService.instance.resetForTesting();
+      ChatNotificationService.instance.enableChannelForTesting = true;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(notifChannel, (call) async {
+        if (call.method == 'consumePendingOpenChatDeviceId') return null;
+        return true;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(notifChannel, null);
+        ChatNotificationService.instance.resetForTesting();
+      });
+
+      final device = PairedDevice(
+        id: 'tab-dup',
+        name: 'Emma Tab',
+        token: 'tok-dup',
+        localIpAddress: '192.168.1.88',
+        lastSeen: DateTime.now(),
+      );
+      SharedPreferences.setMockInitialValues({
+        'paired_devices_list': jsonEncode([device.toJson()]),
+      });
+
+      final mockClient = MockClient((req) async {
+        if (req.url.path == '/comms/messages') {
+          return http.Response(
+            jsonEncode({'status': 'success', 'unreadCount': 0, 'messages': []}),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'status': 'success'}), 200);
+      });
+
+      final volRepo = VolumeRepository(httpClient: mockClient);
+      volRepo.localIpAddress = device.localIpAddress;
+
+      await http.runWithClient(() async {
+        await tester.pumpWidget(
+          ChangeNotifierProvider<VolumeRepository>.value(
+            value: volRepo,
+            child: MaterialApp(
+              home: const DeviceListScreen(autoRediscover: false),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Push VolumeControlScreen on top of DeviceListScreen (so both listen to stream)
+        await tester.tap(find.text('Emma Tab'));
+        await tester.pumpAndSettle();
+        expect(find.byType(VolumeControlScreen), findsOneWidget);
+
+        // Simulate native notification tap -> onOpenChat
+        const codec = StandardMethodCodec();
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage(
+          notifChannel.name,
+          codec.encodeMethodCall(const MethodCall('onOpenChat', 'tab-dup')),
+          (_) {},
+        );
+        await tester.pumpAndSettle();
+
+        // CommsScreen opened once, and popping once returns directly to VolumeControlScreen!
+        expect(find.byType(CommsScreen), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byType(CommsScreen), findsNothing);
+        expect(find.byType(VolumeControlScreen), findsOneWidget);
+
+        volRepo.stopPolling();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      }, () => mockClient);
     });
   });
 

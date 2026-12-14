@@ -17,6 +17,7 @@ import '../comms/calls_screen.dart';
 import '../comms/chat_notification_service.dart';
 import '../comms/chats_screen.dart';
 import '../comms/comms_screen.dart';
+import '../alarm_clock/alarm_clock_repository.dart';
 import '../alarm_clock/alarm_clock_screen.dart';
 import '../updater/p2p_updater_service.dart';
 import '../updater/updater_service.dart';
@@ -53,6 +54,10 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
   late PairedDevice _currentDevice;
   List<PairedDevice> _allDevices = [];
   StreamSubscription<String>? _openChatSub;
+  int _selectedTabIndex = 0;
+  bool _otherVolumesExpanded = false;
+  bool _bgNotificationsEnabled = true;
+  bool _isOpeningChat = false;
 
   @override
   void initState() {
@@ -85,6 +90,7 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
       _volumeRepository.requestVolumeReport(_currentDevice.fcmToken);
     });
     _loadAllDevices();
+    _loadBackgroundMonitoringPreference();
 
     unawaited(ChatNotificationService.instance.initialize());
     unawaited(ChatNotificationService.instance.requestNotificationPermission());
@@ -99,53 +105,70 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     });
   }
 
+  Future<void> _loadBackgroundMonitoringPreference() async {
+    final enabled =
+        await ChatNotificationService.instance.isBackgroundMonitoringEnabled();
+    if (mounted && _bgNotificationsEnabled != enabled) {
+      setState(() {
+        _bgNotificationsEnabled = enabled;
+      });
+    }
+  }
+
   Future<void> _openChatForDeviceId(String deviceId) async {
     if (!mounted) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    if (_isOpeningChat) return;
     if (ChatNotificationService.instance.activeChatDeviceId == deviceId) return;
 
-    PairedDevice? target;
-    if (_currentDevice.id == deviceId || _currentDevice.token == deviceId) {
-      target = _currentDevice;
-    } else {
-      target = _allDevices.cast<PairedDevice?>().firstWhere(
-            (d) => d?.id == deviceId || d?.token == deviceId,
-            orElse: () => null,
-          );
-      if (target == null) {
-        final loaded = await PairingRepository().loadAllPairedDevices();
-        if (!mounted) return;
-        target = loaded.cast<PairedDevice?>().firstWhere(
+    _isOpeningChat = true;
+    try {
+      PairedDevice? target;
+      if (_currentDevice.id == deviceId || _currentDevice.token == deviceId) {
+        target = _currentDevice;
+      } else {
+        target = _allDevices.cast<PairedDevice?>().firstWhere(
               (d) => d?.id == deviceId || d?.token == deviceId,
               orElse: () => null,
             );
+        if (target == null) {
+          final loaded = await PairingRepository().loadAllPairedDevices();
+          if (!mounted) return;
+          target = loaded.cast<PairedDevice?>().firstWhere(
+                (d) => d?.id == deviceId || d?.token == deviceId,
+                orElse: () => null,
+              );
+        }
       }
-    }
 
-    target ??= _currentDevice;
-    if (target.id != _currentDevice.id) {
-      _switchDevice(target);
-    }
+      target ??= _currentDevice;
+      if (target.id != _currentDevice.id) {
+        _switchDevice(target);
+      }
 
-    final effectiveIp = (_volumeRepository.localIpAddress != null &&
-            _volumeRepository.localIpAddress!.isNotEmpty)
-        ? _volumeRepository.localIpAddress
-        : target.localIpAddress;
+      final effectiveIp = (_volumeRepository.localIpAddress != null &&
+              _volumeRepository.localIpAddress!.isNotEmpty)
+          ? _volumeRepository.localIpAddress
+          : target.localIpAddress;
 
-    if (!mounted) return;
-    await Navigator.of(context)
-        .push(
-      MaterialPageRoute(
-        builder: (_) => CommsScreen(
-          device: target!,
-          localIpAddress: effectiveIp,
-        ),
-      ),
-    )
-        .then((_) {
       if (!mounted) return;
-      _volumeRepository.clearUnreadChatCount();
-      unawaited(_volumeRepository.requestVolumeReport(_currentDevice.fcmToken));
-    });
+      await Navigator.of(context)
+          .push(
+        MaterialPageRoute(
+          builder: (_) => CommsScreen(
+            device: target!,
+            localIpAddress: effectiveIp,
+          ),
+        ),
+      )
+          .then((_) {
+        if (!mounted) return;
+        _volumeRepository.clearUnreadChatCount();
+        unawaited(_volumeRepository.requestVolumeReport(_currentDevice.fcmToken));
+      });
+    } finally {
+      _isOpeningChat = false;
+    }
   }
 
   void _onCoordinatorIpUpdated(String deviceId, String newIp, int port) {
@@ -177,6 +200,8 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
           _currentDevice = devices[idx];
         }
       });
+      final toSync = devices.isNotEmpty ? devices : [_currentDevice];
+      unawaited(ChatNotificationService.instance.syncMonitoredDevices(toSync));
     }
   }
 
@@ -521,52 +546,735 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     );
   }
 
-  Widget _buildQuickActionBar(BuildContext context, VolumeRepository repo) {
-    final strings = context.strings;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+  String? _effectiveIp(VolumeRepository repo) {
+    return (repo.localIpAddress != null && repo.localIpAddress!.isNotEmpty)
+        ? repo.localIpAddress
+        : _currentDevice.localIpAddress;
+  }
+
+  void _openCommsScreen(VolumeRepository repo) {
+    Navigator.of(context)
+        .push(
+      MaterialPageRoute(
+        builder: (_) => CommsScreen(
+          device: _currentDevice,
+          localIpAddress: _effectiveIp(repo),
+        ),
+      ),
+    )
+        .then((_) {
+      if (!mounted) return;
+      repo.clearUnreadChatCount();
+      unawaited(repo.requestVolumeReport(_currentDevice.fcmToken));
+    });
+  }
+
+  void _openScreenshotScreen(VolumeRepository repo) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ScreenshotScreen(
+          device: _currentDevice,
+          localIpAddress: _effectiveIp(repo),
+        ),
+      ),
+    );
+  }
+
+  void _openAlarmClockScreen(VolumeRepository repo) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AlarmClockScreen(
+          device: _currentDevice,
+          localIpAddress: _effectiveIp(repo),
+        ),
+      ),
+    );
+  }
+
+  void _openAppLimitsScreen(VolumeRepository repo) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AppLimitsScreen(
+          device: _currentDevice,
+          localIpAddress: _effectiveIp(repo),
+        ),
+      ),
+    );
+  }
+
+  String _resolveAlarmSummary(
+    BuildContext context,
+    VolumeState state,
+    AppStrings strings,
+  ) {
+    if (state.alarmHour != null && state.alarmMinute != null) {
+      if (!state.alarmEnabled) return strings.alarmStatusOff;
+      final hh = state.alarmHour!.toString().padLeft(2, '0');
+      final mm = state.alarmMinute!.toString().padLeft(2, '0');
+      return strings.alarmStatusActive('$hh:$mm');
+    }
+    try {
+      final alarmRepo = Provider.of<AlarmClockRepository>(context, listen: true);
+      if (alarmRepo.config.isEnabled) {
+        final hh = alarmRepo.config.hour.toString().padLeft(2, '0');
+        final mm = alarmRepo.config.minute.toString().padLeft(2, '0');
+        return strings.alarmStatusActive('$hh:$mm');
+      }
+    } catch (_) {
+      // AlarmClockRepository is optional in widget tree.
+    }
+    return strings.alarmStatusUnknown;
+  }
+
+  String _resolveSharedPoolSummary(VolumeState state, AppStrings strings) {
+    final remaining = state.sharedPoolRemainingMinutes;
+    if (remaining == null) return strings.alarmStatusUnknown;
+    final category = state.sharedPoolCategoryName;
+    if (remaining <= 0 && category != null && category.isNotEmpty) {
+      return strings.sharedPoolLimitReached(category);
+    }
+    if (category != null && category.isNotEmpty) {
+      return strings.sharedPoolRemainingBadge(category, remaining);
+    }
+    return strings.sharedPoolRemainingMinutesOnly(remaining);
+  }
+
+  Widget _buildHeaderChatButton(
+    BuildContext context,
+    VolumeRepository repo,
+    AppStrings strings,
+  ) {
+    final unread = repo.unreadChatCount;
+    return Stack(
+      clipBehavior: Clip.none,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 4, bottom: 12),
-          child: Row(
-            children: [
-              Container(
-                width: 6,
-                height: 6,
-                decoration: const BoxDecoration(
-                  color: Color(0xFF6366F1),
-                  shape: BoxShape.circle,
+        IconButton(
+          key: const ValueKey('header_chat_button'),
+          tooltip: strings.headerChatTooltip,
+          icon: Icon(
+            Icons.chat_bubble_rounded,
+            color: unread > 0
+                ? const Color(0xFF818CF8)
+                : const Color(0xFF94A3B8),
+          ),
+          onPressed: () => _openCommsScreen(repo),
+        ),
+        if (unread > 0)
+          Positioned(
+            top: 4,
+            right: 4,
+            child: IgnorePointer(
+              child: Container(
+                key: const ValueKey('chat_unread_badge'),
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEF4444),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: const Color(0xFF0F172A),
+                    width: 1.5,
+                  ),
+                ),
+                child: Text(
+                  unread > 99 ? '99+' : '$unread',
+                  style: const TextStyle(
+                    color: Color(0xFFF8FAFC),
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildDashboardTabSwitcher(AppStrings strings) {
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1E293B),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: const Color(0xFF334155).withValues(alpha: 0.7),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _buildSegmentTab(
+              key: const ValueKey('dashboard_tab_focus'),
+              icon: Icons.center_focus_strong_rounded,
+              label: strings.dashboardTabFocus,
+              selected: _selectedTabIndex == 0,
+              onTap: () {
+                if (_selectedTabIndex != 0) {
+                  setState(() => _selectedTabIndex = 0);
+                }
+              },
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: _buildSegmentTab(
+              key: const ValueKey('dashboard_tab_overview'),
+              icon: Icons.grid_view_rounded,
+              label: strings.dashboardTabOverview,
+              selected: _selectedTabIndex == 1,
+              onTap: () {
+                if (_selectedTabIndex != 1) {
+                  setState(() => _selectedTabIndex = 1);
+                }
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSegmentTab({
+    required Key key,
+    required IconData icon,
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: selected
+          ? const Color(0xFF6366F1)
+          : const Color(0xFF000000).withValues(alpha: 0.0),
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        key: key,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 17,
+                color: selected
+                    ? const Color(0xFFF8FAFC)
+                    : const Color(0xFF94A3B8),
+              ),
               const SizedBox(width: 8),
-              Text(
-                strings.quickAccess,
-                style: const TextStyle(
-                  color: Color(0xFF94A3B8),
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.1,
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: selected
+                        ? const Color(0xFFF8FAFC)
+                        : const Color(0xFF94A3B8),
+                    fontSize: 13,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  ),
                 ),
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildFocusTab(
+    BuildContext context,
+    VolumeRepository repo,
+    AppStrings strings,
+  ) {
+    final alarmSummary = _resolveAlarmSummary(context, repo.volumeState, strings);
+    final sharedPoolSummary = _resolveSharedPoolSummary(repo.volumeState, strings);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (repo.volumeState.isMusicActive) _buildActiveAudioCard(context, repo),
+
+        // 1. Live-Screenshot Hero Card
+        _buildFocusHeroScreenshotCard(
+          context: context,
+          strings: strings,
+          onTap: () => _openScreenshotScreen(repo),
+        ),
+        const SizedBox(height: 12),
+
+        // 2 & 3. Wecker-Check & Geteilte Apps Focus Cards
         Row(
           children: [
-            // 1. App-Limits & Sperren
             Expanded(
-              child: _buildQuickActionCard(
+              child: _buildFocusStatusCard(
+                key: const ValueKey('action_alarm_clock_button'),
+                statusKey: const ValueKey('focus_alarm_status'),
+                icon: Icons.alarm_rounded,
+                label: strings.quickActionAlarmClock,
+                statusText: alarmSummary,
+                accentColor: const Color(0xFFF97316),
+                isHighlight: repo.volumeState.alarmEnabled,
+                onTap: () => _openAlarmClockScreen(repo),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _buildFocusStatusCard(
                 key: const ValueKey('action_app_limits_button'),
+                statusKey: const ValueKey('focus_shared_pool_status'),
                 icon: Icons.timer_outlined,
                 label: strings.quickActionAppLimits,
+                statusText: sharedPoolSummary,
                 accentColor: const Color(0xFFEC4899),
+                isHighlight: (repo.volumeState.sharedPoolRemainingMinutes ?? 1) > 0 &&
+                    repo.volumeState.sharedPoolRemainingMinutes != null,
+                onTap: () => _openAppLimitsScreen(repo),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+
+        // Media Volume Slider directly in Focus
+        _buildVolumeSlider(
+          title: strings.mediaVolume,
+          icon: Icons.music_note,
+          value: repo.volumeState.mediaVolume,
+          maxValue: repo.volumeState.maxMediaVolume,
+          streamName: 'MEDIA',
+          onChanged: (val) => _commitVolumeChange(repo, 'MEDIA', val),
+        ),
+
+        // Expandable "Weitere Lautstärken" (Ringtone, Alarm, Mute All)
+        _buildOtherVolumesSection(context, repo, strings),
+        const SizedBox(height: 24),
+      ],
+    );
+  }
+
+  Widget _buildFocusHeroScreenshotCard({
+    required BuildContext context,
+    required AppStrings strings,
+    required VoidCallback onTap,
+  }) {
+    const accent = Color(0xFF06B6D4);
+    return Container(
+      key: const ValueKey('focus_screenshot_card'),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            accent.withValues(alpha: 0.18),
+            const Color(0xFF1E293B).withValues(alpha: 0.9),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: accent.withValues(alpha: 0.45),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: accent.withValues(alpha: 0.08),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Material(
+        color: const Color(0xFF000000).withValues(alpha: 0.0),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(18),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.18),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: accent.withValues(alpha: 0.35)),
+                  ),
+                  child: const Icon(
+                    Icons.camera_alt_rounded,
+                    color: accent,
+                    size: 24,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        strings.quickActionScreenshot,
+                        style: const TextStyle(
+                          color: Color(0xFFF8FAFC),
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        strings.takeScreenshotNow,
+                        style: const TextStyle(
+                          color: Color(0xFF94A3B8),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(
+                  Icons.arrow_forward_ios_rounded,
+                  color: Color(0xFF94A3B8),
+                  size: 16,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFocusStatusCard({
+    required Key key,
+    required Key statusKey,
+    required IconData icon,
+    required String label,
+    required String statusText,
+    required Color accentColor,
+    required bool isHighlight,
+    required VoidCallback onTap,
+  }) {
+    return Container(
+      key: key,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            accentColor.withValues(alpha: 0.14),
+            const Color(0xFF1E293B).withValues(alpha: 0.8),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: accentColor.withValues(alpha: 0.38),
+          width: 1.2,
+        ),
+      ),
+      child: Material(
+        color: const Color(0xFF000000).withValues(alpha: 0.0),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(16),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: accentColor.withValues(alpha: 0.18),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: accentColor.withValues(alpha: 0.32),
+                    ),
+                  ),
+                  child: Icon(icon, color: accentColor, size: 22),
+                ),
+                const SizedBox(height: 10),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Color(0xFFF8FAFC),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: isHighlight
+                        ? accentColor.withValues(alpha: 0.18)
+                        : const Color(0xFF0F172A).withValues(alpha: 0.6),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: isHighlight
+                          ? accentColor.withValues(alpha: 0.4)
+                          : const Color(0xFF334155),
+                    ),
+                  ),
+                  child: Text(
+                    statusText,
+                    key: statusKey,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: isHighlight
+                          ? const Color(0xFFF8FAFC)
+                          : const Color(0xFF94A3B8),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOtherVolumesSection(
+    BuildContext context,
+    VolumeRepository repo,
+    AppStrings strings,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            color: const Color(0xFF1E293B).withValues(alpha: 0.6),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: const Color(0xFF334155).withValues(alpha: 0.6),
+            ),
+          ),
+          child: Material(
+            color: const Color(0xFF000000).withValues(alpha: 0.0),
+            child: InkWell(
+              key: const ValueKey('expand_other_volumes_button'),
+              borderRadius: BorderRadius.circular(16),
+              onTap: () {
+                setState(() {
+                  _otherVolumesExpanded = !_otherVolumesExpanded;
+                });
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.tune_rounded,
+                      color: Color(0xFF818CF8),
+                      size: 20,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        strings.otherVolumesSection,
+                        style: const TextStyle(
+                          color: Color(0xFFF8FAFC),
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      _otherVolumesExpanded
+                          ? Icons.expand_less_rounded
+                          : Icons.expand_more_rounded,
+                      color: const Color(0xFF94A3B8),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (_otherVolumesExpanded) ...[
+          const SizedBox(height: 12),
+          _buildVolumeSlider(
+            title: strings.ringtoneVolume,
+            icon: Icons.notifications,
+            value: repo.volumeState.ringtoneVolume,
+            maxValue: repo.volumeState.maxRingtoneVolume,
+            streamName: 'RINGTONE',
+            onChanged: (val) => _commitVolumeChange(repo, 'RINGTONE', val),
+          ),
+          _buildVolumeSlider(
+            title: strings.alarmVolume,
+            icon: Icons.alarm,
+            value: repo.volumeState.alarmVolume,
+            maxValue: repo.volumeState.maxAlarmVolume,
+            streamName: 'ALARM',
+            onChanged: (val) => _commitVolumeChange(repo, 'ALARM', val),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              key: const ValueKey('btn_mute_all'),
+              onPressed: () => _muteAllStreams(repo),
+              icon: const Icon(Icons.volume_mute, size: 20),
+              label: Text(strings.muteAll),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFFEF4444),
+                side: const BorderSide(color: Color(0xFFEF4444), width: 1.5),
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _commitVolumeChange(
+    VolumeRepository repo,
+    String streamName,
+    double val,
+  ) async {
+    final success = await repo.setVolume(
+      childFcmToken: _currentDevice.fcmToken,
+      stream: streamName,
+      level: val.round(),
+    );
+    if (!mounted) return;
+    if (success) {
+      setState(() {
+        _localValues[streamName] = val;
+        _lastSetTimes[streamName] = DateTime.now();
+      });
+    } else {
+      setState(() {
+        _localValues.remove(streamName);
+        _lastSetTimes.remove(streamName);
+      });
+    }
+  }
+
+  Future<void> _muteAllStreams(VolumeRepository repo) async {
+    final now = DateTime.now();
+    setState(() {
+      _localValues['MEDIA'] = 0;
+      _localValues['RINGTONE'] = 0;
+      _localValues['ALARM'] = 0;
+      _lastSetTimes['MEDIA'] = now;
+      _lastSetTimes['RINGTONE'] = now;
+      _lastSetTimes['ALARM'] = now;
+    });
+    final success = await repo.setVolume(
+      childFcmToken: _currentDevice.fcmToken,
+      stream: 'ALL',
+      level: 0,
+    );
+    if (!mounted) return;
+    if (!success) {
+      setState(() {
+        _localValues.clear();
+        _lastSetTimes.clear();
+      });
+    }
+  }
+
+  Widget _buildOverviewSectionHeader(String title) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, bottom: 10),
+      child: Row(
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: const BoxDecoration(
+              color: Color(0xFF6366F1),
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            title.toUpperCase(),
+            style: const TextStyle(
+              color: Color(0xFF94A3B8),
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.1,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOverviewTab(
+    BuildContext context,
+    VolumeRepository repo,
+    AppStrings strings,
+  ) {
+    final effectiveIp = _effectiveIp(repo);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 1. Kommunikation
+        _buildOverviewSectionHeader(strings.sectionCommunication),
+        Row(
+          children: [
+            Expanded(
+              child: _buildQuickActionCard(
+                key: const ValueKey('action_walkie_talkie_button'),
+                icon: Icons.chat_rounded,
+                label: strings.quickActionWalkieTalkie,
+                accentColor: const Color(0xFF6366F1),
+                badgeCount: repo.unreadChatCount,
+                badgeKey: const ValueKey('overview_chat_unread_badge'),
+                onTap: () => _openCommsScreen(repo),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _buildQuickActionCard(
+                key: const ValueKey('action_calls_button'),
+                icon: Icons.phone_in_talk_rounded,
+                label: strings.quickActionCalls,
+                accentColor: const Color(0xFFF59E0B),
                 onTap: () {
-                  final effectiveIp = (repo.localIpAddress != null && repo.localIpAddress!.isNotEmpty)
-                      ? repo.localIpAddress
-                      : _currentDevice.localIpAddress;
                   Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => AppLimitsScreen(
+                      builder: (_) => CallsScreen(
+                        device: _currentDevice,
+                        localIpAddress: effectiveIp,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: _buildQuickActionCard(
+                key: const ValueKey('action_chats_button'),
+                icon: Icons.chat_bubble_outline_rounded,
+                label: strings.quickActionChats,
+                accentColor: const Color(0xFF14B8A6),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ChatsScreen(
                         device: _currentDevice,
                         localIpAddress: effectiveIp,
                       ),
@@ -576,17 +1284,41 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
               ),
             ),
             const SizedBox(width: 10),
-
-            // 2. WLAN-Nachtruhe
             Expanded(
               child: _buildQuickActionCard(
+                key: const ValueKey('overview_screenshot_button'),
+                icon: Icons.camera_alt_rounded,
+                label: strings.quickActionScreenshot,
+                accentColor: const Color(0xFF06B6D4),
+                onTap: () => _openScreenshotScreen(repo),
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 22),
+
+        // 2. Zeit & Regeln
+        _buildOverviewSectionHeader(strings.sectionTimeAndRules),
+        Row(
+          children: [
+            Expanded(
+              child: _buildQuickActionCard(
+                key: const ValueKey('overview_app_limits_button'),
+                icon: Icons.timer_outlined,
+                label: strings.quickActionAppLimits,
+                accentColor: const Color(0xFFEC4899),
+                onTap: () => _openAppLimitsScreen(repo),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _buildQuickActionCard(
+                key: const ValueKey('action_bedtime_button'),
                 icon: Icons.bedtime_rounded,
                 label: strings.quickActionBedtime,
                 accentColor: const Color(0xFF8B5CF6),
                 onTap: () {
-                  final effectiveIp = (repo.localIpAddress != null && repo.localIpAddress!.isNotEmpty)
-                      ? repo.localIpAddress
-                      : _currentDevice.localIpAddress;
                   Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (_) => BedtimeScheduleScreen(
@@ -603,21 +1335,19 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
         const SizedBox(height: 10),
         Row(
           children: [
-            // 3. Live-Screenshot
             Expanded(
               child: _buildQuickActionCard(
-                icon: Icons.camera_alt_rounded,
-                label: strings.quickActionScreenshot,
-                accentColor: const Color(0xFF06B6D4),
+                key: const ValueKey('action_time_bank_button'),
+                icon: Icons.hourglass_top_rounded,
+                label: strings.timeBankTitle,
+                accentColor: const Color(0xFF6366F1),
                 onTap: () {
-                  final effectiveIp = (repo.localIpAddress != null && repo.localIpAddress!.isNotEmpty)
-                      ? repo.localIpAddress
-                      : _currentDevice.localIpAddress;
                   Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => ScreenshotScreen(
-                        device: _currentDevice,
-                        localIpAddress: effectiveIp,
+                      builder: (_) => TimeBankScreen(
+                        device: _currentDevice.copyWith(
+                          localIpAddress: effectiveIp,
+                        ),
                       ),
                     ),
                   );
@@ -625,125 +1355,46 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
               ),
             ),
             const SizedBox(width: 10),
-
-            // 4. Kid Alarm Clock
             Expanded(
               child: _buildQuickActionCard(
-                key: const ValueKey('action_alarm_clock_button'),
+                key: const ValueKey('overview_alarm_clock_button'),
                 icon: Icons.alarm_rounded,
                 label: strings.quickActionAlarmClock,
                 accentColor: const Color(0xFFF97316),
-                onTap: () {
-                  final effectiveIp = (repo.localIpAddress != null && repo.localIpAddress!.isNotEmpty)
-                      ? repo.localIpAddress
-                      : _currentDevice.localIpAddress;
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => AlarmClockScreen(
-                        device: _currentDevice,
-                        localIpAddress: effectiveIp,
-                      ),
-                    ),
-                  );
-                },
+                onTap: () => _openAlarmClockScreen(repo),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            // 5. Call History
-            Expanded(
-              child: _buildQuickActionCard(
-                key: const ValueKey('action_calls_button'),
-                icon: Icons.phone_in_talk_rounded,
-                label: strings.quickActionCalls,
-                accentColor: const Color(0xFFF59E0B),
-                onTap: () {
-                  final effectiveIp = (repo.localIpAddress != null && repo.localIpAddress!.isNotEmpty)
-                      ? repo.localIpAddress
-                      : _currentDevice.localIpAddress;
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => CallsScreen(
-                        device: _currentDevice,
-                        localIpAddress: effectiveIp,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(width: 10),
 
-            // 6. Chat Messages
-            Expanded(
-              child: _buildQuickActionCard(
-                key: const ValueKey('action_chats_button'),
-                icon: Icons.chat_bubble_outline_rounded,
-                label: strings.quickActionChats,
-                accentColor: const Color(0xFF14B8A6),
-                onTap: () {
-                  final effectiveIp = (repo.localIpAddress != null && repo.localIpAddress!.isNotEmpty)
-                      ? repo.localIpAddress
-                      : _currentDevice.localIpAddress;
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => ChatsScreen(
-                        device: _currentDevice,
-                        localIpAddress: effectiveIp,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 22),
+
+        // 3. Audio & System
+        _buildOverviewSectionHeader(strings.sectionAudioAndSystem),
         Row(
           children: [
-            // 7. Chat
             Expanded(
               child: _buildQuickActionCard(
-                key: const ValueKey('action_walkie_talkie_button'),
-                icon: Icons.chat_rounded,
-                label: strings.quickActionWalkieTalkie,
-                accentColor: const Color(0xFF6366F1),
-                badgeCount: repo.unreadChatCount,
-                badgeKey: const ValueKey('chat_unread_badge'),
+                key: const ValueKey('overview_audio_shortcut_button'),
+                icon: Icons.tune_rounded,
+                label: strings.audioControlsShortcut,
+                accentColor: const Color(0xFF818CF8),
                 onTap: () {
-                  final effectiveIp = (repo.localIpAddress != null && repo.localIpAddress!.isNotEmpty)
-                      ? repo.localIpAddress
-                      : _currentDevice.localIpAddress;
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => CommsScreen(
-                        device: _currentDevice,
-                        localIpAddress: effectiveIp,
-                      ),
-                    ),
-                  ).then((_) {
-                    if (!mounted) return;
-                    repo.clearUnreadChatCount();
-                    unawaited(repo.requestVolumeReport(_currentDevice.fcmToken));
+                  setState(() {
+                    _selectedTabIndex = 0;
+                    _otherVolumesExpanded = true;
                   });
                 },
               ),
             ),
             const SizedBox(width: 10),
-
-            // 8. WLAN-Update
             Expanded(
               child: _buildQuickActionCard(
+                key: const ValueKey('action_wlan_update_button'),
                 icon: Icons.wifi_protected_setup_rounded,
                 label: strings.quickActionUpdate,
                 accentColor: const Color(0xFF10B981),
                 onTap: () {
-                  final effectiveIp = (repo.localIpAddress != null && repo.localIpAddress!.isNotEmpty)
-                      ? repo.localIpAddress
-                      : _currentDevice.localIpAddress;
                   UpdaterService.showUpdateDialog(
                     context,
                     childIp: effectiveIp,
@@ -754,6 +1405,53 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
             ),
           ],
         ),
+        const SizedBox(height: 12),
+
+        // Background Notifications Switch
+        Material(
+          color: const Color(0xFF1E293B).withValues(alpha: 0.7),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(
+              color: const Color(0xFF334155).withValues(alpha: 0.6),
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: SwitchListTile.adaptive(
+            key: const ValueKey('bg_notifications_switch'),
+            value: _bgNotificationsEnabled,
+            activeThumbColor: const Color(0xFF6366F1),
+            secondary: const Icon(
+              Icons.notifications_active_outlined,
+              color: Color(0xFF818CF8),
+            ),
+            title: Text(
+              strings.backgroundNotificationsTitle,
+              style: const TextStyle(
+                color: Color(0xFFF8FAFC),
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            subtitle: Text(
+              strings.backgroundNotificationsSubtitle,
+              style: const TextStyle(
+                color: Color(0xFF94A3B8),
+                fontSize: 12,
+              ),
+            ),
+            onChanged: (enabled) async {
+              setState(() => _bgNotificationsEnabled = enabled);
+              await ChatNotificationService.instance
+                  .setBackgroundMonitoringEnabled(enabled);
+              if (enabled) {
+                final toSync = _allDevices.isNotEmpty ? _allDevices : [_currentDevice];
+                await ChatNotificationService.instance.syncMonitoredDevices(toSync);
+              }
+            },
+          ),
+        ),
+        const SizedBox(height: 24),
       ],
     );
   }
@@ -1172,6 +1870,7 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
                               ],
                             ),
                           ),
+                          _buildHeaderChatButton(context, repo, strings),
                           _isRefreshing
                               ? const Padding(
                                   padding: EdgeInsets.all(12),
@@ -1191,181 +1890,17 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
                         ],
                       ),
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 16),
 
-                    // Quick Access Action Bar
-                    _buildQuickActionBar(context, repo),
+                    // Segmented Tab Switcher (Focus | Overview)
+                    _buildDashboardTabSwitcher(strings),
 
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 20),
 
-                    // Active Audio Card
-                    if (repo.volumeState.isMusicActive)
-                      _buildActiveAudioCard(context, repo),
-
-                    // Volume Cards
-                    _buildVolumeSlider(
-                      title: strings.mediaVolume,
-                      icon: Icons.music_note,
-                      value: repo.volumeState.mediaVolume,
-                      maxValue: repo.volumeState.maxMediaVolume,
-                      streamName: 'MEDIA',
-                      onChanged: (val) async {
-                        final success = await repo.setVolume(
-                          childFcmToken: _currentDevice.fcmToken,
-                          stream: 'MEDIA',
-                          level: val.round(),
-                        );
-                        if (!mounted) return;
-                        if (success) {
-                          setState(() {
-                            _localValues['MEDIA'] = val;
-                            _lastSetTimes['MEDIA'] = DateTime.now();
-                          });
-                        } else {
-                          setState(() {
-                            _localValues.remove('MEDIA');
-                            _lastSetTimes.remove('MEDIA');
-                          });
-                        }
-                      },
-                    ),
-
-                    _buildVolumeSlider(
-                      title: strings.ringtoneVolume,
-                      icon: Icons.notifications,
-                      value: repo.volumeState.ringtoneVolume,
-                      maxValue: repo.volumeState.maxRingtoneVolume,
-                      streamName: 'RINGTONE',
-                      onChanged: (val) async {
-                        final success = await repo.setVolume(
-                          childFcmToken: _currentDevice.fcmToken,
-                          stream: 'RINGTONE',
-                          level: val.round(),
-                        );
-                        if (!mounted) return;
-                        if (success) {
-                          setState(() {
-                            _localValues['RINGTONE'] = val;
-                            _lastSetTimes['RINGTONE'] = DateTime.now();
-                          });
-                        } else {
-                          setState(() {
-                            _localValues.remove('RINGTONE');
-                            _lastSetTimes.remove('RINGTONE');
-                          });
-                        }
-                      },
-                    ),
-
-                    _buildVolumeSlider(
-                      title: strings.alarmVolume,
-                      icon: Icons.alarm,
-                      value: repo.volumeState.alarmVolume,
-                      maxValue: repo.volumeState.maxAlarmVolume,
-                      streamName: 'ALARM',
-                      onChanged: (val) async {
-                        final success = await repo.setVolume(
-                          childFcmToken: _currentDevice.fcmToken,
-                          stream: 'ALARM',
-                          level: val.round(),
-                        );
-                        if (!mounted) return;
-                        if (success) {
-                          setState(() {
-                            _localValues['ALARM'] = val;
-                            _lastSetTimes['ALARM'] = DateTime.now();
-                          });
-                        } else {
-                          setState(() {
-                            _localValues.remove('ALARM');
-                            _lastSetTimes.remove('ALARM');
-                          });
-                        }
-                      },
-                    ),
-
-                    const SizedBox(height: 24),
-
-                    // Global Preset Action Buttons (Mute All)
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        key: const ValueKey('btn_mute_all'),
-                        onPressed: () async {
-                          final now = DateTime.now();
-                          setState(() {
-                            _localValues['MEDIA'] = 0;
-                            _localValues['RINGTONE'] = 0;
-                            _localValues['ALARM'] = 0;
-                            _lastSetTimes['MEDIA'] = now;
-                            _lastSetTimes['RINGTONE'] = now;
-                            _lastSetTimes['ALARM'] = now;
-                          });
-                          final success = await repo.setVolume(
-                            childFcmToken: _currentDevice.fcmToken,
-                            stream: 'ALL',
-                            level: 0,
-                          );
-                          if (!mounted) return;
-                          if (!success) {
-                            setState(() {
-                              _localValues.clear();
-                              _lastSetTimes.clear();
-                            });
-                          }
-                        },
-                        icon: const Icon(Icons.volume_mute, size: 20),
-                        label: Text(strings.muteAll),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFFEF4444),
-                          side: const BorderSide(color: Color(0xFFEF4444), width: 1.5),
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    // Time Bank Quick Access
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        key: const ValueKey('action_time_bank_button'),
-                        onPressed: () {
-                          final effectiveIp = (repo.localIpAddress != null &&
-                                  repo.localIpAddress!.isNotEmpty)
-                              ? repo.localIpAddress
-                              : _currentDevice.localIpAddress;
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => TimeBankScreen(
-                                device: _currentDevice.copyWith(
-                                  localIpAddress: effectiveIp,
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.hourglass_top_rounded, size: 20),
-                        label: Text(strings.timeBankTitle),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF1E293B),
-                          foregroundColor: const Color(0xFFA5B4FC),
-                          side: BorderSide(
-                            color: const Color(0xFF6366F1).withValues(alpha: 0.45),
-                          ),
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 24),
+                    if (_selectedTabIndex == 0)
+                      _buildFocusTab(context, repo, strings)
+                    else
+                      _buildOverviewTab(context, repo, strings),
                   ],
                 ),
               ),

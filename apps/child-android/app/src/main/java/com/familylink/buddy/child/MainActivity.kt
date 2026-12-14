@@ -110,6 +110,8 @@ internal fun formatPairingCode(token: String?): String {
     return if (token.length >= 6) token.take(6).uppercase(java.util.Locale.US) else "123456"
 }
 
+private const val REQUEST_INITIAL_PERMISSIONS = 101
+
 internal fun computeMissingCriticalPermissions(
     isAccessibilityEnabled: Boolean,
     isAccessibilityMalfunctioning: Boolean,
@@ -121,6 +123,23 @@ internal fun computeMissingCriticalPermissions(
     }
     if (!hasOverlayPermission) add(CriticalPermission.OVERLAY)
     if (!hasUsageAccess) add(CriticalPermission.USAGE_ACCESS)
+}
+
+/**
+ * Returns the initial runtime permissions (`POST_NOTIFICATIONS` on Android 13+, plus `CAMERA`)
+ * that are currently missing so they can be requested in a single combined prompt without racing.
+ */
+internal fun computeMissingInitialRuntimePermissions(
+    hasCameraPermission: Boolean,
+    hasNotificationPermission: Boolean,
+    sdkInt: Int = Build.VERSION.SDK_INT
+): List<String> = buildList {
+    if (sdkInt >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
+        add(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    if (!hasCameraPermission) {
+        add(Manifest.permission.CAMERA)
+    }
 }
 
 internal fun classifyAlarmRepeatSummary(activeDays: List<Int>): AlarmRepeatSummary {
@@ -138,6 +157,7 @@ class MainActivity : ComponentActivity() {
     private val canDrawOverlaysState = mutableStateOf(false)
     private val hasUsageAccessState = mutableStateOf(false)
     private val hasCameraPermissionState = mutableStateOf(false)
+    private val hasNotificationPermissionState = mutableStateOf(true)
     private val isAccessibilityEnabledState = mutableStateOf(false)
     private val isAccessibilityMalfunctioningState = mutableStateOf(false)
     private val unreadChatCountState = mutableStateOf(0)
@@ -232,11 +252,8 @@ class MainActivity : ComponentActivity() {
         // Attempt accessibility auto-recovery if WRITE_SECURE_SETTINGS is granted
         AccessibilityAutoRecovery.tryAutoEnableAccessibility(applicationContext)
 
-        // Request notification permission if Android 13+
-        requestNotificationPermission()
-
-        // Request camera runtime permission
-        requestCameraPermission()
+        // Request notification (Android 13+) and camera permissions in one combined call to avoid race
+        requestInitialRuntimePermissions()
 
         // Initialize local pairing token in DataStore
         lifecycleScopeLaunch {
@@ -872,6 +889,7 @@ class MainActivity : ComponentActivity() {
             this,
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
+        hasNotificationPermissionState.value = SetupGuideHelper.hasPostNotificationsPermission(this)
         isAccessibilityEnabledState.value = SetupGuideHelper.isAccessibilityServiceEnabled(this)
         isAccessibilityMalfunctioningState.value = SetupGuideHelper.isAccessibilityServiceMalfunctioning(this)
         unreadChatCountState.value = CommunicationDatabaseHelper.getInstance(applicationContext).getUnreadCountForViewer("child")
@@ -885,18 +903,28 @@ class MainActivity : ComponentActivity() {
         startService(intent)
     }
 
-    private fun requestNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val permission = Manifest.permission.POST_NOTIFICATIONS
-            if (ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED) {
-                ActivityCompat.requestPermissions(this, arrayOf(permission), 1)
-            }
-        }
-    }
-
     private fun requestCameraPermission() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 102)
+        }
+    }
+
+    private fun requestInitialRuntimePermissions() {
+        val hasCamera = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        val hasNotifications = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        val missing = computeMissingInitialRuntimePermissions(
+            hasCameraPermission = hasCamera,
+            hasNotificationPermission = hasNotifications,
+            sdkInt = Build.VERSION.SDK_INT
+        )
+        if (missing.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, missing.toTypedArray(), REQUEST_INITIAL_PERMISSIONS)
         }
     }
 
@@ -907,6 +935,16 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         when (requestCode) {
+            REQUEST_INITIAL_PERMISSIONS -> {
+                permissions.forEachIndexed { index, permission ->
+                    val granted = index < grantResults.size &&
+                        grantResults[index] == PackageManager.PERMISSION_GRANTED
+                    when (permission) {
+                        Manifest.permission.CAMERA -> hasCameraPermissionState.value = granted
+                        Manifest.permission.POST_NOTIFICATIONS -> hasNotificationPermissionState.value = granted
+                    }
+                }
+            }
             102 -> {
                 hasCameraPermissionState.value = grantResults.isNotEmpty() &&
                         grantResults[0] == PackageManager.PERMISSION_GRANTED

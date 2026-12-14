@@ -18,10 +18,12 @@ import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.TaskStackBuilder
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.glance.appwidget.updateAll
 import com.familylink.buddy.child.BuildConfig
+import com.familylink.buddy.child.MainActivity
 import com.familylink.buddy.child.R
 import com.familylink.buddy.child.data.AlarmClockConfig
 import com.familylink.buddy.child.data.AppLimitsManager
@@ -51,14 +53,19 @@ import com.familylink.buddy.child.ui.SetupGuideHelper
 import com.familylink.buddy.child.widget.FamilyBuddyWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedWriter
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.OutputStreamWriter
 import java.io.PrintWriter
 import java.net.ServerSocket
 import java.net.Socket
@@ -78,6 +85,14 @@ class LocalHttpServer(
         const val MAX_VOICE_AUDIO_BYTES = 8 * 1024 * 1024
         const val FAMILY_CHAT_CHANNEL_ID = "family_chat_messages"
         const val FAMILY_CHAT_NOTIFICATION_ID = 2401
+        const val SSE_KEEPALIVE_INTERVAL_MS = 25_000L
+        const val SSE_KEEPALIVE_COMMENT = ": keepalive\n\n"
+        const val SSE_RESPONSE_HEADERS =
+            "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: text/event-stream\r\n" +
+                "Cache-Control: no-cache\r\n" +
+                "Connection: keep-alive\r\n" +
+                "Access-Control-Allow-Origin: *\r\n\r\n"
         @Volatile private var instance: LocalHttpServer? = null
 
         data class FamilyMessageValidationResult(
@@ -423,10 +438,15 @@ class LocalHttpServer(
                 )
             }
 
+            val oppositeSender = if (viewer == "parent") "child" else "parent"
+            val maxOppositeTs = dbHelper.getLatestMessageFromSender(oppositeSender)?.timestamp ?: 0L
             val rawTimestamp = bodyJson?.optLong("timestamp", 0L)
                 ?: queryParams["timestamp"]?.toLongOrNull()
                 ?: 0L
-            val effectiveTimestamp = if (rawTimestamp > 0L) rawTimestamp else nowMs
+            val requestedTs = if (rawTimestamp > 0L) rawTimestamp else nowMs
+            // Anchor read cursor strictly to stored opposite-sender timestamps to prevent
+            // cross-device clock skew from suppressing future unread notifications.
+            val effectiveTimestamp = if (maxOppositeTs <= 0L) 0L else minOf(requestedTs, maxOppositeTs)
 
             dbHelper.markFamilyMessagesRead(viewer, effectiveTimestamp)
             val remainingUnread = dbHelper.getUnreadCountForViewer(viewer)
@@ -457,6 +477,47 @@ class LocalHttpServer(
         }
 
         /**
+         * Builds the compact parent-facing chat summary JSON payload shared by `/status`,
+         * `/volume_report`, and the `GET /comms/events` SSE stream.
+         */
+        fun buildChatSummaryJson(
+            unreadCount: Int,
+            latestChildMsg: FamilyChatMessage?
+        ): JSONObject {
+            return JSONObject().apply {
+                put("unreadChatCount", unreadCount)
+                if (latestChildMsg != null) {
+                    put("latestChildChatId", latestChildMsg.id)
+                    put("latestChildChatType", latestChildMsg.type)
+                    put("latestChildChatText", latestChildMsg.text)
+                    put("latestChildChatDurationMs", latestChildMsg.durationMs)
+                    put("latestChildChatTimestamp", latestChildMsg.timestamp)
+                } else {
+                    put("latestChildChatId", "")
+                    put("latestChildChatType", "")
+                    put("latestChildChatText", "")
+                    put("latestChildChatDurationMs", 0L)
+                    put("latestChildChatTimestamp", 0L)
+                }
+            }
+        }
+
+        /**
+         * Builds a single-line JSON string for `GET /comms/events` SSE `chat_update` events.
+         */
+        fun buildChatSseEventPayload(
+            unreadCount: Int,
+            latestChildMsg: FamilyChatMessage?
+        ): String = buildChatSummaryJson(unreadCount, latestChildMsg).toString()
+
+        /**
+         * Formats an SSE event frame (`event: <name>\ndata: <json>\n\n`).
+         */
+        fun formatSseEvent(eventName: String, dataJson: String): String {
+            return "event: $eventName\ndata: $dataJson\n\n"
+        }
+
+        /**
          * Appends parent-facing unread chat count and latest child chat message metadata to
          * `/status` and `/volume_report` JSON responses.
          */
@@ -466,19 +527,74 @@ class LocalHttpServer(
         ) {
             val unreadCount = dbHelper.getUnreadCountForViewer("parent")
             val latestChild = dbHelper.getLatestMessageFromSender("child")
-            json.put("unreadChatCount", unreadCount)
-            if (latestChild != null) {
-                json.put("latestChildChatId", latestChild.id)
-                json.put("latestChildChatType", latestChild.type)
-                json.put("latestChildChatText", latestChild.text)
-                json.put("latestChildChatDurationMs", latestChild.durationMs)
-                json.put("latestChildChatTimestamp", latestChild.timestamp)
+            val summary = buildChatSummaryJson(unreadCount, latestChild)
+            val keys = summary.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                json.put(key, summary.get(key))
+            }
+        }
+
+        /**
+         * Appends live Kid Alarm Clock and Shared App Pool summary fields to `/volume_report`
+         * for the parent Focus Dashboard.
+         */
+        fun appendFocusSummaryToVolumeReport(
+            json: JSONObject,
+            alarmConfig: AlarmClockConfig,
+            appLimitsManager: AppLimitsManager
+        ) {
+            val safeAlarm = alarmConfig.sanitized()
+            json.put("alarmEnabled", safeAlarm.isEnabled)
+            json.put("alarmHour", safeAlarm.hour)
+            json.put("alarmMinute", safeAlarm.minute)
+            json.put("alarmDays", JSONArray(safeAlarm.activeDays))
+
+            appLimitsManager.checkMidnightReset()
+            val categories = appLimitsManager.getRules().categories
+            if (categories.isEmpty()) {
+                json.put("sharedPoolCategoryName", "")
+                json.put("sharedPoolTotalMinutes", 0)
+                json.put("sharedPoolRemainingMinutes", 0)
             } else {
-                json.put("latestChildChatId", "")
-                json.put("latestChildChatType", "")
-                json.put("latestChildChatText", "")
-                json.put("latestChildChatDurationMs", 0L)
-                json.put("latestChildChatTimestamp", 0L)
+                val primary = categories.firstOrNull { it.packages.isNotEmpty() } ?: categories.first()
+                val totalMinutes = categories.sumOf {
+                    appLimitsManager.getEffectiveCategoryLimitMinutes(it)
+                }
+                val remainingMinutes = categories.sumOf { cat ->
+                    val eff = appLimitsManager.getEffectiveCategoryLimitMinutes(cat)
+                    val usedMin = (appLimitsManager.getCategoryUsageSeconds(cat.id) / 60L).toInt()
+                    (eff - usedMin).coerceAtLeast(0)
+                }
+                json.put("sharedPoolCategoryName", primary.name)
+                json.put("sharedPoolTotalMinutes", totalMinutes)
+                json.put("sharedPoolRemainingMinutes", remainingMinutes)
+            }
+        }
+
+        /**
+         * Eagerly creates the high-priority Family Chat notification channel so channel settings
+         * are available before the first parent message arrives.
+         */
+        fun ensureFamilyChatNotificationChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    ?: return
+                val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                val audioAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val channel = NotificationChannel(
+                    FAMILY_CHAT_CHANNEL_ID,
+                    context.getString(R.string.comms_notif_channel_name),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = context.getString(R.string.comms_notif_channel_desc)
+                    setSound(soundUri, audioAttrs)
+                    enableVibration(true)
+                }
+                manager.createNotificationChannel(channel)
             }
         }
 
@@ -1016,12 +1132,15 @@ class LocalHttpServer(
 
     private var serverSocket: ServerSocket? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    @Volatile
     private var isRunning = false
+    private val isRunningFlow = MutableStateFlow(false)
     private val scope = CoroutineScope(Dispatchers.IO)
 
     fun start() {
         if (isRunning) return
         isRunning = true
+        isRunningFlow.value = true
 
         try {
             val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
@@ -1055,12 +1174,14 @@ class LocalHttpServer(
                 Log.e(TAG, "Exception in server loop", e)
             } finally {
                 isRunning = false
+                isRunningFlow.value = false
             }
         }.start()
     }
 
     fun stop() {
         isRunning = false
+        isRunningFlow.value = false
         try {
             wifiLock?.let {
                 if (it.isHeld) {
@@ -1255,6 +1376,11 @@ class LocalHttpServer(
                     }
                     put("timestamp", System.currentTimeMillis())
                     appendChatSummaryToStatusJson(this, CommunicationDatabaseHelper.getInstance(context))
+                    appendFocusSummaryToVolumeReport(
+                        this,
+                        repository.getAlarmClockConfigSync(),
+                        AppLimitsManager.getInstance(context)
+                    )
                 }
 
                 sendHttpResponse(writer, 200, "OK", responseJson.toString())
@@ -1393,6 +1519,8 @@ class LocalHttpServer(
                 } else {
                     sendHttpResponse(writer, 400, "Bad Request", "{\"status\":\"error\",\"message\":\"Missing totalRemainingMinutes\"}")
                 }
+            } else if (path == "/comms/events" && method.equals("GET", ignoreCase = true)) {
+                handleCommsEventsSse(client)
             } else if (path == "/comms/messages" && method.equals("GET", ignoreCase = true)) {
                 handleGetFamilyMessages(writer, queryParams)
             } else if (path == "/comms/messages" && method.equals("POST", ignoreCase = true)) {
@@ -2447,6 +2575,67 @@ class LocalHttpServer(
         }
     }
 
+    private fun handleCommsEventsSse(client: Socket) {
+        try {
+            client.tcpNoDelay = true
+            val out = BufferedWriter(OutputStreamWriter(client.getOutputStream(), Charsets.UTF_8))
+            out.write(SSE_RESPONSE_HEADERS)
+            out.flush()
+
+            val dbHelper = CommunicationDatabaseHelper.getInstance(context)
+
+            fun currentEventPayload(): String {
+                val unread = dbHelper.getUnreadCountForViewer("parent")
+                val latestChild = dbHelper.getLatestMessageFromSender("child")
+                return buildChatSseEventPayload(unread, latestChild)
+            }
+
+            runBlocking {
+                val updates = Channel<Unit>(Channel.CONFLATED)
+                val collectorJob = launch(Dispatchers.IO) {
+                    dbHelper.familyMessagesUpdatedFlow.collect {
+                        updates.trySend(Unit)
+                    }
+                }
+                val stopWatcherJob = launch(Dispatchers.IO) {
+                    isRunningFlow.first { !it }
+                    updates.close()
+                }
+                try {
+                    var lastSentPayload = currentEventPayload()
+                    out.write(formatSseEvent("chat_update", lastSentPayload))
+                    out.flush()
+
+                    while (isRunning && !client.isClosed) {
+                        val signal = withTimeoutOrNull(SSE_KEEPALIVE_INTERVAL_MS) {
+                            updates.receiveCatching()
+                        }
+                        if (!isRunning || client.isClosed) break
+                        if (signal == null) {
+                            out.write(SSE_KEEPALIVE_COMMENT)
+                            out.flush()
+                        } else if (signal.isClosed) {
+                            break
+                        } else {
+                            val nextPayload = currentEventPayload()
+                            if (nextPayload != lastSentPayload) {
+                                out.write(formatSseEvent("chat_update", nextPayload))
+                                out.flush()
+                                lastSentPayload = nextPayload
+                            }
+                        }
+                    }
+                } finally {
+                    collectorJob.cancel()
+                    stopWatcherJob.cancel()
+                    updates.close()
+                }
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "SSE /comms/events client closed: ${e.message}")
+        }
+    }
+
     private fun handleGetFamilyMessages(writer: PrintWriter, queryParams: Map<String, String>) {
         try {
             val limit = clampLogsLimit(queryParams["limit"], defaultVal = 200, maxVal = 500)
@@ -2482,14 +2671,14 @@ class LocalHttpServer(
             }
 
             val dbHelper = CommunicationDatabaseHelper.getInstance(context)
-            dbHelper.insertFamilyMessage(message)
+            val storedMessage = dbHelper.insertFamilyMessageMonotonic(message)
 
-            if (message.sender == "parent") {
+            if (storedMessage.sender == "parent") {
                 if (CommsActivity.isForegroundActive) {
-                    dbHelper.markFamilyMessagesRead("child", maxOf(System.currentTimeMillis(), message.timestamp))
+                    dbHelper.markFamilyMessagesRead("child", storedMessage.timestamp)
                     playIncomingChatChime(context)
                 } else {
-                    postIncomingFamilyMessageNotification(context, message)
+                    postIncomingFamilyMessageNotification(context, storedMessage)
                     scope.launch {
                         try {
                             FamilyBuddyWidget().updateAll(context.applicationContext)
@@ -2502,7 +2691,7 @@ class LocalHttpServer(
 
             val responseJson = JSONObject().apply {
                 put("status", "success")
-                put("message", message.toJson())
+                put("message", storedMessage.toJson())
             }
             sendHttpResponse(writer, 200, "OK", responseJson.toString())
         } catch (e: Exception) {
@@ -2691,23 +2880,7 @@ class LocalHttpServer(
     private fun postIncomingFamilyMessageNotification(context: Context, message: FamilyChatMessage) {
         try {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                val audioAttrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-                val channel = NotificationChannel(
-                    FAMILY_CHAT_CHANNEL_ID,
-                    context.getString(R.string.comms_notif_channel_name),
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = context.getString(R.string.comms_notif_channel_desc)
-                    setSound(soundUri, audioAttrs)
-                    enableVibration(true)
-                }
-                manager.createNotificationChannel(channel)
-            }
+            ensureFamilyChatNotificationChannel(context)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val hasPermission = ContextCompat.checkSelfPermission(
@@ -2720,15 +2893,20 @@ class LocalHttpServer(
                 }
             }
 
-            val openIntent = Intent(context, CommsActivity::class.java).apply {
+            val mainIntent = Intent(context, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
-            val pendingIntent = PendingIntent.getActivity(
-                context,
-                FAMILY_CHAT_NOTIFICATION_ID,
-                openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
+            val openIntent = Intent(context, CommsActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            val pendingIntent = TaskStackBuilder.create(context).run {
+                addNextIntent(mainIntent)
+                addNextIntent(openIntent)
+                getPendingIntent(
+                    FAMILY_CHAT_NOTIFICATION_ID,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
 
             val contentText = if (message.type == "voice") {
                 context.getString(

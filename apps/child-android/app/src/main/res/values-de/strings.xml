@@ -441,4 +441,13 @@
     <string name="wizard_alarm_btn_granted">Bereit</string>
     <string name="wizard_alarm_btn_exact">Exakte Wecker erlauben</string>
     <string name="wizard_alarm_btn_fullscreen">Vollbild erlauben</string>
+
+    <!-- Wizard Chat & System Notifications (POST_NOTIFICATIONS) Strings -->
+    <string name="wizard_post_notif_title">Chat- &amp; Systembenachrichtigungen</string>
+    <string name="wizard_post_notif_active">Benachrichtigungen erlaubt ✓</string>
+    <string name="wizard_post_notif_inactive">Berechtigung fehlt — eingehende Nachrichten werden nicht angezeigt</string>
+    <string name="wizard_post_notif_desc">Ermöglicht dem Tablet, eingehende Eltern-Nachrichten, Anrufe und den Kinder-Wecker sofort als Systembenachrichtigung anzuzeigen.</string>
+    <string name="wizard_post_notif_btn_grant">Erlauben</string>
+    <string name="wizard_post_notif_btn_settings">Einstellungen</string>
+    <string name="wizard_post_notif_btn_granted">Bereit</string>
 </resources>

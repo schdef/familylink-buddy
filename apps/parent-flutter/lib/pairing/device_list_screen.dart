@@ -39,6 +39,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
   final Map<String, int> _deviceUnreadChatCounts = {};
   StreamSubscription<String>? _openChatSub;
   bool _handledPendingNotification = false;
+  bool _isOpeningChat = false;
 
   @override
   void initState() {
@@ -68,12 +69,15 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
 
   void _openChatForDeviceId(String deviceId) {
     if (!mounted || _devices.isEmpty) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    if (_isOpeningChat) return;
     if (ChatNotificationService.instance.activeChatDeviceId == deviceId) return;
     final match = _devices.cast<PairedDevice?>().firstWhere(
           (d) => d?.id == deviceId || d?.token == deviceId,
           orElse: () => null,
         );
     if (match == null) return;
+    _isOpeningChat = true;
     Navigator.of(context)
         .push(
       MaterialPageRoute(
@@ -89,6 +93,8 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
         _deviceUnreadChatCounts[match.id] = 0;
       });
       _loadDevices();
+    }).whenComplete(() {
+      _isOpeningChat = false;
     });
   }
 
@@ -106,6 +112,10 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
         _devices = devices;
         _isLoading = false;
       });
+      unawaited(ChatNotificationService.instance.syncMonitoredDevices(devices));
+      if (devices.isNotEmpty) {
+        unawaited(ChatNotificationService.instance.requestNotificationPermission());
+      }
 
       for (final device in devices) {
         final ip = (device.localIpAddress != null && device.localIpAddress!.isNotEmpty)

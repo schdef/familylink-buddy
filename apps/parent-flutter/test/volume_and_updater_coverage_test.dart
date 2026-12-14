@@ -398,6 +398,12 @@ void main() {
         expect(lastLevel, 12);
         expect(find.text('8/15'), findsOneWidget);
 
+        // Expand Other Volumes to access Mute All
+        final expandBtn = find.byKey(const ValueKey('expand_other_volumes_button'));
+        await tester.ensureVisible(expandBtn);
+        await tester.tap(expandBtn);
+        await tester.pumpAndSettle();
+
         // Tap Mute All on failure -> rolls back
         final muteBtn = find.byKey(const ValueKey('btn_mute_all'));
         await tester.ensureVisible(muteBtn);
@@ -704,21 +710,27 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // BedtimeScheduleScreen
-        await tester.tap(find.text('Bedtime & Wi-Fi'));
-        await tester.pumpAndSettle();
-        expect(find.byType(BedtimeScheduleScreen), findsOneWidget);
-        Navigator.of(tester.element(find.byType(BedtimeScheduleScreen))).pop();
-        await tester.pumpAndSettle();
-
-        // ScreenshotScreen
+        // ScreenshotScreen (on Focus tab)
         await tester.tap(find.text('Screenshot & Camera'));
         await tester.pumpAndSettle();
         expect(find.byType(ScreenshotScreen), findsOneWidget);
         Navigator.of(tester.element(find.byType(ScreenshotScreen))).pop();
         await tester.pumpAndSettle();
 
+        // Switch to Overview tab for Bedtime, Calls, and Chats
+        await tester.tap(find.byKey(const ValueKey('dashboard_tab_overview')));
+        await tester.pumpAndSettle();
+
+        // BedtimeScheduleScreen
+        await tester.ensureVisible(find.text('Bedtime & Wi-Fi'));
+        await tester.tap(find.text('Bedtime & Wi-Fi'));
+        await tester.pumpAndSettle();
+        expect(find.byType(BedtimeScheduleScreen), findsOneWidget);
+        Navigator.of(tester.element(find.byType(BedtimeScheduleScreen))).pop();
+        await tester.pumpAndSettle();
+
         // CallsScreen
+        await tester.ensureVisible(find.byKey(const ValueKey('action_calls_button')));
         await tester.tap(find.byKey(const ValueKey('action_calls_button')));
         await tester.pumpAndSettle();
         expect(find.byType(CallsScreen), findsOneWidget);
@@ -726,6 +738,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // ChatsScreen
+        await tester.ensureVisible(find.byKey(const ValueKey('action_chats_button')));
         await tester.tap(find.byKey(const ValueKey('action_chats_button')));
         await tester.pumpAndSettle();
         expect(find.byType(ChatsScreen), findsOneWidget);

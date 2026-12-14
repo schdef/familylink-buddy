@@ -1,5 +1,6 @@
 package com.familylink.buddy.child.ui
 
+import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.AlarmManager
 import android.app.NotificationManager
@@ -9,6 +10,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -17,6 +19,8 @@ import android.text.TextUtils
 import android.util.Log
 import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.familylink.buddy.child.data.AccessibilityAutoRecovery
 import com.familylink.buddy.child.service.WifiAccessibilityHelperService
 import androidx.compose.animation.AnimatedVisibility
@@ -337,6 +341,43 @@ object SetupGuideHelper {
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to open full-screen intent settings, falling back to app details", e)
             }
+        }
+        openAppDetailsSettings(context)
+    }
+
+    /**
+     * Checks if system notifications (and `POST_NOTIFICATIONS` on Android 13+) are enabled for the app.
+     */
+    fun hasPostNotificationsPermission(context: Context): Boolean {
+        return try {
+            val runtimeGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
+            runtimeGranted && NotificationManagerCompat.from(context).areNotificationsEnabled()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error checking POST_NOTIFICATIONS permission", e)
+            false
+        }
+    }
+
+    /**
+     * Opens Android App Notification Settings for FamilyLink Buddy.
+     */
+    fun openAppNotificationSettings(context: Context) {
+        try {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            context.startActivity(intent)
+            return
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to open app notification settings, falling back to app details", e)
         }
         openAppDetailsSettings(context)
     }

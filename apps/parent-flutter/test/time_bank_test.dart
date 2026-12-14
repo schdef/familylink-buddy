@@ -464,6 +464,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.ensureVisible(find.byKey(const ValueKey('dashboard_tab_overview')));
+      await tester.tap(find.byKey(const ValueKey('dashboard_tab_overview')));
+      await tester.pumpAndSettle();
+
       final tbBtn = find.byKey(const ValueKey('action_time_bank_button'));
       expect(tbBtn, findsOneWidget);
       await tester.ensureVisible(tbBtn);

@@ -1,8 +1,12 @@
 package com.familylink.buddy.child
 
+import com.familylink.buddy.child.data.AlarmClockConfig
+import com.familylink.buddy.child.data.AppLimitsManager
 import com.familylink.buddy.child.data.AppRules
 import com.familylink.buddy.child.data.AudioPlaybackManager
 import com.familylink.buddy.child.data.BedtimeSchedule
+import com.familylink.buddy.child.data.CategoryConfig
+import com.familylink.buddy.child.data.FamilyChatMessage
 import com.familylink.buddy.child.data.TimeBankState
 import com.familylink.buddy.child.data.UpdateManager
 import com.familylink.buddy.child.service.LocalHttpServer
@@ -791,5 +795,89 @@ class LocalHttpServerLogicTest {
         assertEquals("", json.getString("latestChildChatText"))
         assertEquals(0L, json.getLong("latestChildChatDurationMs"))
         assertEquals(0L, json.getLong("latestChildChatTimestamp"))
+    }
+
+    @Test
+    fun testCommsEventsSseAuthAndPayloadFormatting() {
+        val token = "sec_sse_token_99"
+        assertFalse(LocalHttpServer.isAuthorizedRequest("/comms/events", token, null))
+        assertFalse(LocalHttpServer.isAuthorizedRequest("/comms/events", token, "wrong_token"))
+        assertTrue(LocalHttpServer.isAuthorizedRequest("/comms/events", token, token))
+
+        val emptyPayload = LocalHttpServer.buildChatSseEventPayload(0, null)
+        assertFalse(emptyPayload.contains("\n"))
+        val emptyObj = JSONObject(emptyPayload)
+        assertEquals(0, emptyObj.getInt("unreadChatCount"))
+        assertEquals("", emptyObj.getString("latestChildChatId"))
+        assertEquals(0L, emptyObj.getLong("latestChildChatTimestamp"))
+
+        val childMsg = FamilyChatMessage(
+            id = "c_sse_1",
+            sender = "child",
+            type = "text",
+            text = "Line 1\nLine 2",
+            timestamp = 1734000123000L
+        )
+        val payload = LocalHttpServer.buildChatSseEventPayload(3, childMsg)
+        assertFalse("SSE payload must stay single-line", payload.contains("\n"))
+        val obj = JSONObject(payload)
+        assertEquals(3, obj.getInt("unreadChatCount"))
+        assertEquals("c_sse_1", obj.getString("latestChildChatId"))
+        assertEquals("text", obj.getString("latestChildChatType"))
+        assertEquals("Line 1\nLine 2", obj.getString("latestChildChatText"))
+        assertEquals(1734000123000L, obj.getLong("latestChildChatTimestamp"))
+        assertEquals(0L, obj.getLong("latestChildChatDurationMs"))
+
+        val sseFrame = LocalHttpServer.formatSseEvent("chat_update", payload)
+        assertEquals("event: chat_update\ndata: $payload\n\n", sseFrame)
+        assertEquals(": keepalive\n\n", LocalHttpServer.SSE_KEEPALIVE_COMMENT)
+    }
+
+    @Test
+    fun testAppendFocusSummaryToVolumeReport() {
+        val manager = AppLimitsManager { "2026-12-14" }
+
+        // Empty categories & disabled alarm
+        val emptyJson = JSONObject()
+        LocalHttpServer.appendFocusSummaryToVolumeReport(
+            emptyJson,
+            AlarmClockConfig(isEnabled = false, hour = 7, minute = 0, activeDays = listOf(1, 2, 3, 4, 5)),
+            manager
+        )
+        assertFalse(emptyJson.getBoolean("alarmEnabled"))
+        assertEquals(7, emptyJson.getInt("alarmHour"))
+        assertEquals(0, emptyJson.getInt("alarmMinute"))
+        assertEquals(5, emptyJson.getJSONArray("alarmDays").length())
+        assertEquals("", emptyJson.getString("sharedPoolCategoryName"))
+        assertEquals(0, emptyJson.getInt("sharedPoolTotalMinutes"))
+        assertEquals(0, emptyJson.getInt("sharedPoolRemainingMinutes"))
+
+        // Active alarm + categories with usage & bonus
+        manager.updateRules(
+            AppRules(
+                categories = listOf(
+                    CategoryConfig("games", "Games", dailyMinutes = 40, packages = setOf("com.game.a")),
+                    CategoryConfig("video", "Video", dailyMinutes = 20, packages = setOf("com.video.b"))
+                )
+            )
+        )
+        manager.setCategoryUsageSeconds("games", 14 * 60L) // 14 min used -> 26 min left
+        manager.setCategoryUsageSeconds("video", 5 * 60L) // 5 min used -> 15 min left
+        manager.addBonusMinutes("games", 10) // games effective 50 -> 36 min left
+
+        val activeJson = JSONObject()
+        LocalHttpServer.appendFocusSummaryToVolumeReport(
+            activeJson,
+            AlarmClockConfig(isEnabled = true, hour = 6, minute = 45, activeDays = listOf(1, 3, 5)),
+            manager
+        )
+        assertTrue(activeJson.getBoolean("alarmEnabled"))
+        assertEquals(6, activeJson.getInt("alarmHour"))
+        assertEquals(45, activeJson.getInt("alarmMinute"))
+        val daysArr = activeJson.getJSONArray("alarmDays")
+        assertEquals(listOf(1, 3, 5), (0 until daysArr.length()).map { daysArr.getInt(it) })
+        assertEquals("Games", activeJson.getString("sharedPoolCategoryName"))
+        assertEquals(70, activeJson.getInt("sharedPoolTotalMinutes"))
+        assertEquals(51, activeJson.getInt("sharedPoolRemainingMinutes"))
     }
 }

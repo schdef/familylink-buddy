@@ -1,5 +1,7 @@
 package com.familylink.buddy.child
 
+import android.Manifest
+import android.os.Build
 import android.view.accessibility.AccessibilityEvent
 import androidx.compose.ui.graphics.Color
 import com.familylink.buddy.child.data.AppInterceptionResult
@@ -803,5 +805,38 @@ class WidgetAndUiLogicTest {
 
         assertEquals("7/15", formatVolumeLabel(7, 15))
         assertEquals("N/A", formatVolumeLabel(-1, 15))
+
+        // Combined initial runtime permission request (avoids API 33+ launch race)
+        assertEquals(
+            listOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.CAMERA),
+            computeMissingInitialRuntimePermissions(
+                hasCameraPermission = false,
+                hasNotificationPermission = false,
+                sdkInt = Build.VERSION_CODES.TIRAMISU
+            )
+        )
+        assertEquals(
+            listOf(Manifest.permission.POST_NOTIFICATIONS),
+            computeMissingInitialRuntimePermissions(
+                hasCameraPermission = true,
+                hasNotificationPermission = false,
+                sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            )
+        )
+        assertEquals(
+            listOf(Manifest.permission.CAMERA),
+            computeMissingInitialRuntimePermissions(
+                hasCameraPermission = false,
+                hasNotificationPermission = false,
+                sdkInt = Build.VERSION_CODES.S
+            )
+        )
+        assertTrue(
+            computeMissingInitialRuntimePermissions(
+                hasCameraPermission = true,
+                hasNotificationPermission = true,
+                sdkInt = Build.VERSION_CODES.TIRAMISU
+            ).isEmpty()
+        )
     }
 }

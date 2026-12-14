@@ -4,6 +4,7 @@ import com.familylink.buddy.child.data.CommunicationDatabaseHelper
 import com.familylink.buddy.child.data.FamilyChatMessage
 import com.familylink.buddy.child.data.FamilyMessageEditOutcome
 import com.familylink.buddy.child.data.WalkieTalkieAudioManager
+import com.familylink.buddy.child.service.CommsActivity
 import com.familylink.buddy.child.service.LocalHttpServer
 import org.json.JSONArray
 import org.json.JSONObject
@@ -513,5 +514,59 @@ class WalkieTalkieChatLogicTest {
         val statusAfterRead = JSONObject()
         LocalHttpServer.appendChatSummaryToStatusJson(statusAfterRead, dbHelper)
         assertEquals(0, statusAfterRead.getInt("unreadChatCount"))
+    }
+
+    @Test
+    fun testClockSkewSafeMonotonicInsertAndReadAnchoring() {
+        // 1. Child sends at serverNow=10_000L; parent sends with skewed behind clock (1_000L)
+        val c1 = dbHelper.insertFamilyMessageMonotonic(
+            FamilyChatMessage(id = "c_skew_1", sender = "child", type = "text", text = "Hi Mom", timestamp = 10_000L),
+            serverNowMs = 10_000L
+        )
+        assertEquals(10_000L, c1.timestamp)
+
+        // Parent's behind-clock message is normalized monotonically above 10_000L
+        val p1 = dbHelper.insertFamilyMessageMonotonic(
+            FamilyChatMessage(id = "p_skew_1", sender = "parent", type = "text", text = "Hi Kid", timestamp = 1_000L),
+            serverNowMs = 9_500L
+        )
+        assertEquals(10_001L, p1.timestamp)
+        assertEquals(1, dbHelper.getUnreadCountForViewer("child"))
+
+        // Idempotent retry keeps existing timestamp
+        val p1Retry = dbHelper.insertFamilyMessageMonotonic(
+            FamilyChatMessage(id = "p_skew_1", sender = "parent", type = "text", text = "Hi Kid", timestamp = 1_000L),
+            serverNowMs = 20_000L
+        )
+        assertEquals(10_001L, p1Retry.timestamp)
+
+        // 2. Parent marks read with a wildly future-skewed clock (99_999_999L)
+        val readResult = LocalHttpServer.validateAndMarkFamilyMessagesRead(
+            dbHelper,
+            JSONObject().put("viewer", "parent").put("timestamp", 99_999_999L)
+        )
+        assertEquals(200, readResult.httpStatus)
+        // Clamped strictly to latest child message timestamp (10_000L)
+        assertEquals(10_000L, readResult.timestamp)
+        assertEquals(0, readResult.unreadCount)
+
+        // Subsequent child message at 10_002L is NOT swallowed by future read cursor
+        val c2 = dbHelper.insertFamilyMessageMonotonic(
+            FamilyChatMessage(id = "c_skew_2", sender = "child", type = "text", text = "Are you there?", timestamp = 10_002L),
+            serverNowMs = 10_002L
+        )
+        assertEquals(10_002L, c2.timestamp)
+        assertEquals(1, dbHelper.getUnreadCountForViewer("parent"))
+
+        // 3. Child read anchoring clamps to max stored parent message timestamp (10_001L)
+        assertEquals(
+            10_001L,
+            CommsActivity.computeAnchoredChildReadTimestamp(dbHelper, latestTimestamp = 99_999_999L)
+        )
+        dbHelper.clearFamilyMessages()
+        assertEquals(
+            0L,
+            CommsActivity.computeAnchoredChildReadTimestamp(dbHelper, latestTimestamp = 99_999_999L)
+        )
     }
 }

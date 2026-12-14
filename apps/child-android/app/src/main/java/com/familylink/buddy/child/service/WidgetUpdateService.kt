@@ -263,6 +263,7 @@ class WidgetUpdateService : Service() {
             .edit().putBoolean("service_running", true).apply()
         repository = FamilyTimeRepository(applicationContext)
         createNotificationChannel()
+        LocalHttpServer.ensureFamilyChatNotificationChannel(applicationContext)
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
