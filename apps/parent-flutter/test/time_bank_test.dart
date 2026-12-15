@@ -113,7 +113,7 @@ void main() {
       );
       expect(addOk, isTrue);
       expect(repo.balance, 15);
-      expect(repo.todayDeltaMinutes, 15);
+      expect(repo.todayDeltaMinutes, 0);
       expect(repo.transactions.first.type, 'MANUAL_AWARD');
       expect(repo.transactions.first.amount, 15);
 
@@ -127,7 +127,7 @@ void main() {
       );
       expect(deductOk, isTrue);
       expect(repo.balance, 5);
-      expect(repo.todayDeltaMinutes, 5);
+      expect(repo.todayDeltaMinutes, 0);
       expect(repo.transactions.first.type, 'MANUAL_DEDUCT');
       expect(repo.transactions.first.amount, -10);
       expect(repo.transactions.first.categoryId, 'cat-games');
@@ -137,6 +137,59 @@ void main() {
       expect(capturedBodies[0].containsKey('categoryId'), isFalse);
       expect(capturedBodies[1]['amount'], -10);
       expect(capturedBodies[1]['categoryId'], 'cat-games');
+    });
+
+    test('fetchState syncs COIN_ACTIVATION transaction and todayDeltaMinutes after child activates coins', () async {
+      final mockClient = MockClient((request) async {
+        if (request.url.path == '/time_bank/state') {
+          return http.Response(
+            jsonEncode({
+              'isEnabled': true,
+              'isChildVisible': true,
+              'balance': 20,
+              'todayDeltaMinutes': 15,
+              'transactions': [
+                {
+                  'id': 'tx-act-1',
+                  'timestamp': DateTime(2026, 12, 15, 14, 0).millisecondsSinceEpoch,
+                  'type': 'COIN_ACTIVATION',
+                  'amount': -15,
+                  'description': 'Coins für heute aktiviert',
+                  'emoji': '⚡',
+                  'date': '2026-12-15',
+                  'categoryId': 'cat-games',
+                },
+                {
+                  'id': 'tx-award-1',
+                  'timestamp': DateTime(2026, 12, 14, 18, 0).millisecondsSinceEpoch,
+                  'type': 'MANUAL_AWARD',
+                  'amount': 35,
+                  'description': 'Zimmer aufgeräumt',
+                  'emoji': '🧹',
+                  'date': '2026-12-14',
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final repo = TimeBankRepository(httpClient: mockClient);
+      final ok = await repo.fetchState(
+        testDevice.fcmToken,
+        localIpAddress: testDevice.localIpAddress,
+      );
+
+      expect(ok, isTrue);
+      expect(repo.balance, 20);
+      expect(repo.todayDeltaMinutes, 15);
+      expect(repo.transactions.length, 2);
+      expect(repo.transactions.first.type, 'COIN_ACTIVATION');
+      expect(repo.transactions.first.amount, -15);
+      expect(repo.transactions.first.categoryId, 'cat-games');
     });
 
     test('setTimeBankEnabled and setChildVisible post to /time_bank/settings', () async {
@@ -240,7 +293,7 @@ void main() {
 
       expect(find.text('30'), findsOneWidget);
       expect(find.byKey(const ValueKey('today_impact_pill')), findsOneWidget);
-      expect(find.text('+15 Min. mehr Zeit heute'), findsOneWidget);
+      expect(find.text('+15 Min. heute aktiviert'), findsOneWidget);
       expect(find.text('+15 Min.'), findsOneWidget);
 
       final addBtn = find.byKey(const ValueKey('btn_add_time_bonus'));
@@ -276,8 +329,8 @@ void main() {
       expect(adjustedRequests.first['description'], 'Zu spät ins Bett');
       expect(adjustedRequests.first['categoryId'], 'cat-games');
       expect(repo.balance, 0);
-      expect(repo.todayDeltaMinutes, -15);
-      expect(find.text('-15 Min. weniger Zeit heute'), findsOneWidget);
+      expect(repo.todayDeltaMinutes, 15);
+      expect(find.text('+15 Min. heute aktiviert'), findsOneWidget);
       expect(find.text('-30 Min.'), findsOneWidget);
     });
 
@@ -329,7 +382,91 @@ void main() {
       expect(find.text('Pool: cat-deleted'), findsOneWidget);
     });
 
-    test('adjustTimeCoins clamps balance at >= 0, keeps todayDeltaMinutes signed, ignores 0, and returns false on error', () async {
+    testWidgets('TimeBankScreen and TimeBankActivityScreen render COIN_ACTIVATION badge and summary accurately', (tester) async {
+      final now = DateTime.now();
+      final mockClient = MockClient((request) async {
+        if (request.url.path == '/time_bank/state') {
+          return http.Response(
+            jsonEncode({
+              'isEnabled': true,
+              'isChildVisible': true,
+              'balance': 25,
+              'todayDeltaMinutes': 15,
+              'transactions': [
+                {
+                  'id': 'tx-act',
+                  'timestamp': now.millisecondsSinceEpoch,
+                  'type': 'COIN_ACTIVATION',
+                  'amount': -15,
+                  'description': 'Spielzeit aktiviert',
+                  'emoji': '⚡',
+                  'date': '2026-12-15',
+                  'categoryId': 'cat-games',
+                },
+                {
+                  'id': 'tx-award',
+                  'timestamp': now.subtract(const Duration(minutes: 10)).millisecondsSinceEpoch,
+                  'type': 'MANUAL_AWARD',
+                  'amount': 40,
+                  'description': 'Mathe geübt',
+                  'emoji': '📚',
+                  'date': '2026-12-15',
+                },
+                {
+                  'id': 'tx-deduct',
+                  'timestamp': now.subtract(const Duration(minutes: 20)).millisecondsSinceEpoch,
+                  'type': 'MANUAL_DEDUCT',
+                  'amount': -5,
+                  'description': 'Regelbruch',
+                  'emoji': '⚠️',
+                  'date': '2026-12-15',
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final repo = TimeBankRepository(httpClient: mockClient);
+      final appLimitsRepo = AppLimitsRepository(httpClient: mockClient);
+      appLimitsRepo.state = appLimitsRepo.state.copyWith(
+        categories: const [
+          AppCategoryRule(id: 'cat-games', name: 'Spiele', dailyLimitMinutes: 60),
+        ],
+      );
+
+      await tester.pumpWidget(
+        buildTestScreen(timeBankRepo: repo, appLimitsRepo: appLimitsRepo),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('+15 Min. heute aktiviert'), findsOneWidget);
+      expect(find.text('Heute aktiviert'), findsOneWidget);
+      expect(find.text('Pool: Spiele'), findsOneWidget);
+      expect(
+        find.text(
+          '1 Time Coin = 1 Min. Bildschirmzeit. Gutgeschriebene Coins bleiben über Tage im Konto gespeichert, bis dein Kind sie selbst für heute aktiviert.',
+        ),
+        findsOneWidget,
+      );
+
+      await tester.ensureVisible(find.text('Verlauf 📊'));
+      await tester.tap(find.text('Verlauf 📊'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(TimeBankActivityScreen), findsOneWidget);
+      expect(find.text('Aktiviert / Ausgegeben'), findsOneWidget);
+      expect(find.text('+40 Min. ⏳'), findsOneWidget);
+      expect(find.text('-20 Min. ⏳'), findsOneWidget);
+      expect(find.text('Heute aktiviert'), findsOneWidget);
+      expect(find.text('Gutgeschrieben'), findsOneWidget);
+      expect(find.text('Abgezogen'), findsOneWidget);
+    });
+
+    test('adjustTimeCoins clamps balance at >= 0, leaves todayDeltaMinutes unchanged, ignores 0, and returns false on error', () async {
       final errorClient = MockClient((_) async => http.Response('Server Error', 500));
       final repo = TimeBankRepository(httpClient: errorClient);
 
@@ -343,7 +480,7 @@ void main() {
       expect(zeroRes, isFalse);
       expect(repo.transactions, isEmpty);
 
-      // Award +10 (offline / 500 -> returns false, saves locally)
+      // Award +10 (offline / 500 -> returns false, saves locally; todayDeltaMinutes stays 0)
       final addRes = await repo.adjustTimeCoins(
         testDevice.fcmToken,
         10,
@@ -353,9 +490,9 @@ void main() {
       );
       expect(addRes, isFalse);
       expect(repo.balance, 10);
-      expect(repo.todayDeltaMinutes, 10);
+      expect(repo.todayDeltaMinutes, 0);
 
-      // Deduct -25 -> balance clamps to 0, todayDeltaMinutes becomes -15
+      // Deduct -25 -> balance clamps to 0, todayDeltaMinutes remains 0
       await repo.adjustTimeCoins(
         testDevice.fcmToken,
         -25,
@@ -364,7 +501,7 @@ void main() {
         localIpAddress: testDevice.localIpAddress,
       );
       expect(repo.balance, 0);
-      expect(repo.todayDeltaMinutes, -15);
+      expect(repo.todayDeltaMinutes, 0);
     });
 
     testWidgets('Add Bonus dialog supports custom minutes, chore preset, and shows device-time extension hint', (tester) async {
@@ -411,8 +548,8 @@ void main() {
       expect(adjustedRequests.first['amount'], 25);
       expect(adjustedRequests.first['description'], 'Zimmer aufgeräumt');
       expect(repo.balance, 25);
-      expect(repo.todayDeltaMinutes, 25);
-      expect(find.text('+25 Min. mehr Zeit heute'), findsOneWidget);
+      expect(repo.todayDeltaMinutes, 0);
+      expect(find.text('Heute keine Coins aktiviert'), findsOneWidget);
     });
 
     testWidgets('TimeBankSettingsScreen and TimeBankTasksScreen localize cleanly in EN and DE', (tester) async {

@@ -536,6 +536,15 @@ void main() {
         emoji: '📚',
         date: 'today',
       );
+      final todayActivationTx = TransactionModel(
+        id: 'tx-today-act',
+        timestamp: now.subtract(const Duration(minutes: 2)),
+        type: 'COIN_ACTIVATION',
+        amount: -5,
+        description: 'Activated 5 coins',
+        emoji: '⚡',
+        date: 'today',
+      );
       final weekTx = TransactionModel(
         id: 'tx-week',
         timestamp: now.subtract(const Duration(days: 3)),
@@ -569,8 +578,9 @@ void main() {
       final mockClient = MockClient((_) async => http.Response(
             jsonEncode({
               'balance': 30,
-              'todayDeltaMinutes': 15,
+              'todayDeltaMinutes': 5,
               'transactions': [
+                todayActivationTx.toJson(),
                 todayTx.toJson(),
                 weekTx.toJson(),
                 if (sameMonthOldTx != null) sameMonthOldTx.toJson(),
@@ -595,10 +605,12 @@ void main() {
 
       // Default: Today filter
       expect(find.text('Today Reading'), findsOneWidget);
+      expect(find.text('Activated 5 coins'), findsOneWidget);
+      expect(find.text('Activated for today'), findsOneWidget);
       expect(find.text('Week Chore Missed'), findsNothing);
       expect(find.text('Ancient Bonus'), findsNothing);
       expect(find.text('+15m ⏳'), findsOneWidget);
-      expect(find.text('-0m ⏳'), findsOneWidget);
+      expect(find.text('-5m ⏳'), findsOneWidget);
 
       // Tap Week filter
       await tester.tap(find.text('Week'));
@@ -606,13 +618,18 @@ void main() {
       expect(find.text('Today Reading'), findsOneWidget);
       expect(find.text('Week Chore Missed'), findsOneWidget);
       expect(find.text('Ancient Bonus'), findsNothing);
-      expect(find.text('-10m ⏳'), findsOneWidget);
+      expect(find.text('-15m ⏳'), findsOneWidget);
 
       // Tap Month filter
       await tester.tap(find.text('Month'));
       await tester.pumpAndSettle();
       expect(find.text('Today Reading'), findsOneWidget);
       if (sameMonthOldTx != null) {
+        await tester.scrollUntilVisible(
+          find.text('Month Start Bonus'),
+          200,
+          scrollable: find.byType(Scrollable).last,
+        );
         expect(find.text('Month Start Bonus'), findsOneWidget);
       }
       expect(find.text('Ancient Bonus'), findsNothing);

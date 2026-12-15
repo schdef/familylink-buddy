@@ -91,11 +91,11 @@ class TimeBankDataTest {
     }
 
     @Test
-    fun testTimeBankSignedAdjustmentsTodayDeltaAndTransactionHistory() {
+    fun testTimeBankWalletAdjustmentsLeaveTodayDeltaUntouchedAcrossDays() {
         val initialState = TimeBankState(isEnabled = true, isChildVisible = true, balance = 10)
         val today = "2026-11-29"
 
-        // 1. Positive award (+15m)
+        // 1. Default deposit (+15 Coins) updates balance ONLY, leaving todayDeltaMinutes = 0
         val (afterPlus, txAfterPlus) = TimeBankHelper.applyAdjustment(
             currentState = initialState,
             currentTransactions = emptyList(),
@@ -107,14 +107,14 @@ class TimeBankDataTest {
             transactionId = "tx-1"
         )
         assertEquals(25, afterPlus.balance)
-        assertEquals(15, afterPlus.todayDeltaMinutes)
-        assertEquals(15, afterPlus.effectiveTodayDelta(today))
+        assertEquals(0, afterPlus.todayDeltaMinutes)
+        assertEquals(0, afterPlus.effectiveTodayDelta(today))
         assertEquals(1, txAfterPlus.size)
         assertEquals("MANUAL_AWARD", txAfterPlus[0].type)
         assertEquals(15, txAfterPlus[0].amount)
         assertEquals("🧹", txAfterPlus[0].emoji)
 
-        // 2. Negative deduction (-20m)
+        // 2. Default wallet deduction (-20 Coins) reduces balance ONLY, leaving todayDeltaMinutes = 0
         val (afterMinus, txAfterMinus) = TimeBankHelper.applyAdjustment(
             currentState = afterPlus,
             currentTransactions = txAfterPlus,
@@ -126,8 +126,8 @@ class TimeBankDataTest {
             transactionId = "tx-2"
         )
         assertEquals(5, afterMinus.balance)
-        assertEquals(-5, afterMinus.todayDeltaMinutes)
-        assertEquals(-5, afterMinus.effectiveTodayDelta(today))
+        assertEquals(0, afterMinus.todayDeltaMinutes)
+        assertEquals(0, afterMinus.effectiveTodayDelta(today))
         assertEquals(2, txAfterMinus.size)
         assertEquals("MANUAL_DEDUCT", txAfterMinus[0].type)
         assertEquals(-20, txAfterMinus[0].amount)
@@ -139,8 +139,7 @@ class TimeBankDataTest {
         assertEquals("tx-2", deserialized[0].id)
         assertEquals("tx-1", deserialized[1].id)
 
-        // 4. Next day rollover resets effectiveTodayDelta to 0 before applying new delta;
-        // balance clamps at >= 0 while todayDeltaMinutes remains signed
+        // 4. Next day rollover: balance clamps >= 0 and survives midnight, todayDeltaMinutes stays 0
         val tomorrow = "2026-11-30"
         assertEquals(0, afterMinus.effectiveTodayDelta(tomorrow))
         val (afterTomorrow, txAfterTomorrow) = TimeBankHelper.applyAdjustment(
@@ -155,14 +154,106 @@ class TimeBankDataTest {
             categoryId = "games"
         )
         assertEquals(0, afterTomorrow.balance)
-        assertEquals(-10, afterTomorrow.todayDeltaMinutes)
-        assertEquals(-10, afterTomorrow.effectiveTodayDelta(tomorrow))
+        assertEquals(0, afterTomorrow.todayDeltaMinutes)
+        assertEquals(0, afterTomorrow.effectiveTodayDelta(tomorrow))
         assertEquals("games", txAfterTomorrow[0].categoryId)
 
         // CategoryId survives JSON serialization roundtrip
         val roundtripWithCat = TimeBankTransaction.deserializeList(TimeBankTransaction.serializeList(txAfterTomorrow))
         assertEquals("games", roundtripWithCat[0].categoryId)
         assertNull(roundtripWithCat[1].categoryId)
+    }
+
+    @Test
+    fun testTimeBankExplicitApplyToTodayDeltaAndKidActivationLifecycle() {
+        val today = "2026-12-14"
+        val tomorrow = "2026-12-15"
+
+        // Explicit applyToTodayDelta = true (legacy/dev-menu immediate adjustment)
+        val (devAdjusted, _) = TimeBankHelper.applyAdjustment(
+            currentState = TimeBankState(isEnabled = true, isChildVisible = true, balance = 10),
+            currentTransactions = emptyList(),
+            amount = 15,
+            description = "Dev",
+            emoji = "⏳",
+            todayDate = today,
+            applyToTodayDelta = true
+        )
+        assertEquals(25, devAdjusted.balance)
+        assertEquals(15, devAdjusted.todayDeltaMinutes)
+
+        // Kid activation: invalid bounds return null
+        val wallet = TimeBankState(isEnabled = true, isChildVisible = true, balance = 25, todayDeltaMinutes = 0, deltaDate = today)
+        assertNull(TimeBankHelper.activateCoins(wallet, emptyList(), 0, "Zero"))
+        assertNull(TimeBankHelper.activateCoins(wallet, emptyList(), -5, "Negative"))
+        assertNull(TimeBankHelper.activateCoins(wallet, emptyList(), 26, "Over balance"))
+
+        // Valid activation of 10 Coins -> balance = 15, todayDeltaMinutes = +10, tx type COIN_ACTIVATION
+        val activated1 = TimeBankHelper.activateCoins(
+            currentState = wallet,
+            currentTransactions = emptyList(),
+            amount = 10,
+            description = "",
+            emoji = "",
+            todayDate = today,
+            timestamp = 5000L,
+            transactionId = "act-1",
+            categoryId = "games"
+        )
+        assertTrue(activated1 != null)
+        val (stateAfterAct1, txAfterAct1) = activated1!!
+        assertEquals(15, stateAfterAct1.balance)
+        assertEquals(10, stateAfterAct1.todayDeltaMinutes)
+        assertEquals(10, stateAfterAct1.effectiveTodayDelta(today))
+        assertEquals(today, stateAfterAct1.deltaDate)
+        assertEquals(1, txAfterAct1.size)
+        assertEquals("COIN_ACTIVATION", txAfterAct1[0].type)
+        assertEquals(-10, txAfterAct1[0].amount)
+        assertEquals("Coins eingelöst", txAfterAct1[0].description)
+        assertEquals("🎮", txAfterAct1[0].emoji)
+        assertEquals("games", txAfterAct1[0].categoryId)
+
+        // Second activation same day accumulates todayDeltaMinutes while depleting remaining balance
+        val activated2 = TimeBankHelper.activateCoins(
+            currentState = stateAfterAct1,
+            currentTransactions = txAfterAct1,
+            amount = 5,
+            description = "Extra Zeit",
+            todayDate = today,
+            timestamp = 6000L,
+            transactionId = "act-2"
+        )!!
+        assertEquals(10, activated2.first.balance)
+        assertEquals(15, activated2.first.todayDeltaMinutes)
+        assertEquals(2, activated2.second.size)
+
+        // Midnight rollover resets today's activated quota to 0 while keeping unspent 10 Coins!
+        assertEquals(0, activated2.first.effectiveTodayDelta(tomorrow))
+        assertEquals(10, activated2.first.balance)
+
+        // New deposit on tomorrow keeps effectiveTodayDelta = 0 and adds to persistent balance
+        val (afterDepositTomorrow, _) = TimeBankHelper.applyAdjustment(
+            currentState = activated2.first,
+            currentTransactions = activated2.second,
+            amount = 20,
+            description = "Mathe",
+            emoji = "📚",
+            todayDate = tomorrow
+        )
+        assertEquals(30, afterDepositTomorrow.balance)
+        assertEquals(0, afterDepositTomorrow.todayDeltaMinutes)
+        assertEquals(0, afterDepositTomorrow.effectiveTodayDelta(tomorrow))
+
+        // Activating on tomorrow starts todayDeltaMinutes from 0 -> +12
+        val activatedTomorrow = TimeBankHelper.activateCoins(
+            currentState = afterDepositTomorrow,
+            currentTransactions = activated2.second,
+            amount = 12,
+            description = "Spielen",
+            todayDate = tomorrow
+        )!!
+        assertEquals(18, activatedTomorrow.first.balance)
+        assertEquals(12, activatedTomorrow.first.todayDeltaMinutes)
     }
 
     @Test

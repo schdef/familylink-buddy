@@ -398,7 +398,7 @@ fun ParentMenuScreen(
                 onClick = {
                     scope.launch {
                         WifiAccessibilityHelperService.adjustGlobalTimeBankDelta(context, 15)
-                        repository.recordTimeBankAdjustment(15, testBonusLabel, "⏳")
+                        repository.recordTimeBankAdjustment(15, testBonusLabel, "⏳", applyToTodayDelta = true)
                         repository.syncFamilyTimeFromAppLimits(AppLimitsManager.getInstance(context), fallbackDeltaAmount = 15)
                         FamilyBuddyWidget().updateAll(context)
                     }
@@ -413,7 +413,7 @@ fun ParentMenuScreen(
                 onClick = {
                     scope.launch {
                         WifiAccessibilityHelperService.adjustGlobalTimeBankDelta(context, -15)
-                        repository.recordTimeBankAdjustment(-15, testDeductLabel, "⚠️")
+                        repository.recordTimeBankAdjustment(-15, testDeductLabel, "⚠️", applyToTodayDelta = true)
                         repository.syncFamilyTimeFromAppLimits(AppLimitsManager.getInstance(context), fallbackDeltaAmount = -15)
                         FamilyBuddyWidget().updateAll(context)
                     }

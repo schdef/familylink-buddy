@@ -601,9 +601,7 @@ class TimeBankRepository extends ChangeNotifier {
     String? localIpAddress,
   }) async {
     if (amount == 0) return false;
-    final nextBalance = _balance + amount;
-    _balance = nextBalance < 0 ? 0 : nextBalance;
-    _todayDeltaMinutes += amount;
+    _balance = (_balance + amount).clamp(0, 9999999);
     final now = DateTime.now();
     final tx = TransactionModel(
       id: const Uuid().v4(),

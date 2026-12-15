@@ -455,4 +455,27 @@
     <string name="wizard_post_notif_btn_grant">Allow</string>
     <string name="wizard_post_notif_btn_settings">Settings</string>
     <string name="wizard_post_notif_btn_granted">Ready</string>
+
+    <!-- Time Coin Wallet, Activation & Celebration Strings -->
+    <string name="time_coin_notif_channel_name">Time Coin Rewards</string>
+    <string name="time_coin_notif_channel_desc">Notifies you when your parents add new Time Coins to your account.</string>
+    <string name="time_coin_notif_title">🪙 +%1$d Time Coins earned!</string>
+    <string name="time_coin_notif_body_with_reason">+%1$d Coins (%2$s %3$s) · Balance: %4$d</string>
+    <string name="time_coin_notif_body_simple">+%1$d Coins added to your Time Account · Balance: %2$d</string>
+    <string name="coin_celebration_unit">Time Coins</string>
+    <string name="coin_celebration_balance">Balance: %1$d Coins</string>
+    <string name="coin_celebration_tap_to_close">Tap to close</string>
+    <string name="time_bank_activate_btn">Activate Coins</string>
+    <string name="time_bank_activate_btn_empty">No Coins to Activate</string>
+    <string name="time_bank_activate_dialog_title">🪙 Activate Time Coins</string>
+    <string name="time_bank_activate_dialog_balance">Available balance: %1$d Coins</string>
+    <string name="time_bank_activate_preview">+%1$d min screen time today</string>
+    <string name="time_bank_activate_preset_all">All (%1$d)</string>
+    <string name="time_bank_activate_category_label">Category for bonus time</string>
+    <string name="time_bank_activate_all_categories">All Categories</string>
+    <string name="time_bank_activate_confirm">Activate %1$d Coins</string>
+    <string name="time_bank_activation_default_desc">Coins activated</string>
+    <string name="time_bank_activation_with_category">Activated (%1$s)</string>
+    <string name="time_bank_tx_activated_badge">-%1$d 🪙 · +%2$d %3$s</string>
+    <string name="time_bank_tx_coin_unit">Coins</string>
 </resources>

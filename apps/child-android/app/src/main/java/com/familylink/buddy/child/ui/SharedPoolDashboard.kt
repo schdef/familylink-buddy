@@ -8,8 +8,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,12 +31,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.familylink.buddy.child.R
+import com.familylink.buddy.child.data.CategoryConfig
 import com.familylink.buddy.child.data.TimeBankState
 import com.familylink.buddy.child.data.TimeBankTransaction
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 val SLICE_PALETTE = listOf(
     Color(0xFF38BDF8), // Sky Blue
@@ -615,6 +619,43 @@ fun EmptyLimitsReadyCard(modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Computes preset coin activation amounts (`5`, `10`, `15`, and `balance` as "All") filtered to
+ * positive values `<= balance`.
+ */
+fun computeCoinActivationPresets(balance: Int): List<Int> {
+    if (balance <= 0) return emptyList()
+    val base = listOf(5, 10, 15).filter { it < balance }
+    return (base + balance).distinct().sorted()
+}
+
+/**
+ * Clamps a child's coin activation [amount] to `[1, balance]`, or `0` if [balance] <= 0.
+ */
+fun clampCoinActivationAmount(amount: Int, balance: Int): Int {
+    if (balance <= 0) return 0
+    return amount.coerceIn(1, balance)
+}
+
+/**
+ * Formats the right-hand badge label for a [TimeBankTransaction] in [TimeBankImpactCard].
+ */
+fun formatTimeBankTransactionBadge(
+    tx: TimeBankTransaction,
+    minuteUnit: String,
+    coinUnit: String,
+    activatedBadgeFormat: String
+): String {
+    return when {
+        tx.type == "COIN_ACTIVATION" -> {
+            val coins = abs(tx.amount)
+            String.format(Locale.getDefault(), activatedBadgeFormat, coins, coins, minuteUnit)
+        }
+        tx.amount >= 0 -> "↑ +${tx.amount} $coinUnit"
+        else -> "↓ ${tx.amount} $coinUnit"
+    }
+}
+
 @Composable
 fun TimeBankImpactCard(
     timeBankState: TimeBankState,
@@ -623,7 +664,8 @@ fun TimeBankImpactCard(
     effectiveLimitMinutes: Int,
     transactions: List<TimeBankTransaction>,
     onCoinTap: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onActivateCoinsClick: () -> Unit = {}
 ) {
     var coinRotation by remember { mutableStateOf(0f) }
     val rotationAnim by animateFloatAsState(
@@ -758,8 +800,40 @@ fun TimeBankImpactCard(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
+                    } else if (timeBankState.balance <= 0) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.time_bank_zero_coins),
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.sp
+                        )
                     }
                 }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Button(
+                onClick = onActivateCoinsClick,
+                enabled = timeBankState.balance > 0,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFF59E0B),
+                    contentColor = Color(0xFF0B0C10),
+                    disabledContainerColor = Color(0xFF1E293B),
+                    disabledContentColor = Color(0xFF64748B)
+                )
+            ) {
+                Text(
+                    text = if (timeBankState.balance > 0) {
+                        "🪙 ${stringResource(R.string.time_bank_activate_btn)}"
+                    } else {
+                        stringResource(R.string.time_bank_activate_btn_empty)
+                    },
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -785,11 +859,25 @@ fun TimeBankImpactCard(
                 val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
                 val defaultBonus = stringResource(R.string.time_bank_default_bonus)
                 val defaultDeduct = stringResource(R.string.time_bank_default_deduct)
+                val defaultActivation = stringResource(R.string.time_bank_activation_default_desc)
                 val minuteUnit = stringResource(R.string.short_minute_unit)
+                val coinUnit = stringResource(R.string.time_bank_tx_coin_unit)
+                val activatedBadgeFormat = stringResource(R.string.time_bank_tx_activated_badge)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     recent.forEach { tx ->
+                        val isActivation = tx.type == "COIN_ACTIVATION"
                         val isPositive = tx.amount >= 0
                         val timeText = if (tx.timestamp > 0L) timeFmt.format(Date(tx.timestamp)) else tx.date
+                        val fallbackDesc = when {
+                            isActivation -> defaultActivation
+                            isPositive -> defaultBonus
+                            else -> defaultDeduct
+                        }
+                        val badgeColor = when {
+                            isActivation -> Color(0xFF66FCF1)
+                            isPositive -> Color(0xFF34D399)
+                            else -> Color(0xFFF87171)
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -803,11 +891,20 @@ fun TimeBankImpactCard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text(text = tx.emoji.ifBlank { if (isPositive) "⏳" else "⚠️" }, fontSize = 18.sp)
+                                Text(
+                                    text = tx.emoji.ifBlank {
+                                        when {
+                                            isActivation -> "🎮"
+                                            isPositive -> "⏳"
+                                            else -> "⚠️"
+                                        }
+                                    },
+                                    fontSize = 18.sp
+                                )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column {
                                     Text(
-                                        text = tx.description.ifBlank { if (isPositive) defaultBonus else defaultDeduct },
+                                        text = tx.description.ifBlank { fallbackDesc },
                                         fontSize = 13.sp,
                                         color = Color.White,
                                         maxLines = 1,
@@ -824,10 +921,15 @@ fun TimeBankImpactCard(
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (isPositive) "↑ +${tx.amount} $minuteUnit" else "↓ ${tx.amount} $minuteUnit",
-                                fontSize = 13.sp,
+                                text = formatTimeBankTransactionBadge(
+                                    tx = tx,
+                                    minuteUnit = minuteUnit,
+                                    coinUnit = coinUnit,
+                                    activatedBadgeFormat = activatedBadgeFormat
+                                ),
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isPositive) Color(0xFF34D399) else Color(0xFFF87171)
+                                color = badgeColor
                             )
                         }
                     }
@@ -835,4 +937,242 @@ fun TimeBankImpactCard(
             }
         }
     }
+}
+
+/**
+ * Kid-friendly dialog allowing the child to choose how many Time Coins (`1..balance`) to convert
+ * into today's daily screen-time quota (and optionally pick a target category when multiple exist).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ActivateTimeCoinsDialog(
+    balance: Int,
+    categories: List<CategoryConfig>,
+    onConfirm: (amount: Int, categoryId: String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val safeBalance = balance.coerceAtLeast(0)
+    var selectedAmount by remember(safeBalance) {
+        mutableIntStateOf(clampCoinActivationAmount(minOf(10, safeBalance), safeBalance))
+    }
+    var selectedCategoryId by remember(categories) {
+        mutableStateOf<String?>(null)
+    }
+    val presets = remember(safeBalance) { computeCoinActivationPresets(safeBalance) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF161F28),
+        titleContentColor = Color.White,
+        textContentColor = Color(0xFFE2E8F0),
+        title = {
+            Text(
+                text = stringResource(R.string.time_bank_activate_dialog_title),
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.time_bank_activate_dialog_balance, safeBalance),
+                    fontSize = 13.sp,
+                    color = Color(0xFFFDE68A),
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF10B981).copy(alpha = 0.16f),
+                    border = androidx.compose.foundation.BorderStroke(
+                        width = 1.dp,
+                        color = Color(0xFF10B981).copy(alpha = 0.4f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(R.string.time_bank_activate_preview, selectedAmount),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF34D399),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
+
+                if (presets.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        presets.forEach { preset ->
+                            val isSelected = selectedAmount == preset
+                            val label = if (preset == safeBalance) {
+                                stringResource(R.string.time_bank_activate_preset_all, preset)
+                            } else {
+                                "$preset"
+                            }
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { selectedAmount = clampCoinActivationAmount(preset, safeBalance) },
+                                label = { Text(label, fontWeight = FontWeight.SemiBold) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Color(0xFFF59E0B),
+                                    selectedLabelColor = Color(0xFF0B0C10),
+                                    containerColor = Color(0xFF1F2833),
+                                    labelColor = Color(0xFFE2E8F0)
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // Stepper (- / value / +)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilledTonalButton(
+                        onClick = {
+                            selectedAmount = clampCoinActivationAmount(selectedAmount - 1, safeBalance)
+                        },
+                        enabled = selectedAmount > 1,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = Color(0xFF1F2833),
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "−",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Text(
+                        text = "$selectedAmount",
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFFFFD700)
+                    )
+
+                    FilledTonalButton(
+                        onClick = {
+                            selectedAmount = clampCoinActivationAmount(selectedAmount + 1, safeBalance)
+                        },
+                        enabled = selectedAmount < safeBalance,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = Color(0xFF1F2833),
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "+",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                if (safeBalance > 1) {
+                    Slider(
+                        value = selectedAmount.toFloat(),
+                        onValueChange = { raw ->
+                            selectedAmount = clampCoinActivationAmount(raw.roundToInt(), safeBalance)
+                        },
+                        valueRange = 1f..safeBalance.toFloat(),
+                        steps = if (safeBalance in 2..30) safeBalance - 2 else 0,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color(0xFFF59E0B),
+                            activeTrackColor = Color(0xFFF59E0B),
+                            inactiveTrackColor = Color(0xFF334155)
+                        )
+                    )
+                }
+
+                if (categories.size > 1) {
+                    Text(
+                        text = stringResource(R.string.time_bank_activate_category_label),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF94A3B8)
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedCategoryId == null,
+                            onClick = { selectedCategoryId = null },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.time_bank_activate_all_categories),
+                                    fontSize = 12.sp
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Color(0xFF66FCF1),
+                                selectedLabelColor = Color(0xFF0B0C10),
+                                containerColor = Color(0xFF1F2833),
+                                labelColor = Color(0xFFE2E8F0)
+                            )
+                        )
+                        categories.forEach { category ->
+                            FilterChip(
+                                selected = selectedCategoryId == category.id,
+                                onClick = { selectedCategoryId = category.id },
+                                label = {
+                                    Text(
+                                        text = category.name.ifBlank { category.id },
+                                        fontSize = 12.sp
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Color(0xFF66FCF1),
+                                    selectedLabelColor = Color(0xFF0B0C10),
+                                    containerColor = Color(0xFF1F2833),
+                                    labelColor = Color(0xFFE2E8F0)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (safeBalance > 0 && selectedAmount in 1..safeBalance) {
+                        onConfirm(selectedAmount, selectedCategoryId)
+                    }
+                },
+                enabled = safeBalance > 0 && selectedAmount in 1..safeBalance,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFF59E0B),
+                    contentColor = Color(0xFF0B0C10)
+                )
+            ) {
+                Text(
+                    text = stringResource(R.string.time_bank_activate_confirm, selectedAmount),
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(
+                    text = stringResource(R.string.btn_cancel),
+                    color = Color(0xFF94A3B8)
+                )
+            }
+        }
+    )
 }

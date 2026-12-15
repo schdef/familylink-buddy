@@ -455,4 +455,27 @@
     <string name="wizard_post_notif_btn_grant">Erlauben</string>
     <string name="wizard_post_notif_btn_settings">Einstellungen</string>
     <string name="wizard_post_notif_btn_granted">Bereit</string>
+
+    <!-- Time Coin Wallet, Activation & Celebration Strings -->
+    <string name="time_coin_notif_channel_name">Zeit-Coin-Gutschriften</string>
+    <string name="time_coin_notif_channel_desc">Benachrichtigt dich, wenn deine Eltern neue Zeit-Coins auf dein Konto gutschreiben.</string>
+    <string name="time_coin_notif_title">🪙 +%1$d Zeit-Coins erhalten!</string>
+    <string name="time_coin_notif_body_with_reason">+%1$d Coins (%2$s %3$s) · Kontostand: %4$d</string>
+    <string name="time_coin_notif_body_simple">+%1$d Coins für dein Zeitkonto · Kontostand: %2$d</string>
+    <string name="coin_celebration_unit">Zeit-Coins</string>
+    <string name="coin_celebration_balance">Kontostand: %1$d Coins</string>
+    <string name="coin_celebration_tap_to_close">Tippen zum Schließen</string>
+    <string name="time_bank_activate_btn">Coins einlösen</string>
+    <string name="time_bank_activate_btn_empty">Keine Coins zum Einlösen</string>
+    <string name="time_bank_activate_dialog_title">🪙 Zeit-Coins einlösen</string>
+    <string name="time_bank_activate_dialog_balance">Verfügbares Guthaben: %1$d Coins</string>
+    <string name="time_bank_activate_preview">+%1$d Min. Bildschirmzeit heute</string>
+    <string name="time_bank_activate_preset_all">Alle (%1$d)</string>
+    <string name="time_bank_activate_category_label">Kategorie für Bonuszeit</string>
+    <string name="time_bank_activate_all_categories">Alle Kategorien</string>
+    <string name="time_bank_activate_confirm">%1$d Coins einlösen</string>
+    <string name="time_bank_activation_default_desc">Coins eingelöst</string>
+    <string name="time_bank_activation_with_category">Eingelöst (%1$s)</string>
+    <string name="time_bank_tx_activated_badge">-%1$d 🪙 · +%2$d %3$s</string>
+    <string name="time_bank_tx_coin_unit">Coins</string>
 </resources>

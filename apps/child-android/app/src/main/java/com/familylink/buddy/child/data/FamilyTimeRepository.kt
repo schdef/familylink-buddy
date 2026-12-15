@@ -196,7 +196,8 @@ class FamilyTimeRepository(private val context: Context) {
         description: String,
         emoji: String,
         todayDate: String = TimeBankHelper.currentDateString(),
-        categoryId: String? = null
+        categoryId: String? = null,
+        applyToTodayDelta: Boolean = false
     ): Pair<TimeBankState, List<TimeBankTransaction>> {
         var resultState = TimeBankState()
         var resultTransactions = emptyList<TimeBankTransaction>()
@@ -220,7 +221,8 @@ class FamilyTimeRepository(private val context: Context) {
                 todayDate = todayDate,
                 categoryId = categoryId,
                 defaultBonusDescription = context.getString(R.string.time_bank_default_bonus),
-                defaultDeductDescription = context.getString(R.string.time_bank_default_deduct)
+                defaultDeductDescription = context.getString(R.string.time_bank_default_deduct),
+                applyToTodayDelta = applyToTodayDelta
             )
             preferences[KEY_TIME_BANK_BALANCE] = updatedState.balance
             preferences[KEY_TIME_BANK_TODAY_DELTA] = updatedState.todayDeltaMinutes
@@ -230,6 +232,51 @@ class FamilyTimeRepository(private val context: Context) {
             resultTransactions = updatedTransactions
         }
         return resultState to resultTransactions
+    }
+
+    /**
+     * Atomically redeems [amount] Time Coins from the persistent wallet into today's screen-time
+     * quota, returning the updated `(TimeBankState, List<TimeBankTransaction>)` pair or `null` if
+     * the wallet balance is insufficient or [amount] <= 0.
+     */
+    suspend fun activateTimeCoins(
+        amount: Int,
+        categoryId: String? = null,
+        description: String? = null,
+        emoji: String = "🎮",
+        todayDate: String = TimeBankHelper.currentDateString()
+    ): Pair<TimeBankState, List<TimeBankTransaction>>? {
+        var result: Pair<TimeBankState, List<TimeBankTransaction>>? = null
+        context.dataStore.edit { preferences ->
+            val currentState = TimeBankState(
+                isEnabled = preferences[KEY_TIME_BANK_ENABLED] ?: true,
+                isChildVisible = preferences[KEY_TIME_BANK_CHILD_VISIBLE] ?: true,
+                balance = (preferences[KEY_TIME_BANK_BALANCE] ?: 0).coerceAtLeast(0),
+                todayDeltaMinutes = preferences[KEY_TIME_BANK_TODAY_DELTA] ?: 0,
+                deltaDate = preferences[KEY_TIME_BANK_DELTA_DATE] ?: ""
+            )
+            val currentTransactions = TimeBankTransaction.deserializeList(
+                preferences[KEY_TIME_BANK_TRANSACTIONS] ?: ""
+            )
+            val outcome = TimeBankHelper.activateCoins(
+                currentState = currentState,
+                currentTransactions = currentTransactions,
+                amount = amount,
+                description = description.orEmpty(),
+                emoji = emoji,
+                todayDate = todayDate,
+                categoryId = categoryId,
+                defaultActivationDescription = context.getString(R.string.time_bank_activation_default_desc)
+            ) ?: return@edit
+
+            val (updatedState, updatedTransactions) = outcome
+            preferences[KEY_TIME_BANK_BALANCE] = updatedState.balance
+            preferences[KEY_TIME_BANK_TODAY_DELTA] = updatedState.todayDeltaMinutes
+            preferences[KEY_TIME_BANK_DELTA_DATE] = updatedState.deltaDate
+            preferences[KEY_TIME_BANK_TRANSACTIONS] = TimeBankTransaction.serializeList(updatedTransactions)
+            result = outcome
+        }
+        return result
     }
 
     suspend fun updateFamilyTimeData(data: FamilyTimeData) {

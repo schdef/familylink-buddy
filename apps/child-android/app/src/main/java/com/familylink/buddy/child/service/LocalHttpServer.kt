@@ -49,6 +49,7 @@ import com.familylink.buddy.child.data.VolumeState
 import com.familylink.buddy.child.data.WalkieTalkieAudioManager
 import com.familylink.buddy.child.data.WifiAction
 import com.familylink.buddy.child.data.toJsonArray
+import com.familylink.buddy.child.ui.CoinCelebrationActivity
 import com.familylink.buddy.child.ui.SetupGuideHelper
 import com.familylink.buddy.child.widget.FamilyBuddyWidget
 import kotlinx.coroutines.CoroutineScope
@@ -71,6 +72,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
 import java.net.URLDecoder
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -85,6 +87,8 @@ class LocalHttpServer(
         const val MAX_VOICE_AUDIO_BYTES = 8 * 1024 * 1024
         const val FAMILY_CHAT_CHANNEL_ID = "family_chat_messages"
         const val FAMILY_CHAT_NOTIFICATION_ID = 2401
+        const val TIME_COIN_CHANNEL_ID = "time_coin_awards"
+        const val TIME_COIN_NOTIFICATION_ID = 2402
         const val SSE_KEEPALIVE_INTERVAL_MS = 25_000L
         const val SSE_KEEPALIVE_COMMENT = ": keepalive\n\n"
         const val SSE_RESPONSE_HEADERS =
@@ -602,6 +606,52 @@ class LocalHttpServer(
                     enableVibration(true)
                 }
                 manager.createNotificationChannel(channel)
+            }
+        }
+
+        /**
+         * Eagerly creates the high-priority Time Coin award notification channel so channel
+         * settings are available before the first parent coin award arrives.
+         */
+        fun ensureTimeCoinNotificationChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    ?: return
+                val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                val audioAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val channel = NotificationChannel(
+                    TIME_COIN_CHANNEL_ID,
+                    context.getString(R.string.time_coin_notif_channel_name),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = context.getString(R.string.time_coin_notif_channel_desc)
+                    setSound(soundUri, audioAttrs)
+                    enableVibration(true)
+                }
+                manager.createNotificationChannel(channel)
+            }
+        }
+
+        /**
+         * Formats the notification body for a positive Time Coin wallet deposit.
+         */
+        fun formatCoinNotificationText(
+            amount: Int,
+            description: String,
+            emoji: String,
+            newBalance: Int,
+            bodyWithReasonFormat: String,
+            bodySimpleFormat: String
+        ): String {
+            val cleanEmoji = emoji.trim().ifBlank { "🪙" }
+            val cleanDesc = description.trim()
+            return if (cleanDesc.isNotEmpty()) {
+                String.format(Locale.getDefault(), bodyWithReasonFormat, amount, cleanEmoji, cleanDesc, newBalance)
+            } else {
+                String.format(Locale.getDefault(), bodySimpleFormat, amount, newBalance)
             }
         }
 
@@ -1480,29 +1530,36 @@ class LocalHttpServer(
                 val description = parseStringParam(bodyJson, queryParams, "description", "")
                 val emoji = parseStringParam(bodyJson, queryParams, "emoji", "⏳")
 
+                val manager = AppLimitsManager.getInstance(context)
+                val updatedBalance = runBlocking {
+                    val balanceAfter = if (amount != 0) {
+                        val (updatedState, _) = repository.recordTimeBankAdjustment(
+                            amount = amount,
+                            description = description,
+                            emoji = emoji,
+                            applyToTodayDelta = false
+                        )
+                        repository.syncFamilyTimeFromAppLimits(manager, fallbackDeltaAmount = 0)
+                        updatedState.balance
+                    } else {
+                        repository.timeBankState.first().balance
+                    }
+                    FamilyBuddyWidget().updateAll(context)
+                    balanceAfter
+                }
+
                 if (amount > 0) {
+                    postCoinAwardNotification(context, amount, description, emoji, updatedBalance)
                     val intent = Intent(WidgetUpdateService.ACTION_COIN_AWARD).apply {
                         putExtra("amount", amount)
                         putExtra("description", description)
                         putExtra("emoji", emoji)
+                        putExtra("balance", updatedBalance)
                     }
                     context.sendBroadcast(intent)
                 }
 
-                if (amount != 0) {
-                    WifiAccessibilityHelperService.adjustGlobalTimeBankDelta(context, amount)
-                }
-
-                val manager = AppLimitsManager.getInstance(context)
-                runBlocking {
-                    if (amount != 0) {
-                        repository.recordTimeBankAdjustment(amount, description, emoji)
-                        repository.syncFamilyTimeFromAppLimits(manager, fallbackDeltaAmount = amount)
-                    }
-                    FamilyBuddyWidget().updateAll(context)
-                }
-
-                sendHttpResponse(writer, 200, "OK", "{\"status\":\"success\",\"awarded\":$amount}")
+                sendHttpResponse(writer, 200, "OK", "{\"status\":\"success\",\"awarded\":$amount,\"balance\":$updatedBalance}")
             } else if (path == "/set_screen_time") {
                 val bodyString = readBodyString(rawInput, contentLength)
                 val bodyJson = try {
@@ -2273,30 +2330,27 @@ class LocalHttpServer(
             val emoji = parsed.emoji
             val categoryId = parsed.categoryId
 
-            if (categoryId != null) {
-                WifiAccessibilityHelperService.addBonusMinutes(context, categoryId, amount)
-            } else {
-                WifiAccessibilityHelperService.adjustGlobalTimeBankDelta(context, amount)
-            }
-
             val manager = AppLimitsManager.getInstance(context)
             val (updatedState, updatedTransactions) = runBlocking {
                 val res = repository.recordTimeBankAdjustment(
                     amount = amount,
                     description = description,
                     emoji = emoji,
-                    categoryId = categoryId
+                    categoryId = categoryId,
+                    applyToTodayDelta = false
                 )
-                repository.syncFamilyTimeFromAppLimits(manager, fallbackDeltaAmount = amount)
+                repository.syncFamilyTimeFromAppLimits(manager, fallbackDeltaAmount = 0)
                 FamilyBuddyWidget().updateAll(context)
                 res
             }
 
             if (amount > 0) {
+                postCoinAwardNotification(context, amount, description, emoji, updatedState.balance)
                 val intent = Intent(WidgetUpdateService.ACTION_COIN_AWARD).apply {
                     putExtra("amount", amount)
                     putExtra("description", description)
                     putExtra("emoji", emoji)
+                    putExtra("balance", updatedState.balance)
                 }
                 context.sendBroadcast(intent)
             }
@@ -2306,7 +2360,7 @@ class LocalHttpServer(
             val responseJson = JSONObject().apply {
                 put("status", "success")
                 put("balance", updatedState.balance)
-                put("todayDeltaMinutes", updatedState.todayDeltaMinutes)
+                put("todayDeltaMinutes", updatedState.effectiveTodayDelta(TimeBankHelper.currentDateString()))
                 put("amount", amount)
                 put("transactions", txArray)
             }
@@ -2938,6 +2992,70 @@ class LocalHttpServer(
             manager.notify(FAMILY_CHAT_NOTIFICATION_ID, notification)
         } catch (t: Throwable) {
             Log.w(TAG, "Failed posting incoming Family Chat notification", t)
+        }
+    }
+
+    private fun postCoinAwardNotification(
+        context: Context,
+        amount: Int,
+        description: String,
+        emoji: String,
+        newBalance: Int
+    ) {
+        if (amount <= 0) return
+        try {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            ensureTimeCoinNotificationChannel(context)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val hasPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!hasPermission) {
+                    Log.w(TAG, "Skipping Time Coin notification: POST_NOTIFICATIONS not granted")
+                    return
+                }
+            }
+
+            val launchIntent = CoinCelebrationActivity.createLaunchIntent(
+                context = context,
+                amount = amount,
+                description = description,
+                emoji = emoji,
+                newBalance = newBalance
+            )
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                TIME_COIN_NOTIFICATION_ID,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val title = context.getString(R.string.time_coin_notif_title, amount)
+            val contentText = formatCoinNotificationText(
+                amount = amount,
+                description = description,
+                emoji = emoji,
+                newBalance = newBalance,
+                bodyWithReasonFormat = context.getString(R.string.time_coin_notif_body_with_reason),
+                bodySimpleFormat = context.getString(R.string.time_coin_notif_body_simple)
+            )
+
+            val notification = NotificationCompat.Builder(context, TIME_COIN_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.btn_star_big_on)
+                .setContentTitle(title)
+                .setContentText(contentText)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
+
+            manager.notify(TIME_COIN_NOTIFICATION_ID, notification)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed posting Time Coin award notification", t)
         }
     }
 

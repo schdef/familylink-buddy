@@ -5,7 +5,7 @@
 > FamilyLink Buddy gives parents real-time visibility, audio controls, silent camera checks, communication monitoring, bedtime Wi-Fi automation, category app limits, and screen controls for their children's Android tablets — **completely offline on your home Wi-Fi**, without cloud accounts, Firebase, subscriptions, or external servers.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/Version-v1.2.3-informational.svg)]()
+[![Version](https://img.shields.io/badge/Version-v1.2.4-informational.svg)]()
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen.svg)]()
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Flutter%20%7C%20Web%20PWA-blue.svg)]()
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local--First-green.svg)]()
@@ -69,7 +69,13 @@ Most third-party parental control apps upload private screenshots, camera photos
 
 ---
 
-## 🆕 What's New in v1.2.3
+## 🆕 What's New in v1.2.4
+
+* **Persistent Time Coin Wallet & Kid Activation:** Time Coins now persist indefinitely in the child's Time Account across days instead of resetting or activating automatically; children choose when and how many coins to redeem into daily screen time directly on the tablet.
+* **Coin Award Notification & Full-Screen Celebration:** Receiving new coins triggers a localized notification on the child tablet that launches an auto-dismissing full-screen golden coin animation with the awarded amount, task reason, and updated balance.
+* **Dismissible Countdown / Locked Overlay:** Added a close (`✕`) button with smart re-show suppression to the child's floating 3-minute countdown / `"Gesperrt"` overlay widget.
+
+### Previous Release Highlights (v1.2.3)
 
 * **Allowed Time Windows per App Category:** Parents can now restrict any shared category (e.g., *Games* from `15:00 – 19:00`) to specific daily allowed hours, supporting same-day and overnight windows, automatic Home kickout outside allowed hours (including mid-play boundary checks), localized status pills on both the Child Dashboard and Parent App, and priority enforcement that prevents bonuses from bypassing schedule restrictions.
 
@@ -241,7 +247,7 @@ familylink-buddy/
 
 ## 🚀 Installation & Setup
 
-### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.3)
+### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.4)
 Download the latest signed APKs or Web PWA bundle directly from the [GitHub Releases](../../releases) page or from the local `build/` directory:
 * **Child Tablet:** `child-app-release.apk`
 * **Parent Phone:** `parent-app-release.apk`

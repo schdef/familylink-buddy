@@ -555,7 +555,18 @@ class _TimeBankScreenState extends State<TimeBankScreen>
                             : repo.transactions.length,
                         itemBuilder: (context, index) {
                           final tx = repo.transactions[index];
-                          final isPositive = tx.amount >= 0;
+                          final isActivation = tx.type == 'COIN_ACTIVATION';
+                          final isPositive = !isActivation && tx.amount >= 0;
+                          final accentColor = isActivation
+                              ? const Color(0xFF38BDF8)
+                              : (isPositive
+                                  ? const Color(0xFF10B981)
+                                  : const Color(0xFFEF4444));
+                          final amountText = isActivation
+                              ? '-${tx.amount.abs()}${strings.shortMinuteUnit}'
+                              : (isPositive
+                                  ? '+${tx.amount}${strings.shortMinuteUnit}'
+                                  : '${tx.amount}${strings.shortMinuteUnit}');
                           String? catLabel;
                           if (tx.categoryId != null && tx.categoryId!.isNotEmpty) {
                             try {
@@ -578,10 +589,7 @@ class _TimeBankScreenState extends State<TimeBankScreen>
                                   .withValues(alpha: 0.4),
                               borderRadius: BorderRadius.circular(16),
                               border: Border.all(
-                                color: (isPositive
-                                        ? const Color(0xFF10B981)
-                                        : const Color(0xFFEF4444))
-                                    .withValues(alpha: 0.2),
+                                color: accentColor.withValues(alpha: 0.2),
                               ),
                             ),
                             child: Row(
@@ -618,6 +626,28 @@ class _TimeBankScreenState extends State<TimeBankScreen>
                                               fontSize: 12,
                                             ),
                                           ),
+                                          if (isActivation)
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 6,
+                                                vertical: 2,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: accentColor
+                                                    .withValues(alpha: 0.15),
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                strings.coinActivationBadge,
+                                                style: TextStyle(
+                                                  color: accentColor,
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ),
                                           if (catLabel != null)
                                             Container(
                                               padding:
@@ -646,13 +676,9 @@ class _TimeBankScreenState extends State<TimeBankScreen>
                                   ),
                                 ),
                                 Text(
-                                  isPositive
-                                      ? '+${tx.amount}${strings.shortMinuteUnit}'
-                                      : '${tx.amount}${strings.shortMinuteUnit}',
+                                  amountText,
                                   style: TextStyle(
-                                    color: isPositive
-                                        ? const Color(0xFF10B981)
-                                        : const Color(0xFFEF4444),
+                                    color: accentColor,
                                     fontWeight: FontWeight.bold,
                                     fontSize: 16,
                                   ),

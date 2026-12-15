@@ -181,4 +181,35 @@ class FamilyTimeDataTest {
         assertEquals(5, otherUsage.usedMinutes)
         assertEquals(5, otherUsage.limitMinutes)
     }
+
+    @Test
+    fun testWalletDepositDoesNotMutateFallbackPoolWhileActivationDoes() {
+        val current = FamilyTimeData(
+            totalRemainingMinutes = 25,
+            totalLimitMinutes = 60,
+            lastUpdatedMillis = 100L,
+            baseLimitMinutes = 60
+        )
+        // Wallet deposit leaves todayDeltaMinutes = 0 and fallbackDeltaAmount = 0 -> pool untouched
+        val afterDeposit = FamilyTimeRepository.computeFallbackTimeBankUpdate(
+            current = current,
+            timeBankState = TimeBankState(balance = 40, todayDeltaMinutes = 0, deltaDate = "2026-12-15"),
+            fallbackDeltaAmount = 0,
+            todayDate = "2026-12-15",
+            nowMillis = 200L
+        )
+        assertEquals(current, afterDeposit)
+
+        // Kid activates 15 coins -> todayDeltaMinutes = 15, fallbackDeltaAmount = 15 -> pool gains +15m
+        val afterActivation = FamilyTimeRepository.computeFallbackTimeBankUpdate(
+            current = current,
+            timeBankState = TimeBankState(balance = 25, todayDeltaMinutes = 15, deltaDate = "2026-12-15"),
+            fallbackDeltaAmount = 15,
+            todayDate = "2026-12-15",
+            nowMillis = 300L
+        )
+        assertEquals(15, afterActivation.timeBankDeltaMinutes)
+        assertEquals(75, afterActivation.totalLimitMinutes)
+        assertEquals(40, afterActivation.totalRemainingMinutes)
+    }
 }

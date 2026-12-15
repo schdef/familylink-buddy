@@ -14,6 +14,7 @@ import com.familylink.buddy.child.data.FamilyChatMessage
 import com.familylink.buddy.child.data.FamilyTimeData
 import com.familylink.buddy.child.data.ForegroundAppTracker
 import com.familylink.buddy.child.data.InstalledAppsManager
+import com.familylink.buddy.child.data.TimeBankTransaction
 import com.familylink.buddy.child.data.UsageEventSnapshot
 import com.familylink.buddy.child.service.BedtimeScheduleReceiver
 import com.familylink.buddy.child.service.ChatNotificationListenerService
@@ -32,9 +33,12 @@ import com.familylink.buddy.child.ui.PoolRemainingSeverity
 import com.familylink.buddy.child.ui.SetupGuideHelper
 import com.familylink.buddy.child.ui.SharedPoolSlice
 import com.familylink.buddy.child.ui.classifyPoolRemainingSeverity
+import com.familylink.buddy.child.ui.clampCoinActivationAmount
 import com.familylink.buddy.child.ui.computeAppSliceProgressMetrics
+import com.familylink.buddy.child.ui.computeCoinActivationPresets
 import com.familylink.buddy.child.ui.computeDonutArcSegments
 import com.familylink.buddy.child.ui.formatShortToken
+import com.familylink.buddy.child.ui.formatTimeBankTransactionBadge
 import com.familylink.buddy.child.ui.formatVolumeLabel
 import com.familylink.buddy.child.ui.isAlarmReady
 import com.familylink.buddy.child.ui.reduceParentPinKeyPress
@@ -939,5 +943,42 @@ class WidgetAndUiLogicTest {
                 sdkInt = Build.VERSION_CODES.TIRAMISU
             ).isEmpty()
         )
+    }
+
+    @Test
+    fun testCoinActivationPresetsClampingAndTransactionBadges() {
+        assertTrue(computeCoinActivationPresets(0).isEmpty())
+        assertEquals(listOf(3), computeCoinActivationPresets(3))
+        assertEquals(listOf(5, 10), computeCoinActivationPresets(10))
+        assertEquals(listOf(5, 10, 15, 25), computeCoinActivationPresets(25))
+
+        assertEquals(0, clampCoinActivationAmount(5, 0))
+        assertEquals(1, clampCoinActivationAmount(0, 12))
+        assertEquals(8, clampCoinActivationAmount(8, 12))
+        assertEquals(12, clampCoinActivationAmount(99, 12))
+
+        val activationBadge = formatTimeBankTransactionBadge(
+            tx = TimeBankTransaction(type = "COIN_ACTIVATION", amount = -15),
+            minuteUnit = "Min.",
+            coinUnit = "Coins",
+            activatedBadgeFormat = "-%1\$d 🪙 · +%2\$d %3\$s"
+        )
+        assertEquals("-15 🪙 · +15 Min.", activationBadge)
+
+        val awardBadge = formatTimeBankTransactionBadge(
+            tx = TimeBankTransaction(type = "MANUAL_AWARD", amount = 20),
+            minuteUnit = "Min.",
+            coinUnit = "Coins",
+            activatedBadgeFormat = "-%1\$d 🪙 · +%2\$d %3\$s"
+        )
+        assertEquals("↑ +20 Coins", awardBadge)
+
+        val deductBadge = formatTimeBankTransactionBadge(
+            tx = TimeBankTransaction(type = "MANUAL_DEDUCT", amount = -5),
+            minuteUnit = "Min.",
+            coinUnit = "Coins",
+            activatedBadgeFormat = "-%1\$d 🪙 · +%2\$d %3\$s"
+        )
+        assertEquals("↓ -5 Coins", deductBadge)
     }
 }

@@ -59,7 +59,9 @@ class _TimeBankActivityScreenState extends State<TimeBankActivityScreen> {
           int spent = 0;
 
           for (var tx in filteredTxs) {
-            if (tx.amount >= 0) {
+            if (tx.type == 'COIN_ACTIVATION') {
+              spent += tx.amount.abs();
+            } else if (tx.amount >= 0) {
               earned += tx.amount;
             } else {
               spent += tx.amount.abs();
@@ -229,7 +231,26 @@ class _TimeBankActivityScreenState extends State<TimeBankActivityScreen> {
                         itemCount: filteredTxs.length,
                         itemBuilder: (context, index) {
                           final tx = filteredTxs[index];
-                          final isPositive = tx.amount >= 0;
+                          final isActivation = tx.type == 'COIN_ACTIVATION';
+                          final isPositive = !isActivation && tx.amount >= 0;
+                          final accentColor = isActivation
+                              ? const Color(0xFF38BDF8)
+                              : (isPositive
+                                  ? const Color(0xFF10B981)
+                                  : const Color(0xFFEF4444));
+                          final badgeLabel = switch (tx.type) {
+                            'COIN_ACTIVATION' => strings.coinActivationBadge,
+                            'MANUAL_AWARD' => strings.manualAwardBadge,
+                            'MANUAL_DEDUCT' => strings.manualDeductBadge,
+                            _ => isPositive
+                                ? strings.manualAwardBadge
+                                : strings.manualDeductBadge,
+                          };
+                          final amountText = isActivation
+                              ? '-${tx.amount.abs()}${strings.shortMinuteUnit}'
+                              : (isPositive
+                                  ? '+${tx.amount}${strings.shortMinuteUnit}'
+                                  : '${tx.amount}${strings.shortMinuteUnit}');
                           String? catLabel;
                           if (tx.categoryId != null && tx.categoryId!.isNotEmpty) {
                             try {
@@ -249,10 +270,7 @@ class _TimeBankActivityScreenState extends State<TimeBankActivityScreen> {
                                   .withValues(alpha: 0.4),
                               borderRadius: BorderRadius.circular(16),
                               border: Border.all(
-                                color: (isPositive
-                                        ? const Color(0xFF10B981)
-                                        : const Color(0xFFEF4444))
-                                    .withValues(alpha: 0.25),
+                                color: accentColor.withValues(alpha: 0.25),
                               ),
                             ),
                             child: Row(
@@ -283,28 +301,51 @@ class _TimeBankActivityScreenState extends State<TimeBankActivityScreen> {
                                           fontSize: 12,
                                         ),
                                       ),
-                                      if (catLabel != null) ...[
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          strings.targetCategoryTag(catLabel),
-                                          style: const TextStyle(
-                                            color: Color(0xFFA5B4FC),
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w600,
+                                      const SizedBox(height: 6),
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 4,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: accentColor
+                                                  .withValues(alpha: 0.16),
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              badgeLabel,
+                                              style: TextStyle(
+                                                color: accentColor,
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
                                           ),
-                                        ),
-                                      ],
+                                          if (catLabel != null)
+                                            Text(
+                                              strings.targetCategoryTag(catLabel),
+                                              style: const TextStyle(
+                                                color: Color(0xFFA5B4FC),
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
                                     ],
                                   ),
                                 ),
                                 Text(
-                                  isPositive
-                                      ? '+${tx.amount}${strings.shortMinuteUnit}'
-                                      : '${tx.amount}${strings.shortMinuteUnit}',
+                                  amountText,
                                   style: TextStyle(
-                                    color: isPositive
-                                        ? const Color(0xFF10B981)
-                                        : const Color(0xFFEF4444),
+                                    color: accentColor,
                                     fontWeight: FontWeight.bold,
                                     fontSize: 18,
                                   ),

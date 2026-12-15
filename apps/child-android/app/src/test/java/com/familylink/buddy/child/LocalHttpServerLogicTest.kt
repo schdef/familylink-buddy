@@ -10,6 +10,7 @@ import com.familylink.buddy.child.data.FamilyChatMessage
 import com.familylink.buddy.child.data.TimeBankState
 import com.familylink.buddy.child.data.UpdateManager
 import com.familylink.buddy.child.service.LocalHttpServer
+import com.familylink.buddy.child.ui.CoinCelebrationActivity
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -921,5 +922,53 @@ class LocalHttpServerLogicTest {
         )
         assertEquals("15:00 \u2013 19:00", outsideWindowJson.getString("sharedPoolTimeWindow"))
         assertTrue(outsideWindowJson.getBoolean("sharedPoolOutsideWindow"))
+    }
+
+    @Test
+    fun testCoinNotificationChannelConstantsFormattingAndCelebrationIntentExtras() {
+        assertEquals("time_coin_awards", LocalHttpServer.TIME_COIN_CHANNEL_ID)
+        assertEquals(2402, LocalHttpServer.TIME_COIN_NOTIFICATION_ID)
+
+        val withReason = LocalHttpServer.formatCoinNotificationText(
+            amount = 15,
+            description = "Zimmer aufgeräumt",
+            emoji = "🧹",
+            newBalance = 45,
+            bodyWithReasonFormat = "+%1\$d Coins (%2\$s %3\$s) · Kontostand: %4\$d",
+            bodySimpleFormat = "+%1\$d Coins für dein Zeitkonto · Kontostand: %2\$d"
+        )
+        assertEquals("+15 Coins (🧹 Zimmer aufgeräumt) · Kontostand: 45", withReason)
+
+        val simpleWithBlankEmoji = LocalHttpServer.formatCoinNotificationText(
+            amount = 10,
+            description = "   ",
+            emoji = " ",
+            newBalance = 10,
+            bodyWithReasonFormat = "+%1\$d Coins (%2\$s %3\$s) · Kontostand: %4\$d",
+            bodySimpleFormat = "+%1\$d Coins für dein Zeitkonto · Kontostand: %2\$d"
+        )
+        assertEquals("+10 Coins für dein Zeitkonto · Kontostand: 10", simpleWithBlankEmoji)
+
+        val extras = CoinCelebrationActivity.buildCoinCelebrationIntentExtras(
+            amount = 20,
+            description = "  Mathe geübt  ",
+            emoji = "  ",
+            newBalance = 55
+        )
+        assertEquals(20, extras[CoinCelebrationActivity.EXTRA_COIN_AMOUNT])
+        assertEquals("Mathe geübt", extras[CoinCelebrationActivity.EXTRA_COIN_DESCRIPTION])
+        assertEquals("🪙", extras[CoinCelebrationActivity.EXTRA_COIN_EMOJI])
+        assertEquals(55, extras[CoinCelebrationActivity.EXTRA_NEW_BALANCE])
+
+        val parsed = CoinCelebrationActivity.parseCoinCelebrationExtras(
+            amount = -3,
+            description = null,
+            emoji = "",
+            newBalance = -1
+        )
+        assertEquals(0, parsed.amount)
+        assertEquals("", parsed.description)
+        assertEquals("🪙", parsed.emoji)
+        assertEquals(0, parsed.newBalance)
     }
 }

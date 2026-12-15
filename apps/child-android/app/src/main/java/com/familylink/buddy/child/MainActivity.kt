@@ -24,7 +24,9 @@ import androidx.glance.appwidget.updateAll
 import com.familylink.buddy.child.data.AccessibilityAutoRecovery
 import com.familylink.buddy.child.data.AppLimitsManager
 import com.familylink.buddy.child.data.AppUsage
+import com.familylink.buddy.child.data.CoinSoundPlayer
 import com.familylink.buddy.child.data.TimeBankHelper
+import com.familylink.buddy.child.ui.ActivateTimeCoinsDialog
 import com.familylink.buddy.child.ui.InAppUpdateDialogs
 import com.familylink.buddy.child.ui.checkForAppUpdates
 import com.familylink.buddy.child.ui.rememberInAppUpdateUiState
@@ -162,84 +164,6 @@ class MainActivity : ComponentActivity() {
     private val isAccessibilityMalfunctioningState = mutableStateOf(false)
     private val unreadChatCountState = mutableStateOf(0)
 
-    private fun playCoinSound() {
-        try {
-            val sampleRate = 8000
-            val duration1 = 0.08
-            val duration2 = 0.18
-            val numSamples1 = (duration1 * sampleRate).toInt()
-            val numSamples2 = (duration2 * sampleRate).toInt()
-            val sample1 = DoubleArray(numSamples1)
-            val sample2 = DoubleArray(numSamples2)
-            val generatedSnd = ByteArray(2 * (numSamples1 + numSamples2))
-
-            for (i in 0 until numSamples1) {
-                sample1[i] = Math.sin(2 * Math.PI * i / (sampleRate / 1300.0))
-            }
-            for (i in 0 until numSamples2) {
-                sample2[i] = Math.sin(2 * Math.PI * i / (sampleRate / 1800.0))
-            }
-
-            var idx = 0
-            for (i in 0 until numSamples1) {
-                val valSample = (sample1[i] * 32767).toInt()
-                generatedSnd[idx++] = (valSample and 0x00ff).toByte()
-                generatedSnd[idx++] = (valSample and 0xff00 ushr 8).toByte()
-            }
-            for (i in 0 until numSamples2) {
-                val valSample = (sample2[i] * 32767).toInt()
-                generatedSnd[idx++] = (valSample and 0x00ff).toByte()
-                generatedSnd[idx++] = (valSample and 0xff00 ushr 8).toByte()
-            }
-
-            val audioTrack = android.media.AudioTrack(
-                android.media.AudioManager.STREAM_MUSIC,
-                sampleRate,
-                android.media.AudioFormat.CHANNEL_OUT_MONO,
-                android.media.AudioFormat.ENCODING_PCM_16BIT,
-                generatedSnd.size,
-                android.media.AudioTrack.MODE_STATIC
-            )
-            audioTrack.write(generatedSnd, 0, generatedSnd.size)
-            audioTrack.play()
-        } catch (e: Exception) {
-            Log.e("MainActivity", "Error playing synth coin sound", e)
-        }
-    }
-
-    private fun playJingleSound() {
-        try {
-            val sampleRate = 8000
-            val duration = 0.12
-            val numSamples = (duration * sampleRate).toInt()
-            val generatedSnd = ByteArray(2 * numSamples * 3)
-
-            val freqs = doubleArrayOf(523.25, 659.25, 783.99)
-            var idx = 0
-            for (f in freqs) {
-                for (i in 0 until numSamples) {
-                    val value = Math.sin(2 * Math.PI * i / (sampleRate / f))
-                    val valSample = (value * 32767).toInt()
-                    generatedSnd[idx++] = (valSample and 0x00ff).toByte()
-                    generatedSnd[idx++] = (valSample and 0xff00 ushr 8).toByte()
-                }
-            }
-
-            val audioTrack = android.media.AudioTrack(
-                android.media.AudioManager.STREAM_MUSIC,
-                sampleRate,
-                android.media.AudioFormat.CHANNEL_OUT_MONO,
-                android.media.AudioFormat.ENCODING_PCM_16BIT,
-                generatedSnd.size,
-                android.media.AudioTrack.MODE_STATIC
-            )
-            audioTrack.write(generatedSnd, 0, generatedSnd.size)
-            audioTrack.play()
-        } catch (e: Exception) {
-            Log.e("MainActivity", "Error playing synth complete jingle", e)
-        }
-    }
-
     private fun isServiceRunning(): Boolean {
         return getSharedPreferences("widget_service_prefs", Context.MODE_PRIVATE)
             .getBoolean("service_running", false)
@@ -334,6 +258,7 @@ class MainActivity : ComponentActivity() {
                     var showParentMenu by remember { mutableStateOf(false) }
                     var showSetupWizard by remember { mutableStateOf(false) }
                     var showPinDialog by remember { mutableStateOf(false) }
+                    var showActivateCoinsDialog by remember { mutableStateOf(false) }
 
                     var pairingCode by remember { mutableStateOf("------") }
                     var qrBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
@@ -367,7 +292,7 @@ class MainActivity : ComponentActivity() {
                             override fun onReceive(ctx: Context, intent: Intent) {
                                 if (intent.action == WidgetUpdateService.ACTION_COIN_AWARD) {
                                     showConfetti.value = true
-                                    playCoinSound()
+                                    CoinSoundPlayer.playCoinSound(applicationContext)
                                 }
                             }
                         }
@@ -404,7 +329,7 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(timeBankState.isChildVisible) {
                         if (timeBankState.isChildVisible && !wasVisibleBefore) {
                             showConfetti.value = true
-                            playCoinSound()
+                            CoinSoundPlayer.playCoinSound(applicationContext)
                             wasVisibleBefore = true
                         } else if (!timeBankState.isChildVisible) {
                             wasVisibleBefore = false
@@ -690,9 +615,60 @@ class MainActivity : ComponentActivity() {
                                         baseLimitMinutes = baseForFormula,
                                         effectiveLimitMinutes = effectiveForFormula,
                                         transactions = timeBankTransactions,
-                                        onCoinTap = { playCoinSound() }
+                                        onCoinTap = { CoinSoundPlayer.playCoinSound(applicationContext) },
+                                        onActivateCoinsClick = { showActivateCoinsDialog = true }
                                     )
                                     Spacer(modifier = Modifier.height(14.dp))
+                                }
+
+                                if (showActivateCoinsDialog) {
+                                    val activationDescTemplate = stringResource(R.string.time_bank_activation_with_category)
+                                    val activationDefaultDesc = stringResource(R.string.time_bank_activation_default_desc)
+                                    ActivateTimeCoinsDialog(
+                                        balance = timeBankState.balance,
+                                        categories = activeRules.categories,
+                                        onConfirm = { amount, selectedCategoryId ->
+                                            showActivateCoinsDialog = false
+                                            scope.launch {
+                                                val categoryName = activeRules.categories
+                                                    .firstOrNull { it.id == selectedCategoryId }
+                                                    ?.name
+                                                    ?.takeIf { it.isNotBlank() }
+                                                val desc = if (categoryName != null) {
+                                                    String.format(java.util.Locale.getDefault(), activationDescTemplate, categoryName)
+                                                } else {
+                                                    activationDefaultDesc
+                                                }
+                                                val outcome = repository.activateTimeCoins(
+                                                    amount = amount,
+                                                    categoryId = selectedCategoryId,
+                                                    description = desc
+                                                )
+                                                if (outcome != null) {
+                                                    if (!selectedCategoryId.isNullOrBlank()) {
+                                                        WifiAccessibilityHelperService.addBonusMinutes(
+                                                            applicationContext,
+                                                            selectedCategoryId,
+                                                            amount
+                                                        )
+                                                    } else {
+                                                        WifiAccessibilityHelperService.adjustGlobalTimeBankDelta(
+                                                            applicationContext,
+                                                            amount
+                                                        )
+                                                    }
+                                                    repository.syncFamilyTimeFromAppLimits(
+                                                        limitsManager,
+                                                        fallbackDeltaAmount = amount
+                                                    )
+                                                    FamilyBuddyWidget().updateAll(applicationContext)
+                                                    CoinSoundPlayer.playJingleSound(applicationContext)
+                                                    showConfetti.value = true
+                                                }
+                                            }
+                                        },
+                                        onDismiss = { showActivateCoinsDialog = false }
+                                    )
                                 }
 
                                 // Read-Only Kid Alarm Clock Card (tamper-proof: parent-managed only)

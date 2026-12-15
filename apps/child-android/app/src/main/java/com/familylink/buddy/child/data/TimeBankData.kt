@@ -86,8 +86,13 @@ object TimeBankHelper {
 
     /**
      * Applies a signed Time Bank adjustment ([amount] != 0) to [currentState] and prepends a
-     * [TimeBankTransaction] to [currentTransactions]. Resets [TimeBankState.todayDeltaMinutes]
-     * cleanly when [todayDate] rolls over to a new day.
+     * [TimeBankTransaction] to [currentTransactions].
+     *
+     * By default ([applyToTodayDelta] = `false`), deposits and deductions modify the persistent
+     * Time Coin wallet [TimeBankState.balance] without changing [TimeBankState.todayDeltaMinutes],
+     * so unactivated coins survive indefinitely across days until the child activates them.
+     * Passing [applyToTodayDelta] = `true` (e.g. for legacy/dev-menu immediate adjustments) also
+     * applies [amount] to [TimeBankState.todayDeltaMinutes].
      */
     fun applyAdjustment(
         currentState: TimeBankState,
@@ -100,10 +105,11 @@ object TimeBankHelper {
         transactionId: String = UUID.randomUUID().toString(),
         categoryId: String? = null,
         defaultBonusDescription: String = "Bonus",
-        defaultDeductDescription: String = "Abzug"
+        defaultDeductDescription: String = "Abzug",
+        applyToTodayDelta: Boolean = false
     ): Pair<TimeBankState, List<TimeBankTransaction>> {
         val baseTodayDelta = currentState.effectiveTodayDelta(todayDate)
-        val newTodayDelta = baseTodayDelta + amount
+        val newTodayDelta = if (applyToTodayDelta) baseTodayDelta + amount else baseTodayDelta
         val newBalance = (currentState.balance + amount).coerceAtLeast(0)
 
         val newTx = TimeBankTransaction(
@@ -113,6 +119,52 @@ object TimeBankHelper {
             amount = amount,
             description = description.ifBlank { if (amount >= 0) defaultBonusDescription else defaultDeductDescription },
             emoji = emoji.ifBlank { if (amount >= 0) "⏳" else "⚠️" },
+            date = todayDate,
+            categoryId = categoryId?.takeIf { it.isNotBlank() }
+        )
+
+        val updatedState = currentState.copy(
+            balance = newBalance,
+            todayDeltaMinutes = newTodayDelta,
+            deltaDate = todayDate
+        )
+        val updatedTransactions = (listOf(newTx) + currentTransactions).take(MAX_STORED_TRANSACTIONS)
+        return updatedState to updatedTransactions
+    }
+
+    /**
+     * Redeems [amount] Time Coins from [currentState.balance] into today's daily screen-time
+     * quota ([TimeBankState.todayDeltaMinutes]) and records a `COIN_ACTIVATION` transaction.
+     *
+     * Returns `null` when [amount] <= 0 or [amount] > [currentState.balance].
+     */
+    fun activateCoins(
+        currentState: TimeBankState,
+        currentTransactions: List<TimeBankTransaction>,
+        amount: Int,
+        description: String,
+        emoji: String = "🎮",
+        todayDate: String = currentDateString(),
+        timestamp: Long = System.currentTimeMillis(),
+        transactionId: String = UUID.randomUUID().toString(),
+        categoryId: String? = null,
+        defaultActivationDescription: String = "Coins eingelöst"
+    ): Pair<TimeBankState, List<TimeBankTransaction>>? {
+        if (amount <= 0 || amount > currentState.balance) {
+            return null
+        }
+
+        val baseTodayDelta = currentState.effectiveTodayDelta(todayDate)
+        val newTodayDelta = baseTodayDelta + amount
+        val newBalance = (currentState.balance - amount).coerceAtLeast(0)
+
+        val newTx = TimeBankTransaction(
+            id = transactionId,
+            timestamp = timestamp,
+            type = "COIN_ACTIVATION",
+            amount = -amount,
+            description = description.ifBlank { defaultActivationDescription },
+            emoji = emoji.ifBlank { "🎮" },
             date = todayDate,
             categoryId = categoryId?.takeIf { it.isNotBlank() }
         )

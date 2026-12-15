@@ -579,6 +579,9 @@ abstract class AppStrings {
   String get timeBankExtensionHint;
   String targetCategoryTag(String name);
   String get overallTimeTag;
+  String get coinActivationBadge;
+  String get manualAwardBadge;
+  String get manualDeductBadge;
 
   // ===========================================================================
   // 9. COMMS SCREEN
@@ -1472,11 +1475,11 @@ class AppStringsEn extends AppStrings {
   @override
   String get todayImpactTitle => 'Today\'s impact on screen time';
   @override
-  String todayImpactPositive(int min) => '+$min min extra time today';
+  String todayImpactPositive(int min) => '+$min min activated today';
   @override
   String todayImpactNegative(int min) => '$min min less time today';
   @override
-  String get todayImpactNeutral => 'No screen time change today';
+  String get todayImpactNeutral => 'No coins activated today';
   @override
   String get targetCategoryLabel => 'Target category pool';
   @override
@@ -1522,7 +1525,7 @@ class AppStringsEn extends AppStrings {
   @override
   String get earned => 'Earned';
   @override
-  String get spent => 'Spent';
+  String get spent => 'Activated / Spent';
   @override
   String get noActivitiesPeriod => 'No activities in this period.';
   @override
@@ -1585,11 +1588,17 @@ class AppStringsEn extends AppStrings {
       ];
   @override
   String get timeBankExtensionHint =>
-      '1 Time Coin = 1 min of screen time. Additions extend today\'s shared app pools; deductions reduce today\'s available time.';
+      '1 Time Coin = 1 min of screen time. Awarded coins stay saved in your child\'s account across days until your child activates them for today.';
   @override
   String targetCategoryTag(String name) => 'Pool: $name';
   @override
   String get overallTimeTag => 'All pools';
+  @override
+  String get coinActivationBadge => 'Activated for today';
+  @override
+  String get manualAwardBadge => 'Awarded';
+  @override
+  String get manualDeductBadge => 'Deducted';
 
   // 9. Comms Screen
   @override
@@ -2607,11 +2616,11 @@ class AppStringsDe extends AppStrings {
   @override
   String get todayImpactTitle => 'Auswirkung auf heutige Bildschirmzeit';
   @override
-  String todayImpactPositive(int min) => '+$min Min. mehr Zeit heute';
+  String todayImpactPositive(int min) => '+$min Min. heute aktiviert';
   @override
   String todayImpactNegative(int min) => '$min Min. weniger Zeit heute';
   @override
-  String get todayImpactNeutral => 'Keine Änderung der Bildschirmzeit heute';
+  String get todayImpactNeutral => 'Heute keine Coins aktiviert';
   @override
   String get targetCategoryLabel => 'Gilt für Zeit-Kategorie';
   @override
@@ -2657,7 +2666,7 @@ class AppStringsDe extends AppStrings {
   @override
   String get earned => 'Verdient';
   @override
-  String get spent => 'Ausgegeben';
+  String get spent => 'Aktiviert / Ausgegeben';
   @override
   String get noActivitiesPeriod => 'Keine Aktivitäten in diesem Zeitraum.';
   @override
@@ -2720,11 +2729,17 @@ class AppStringsDe extends AppStrings {
       ];
   @override
   String get timeBankExtensionHint =>
-      '1 Time Coin = 1 Min. Bildschirmzeit. Gutschriften verlängern die heutigen App-Pools; Abzüge verkürzen die heutige Zeit.';
+      '1 Time Coin = 1 Min. Bildschirmzeit. Gutgeschriebene Coins bleiben über Tage im Konto gespeichert, bis dein Kind sie selbst für heute aktiviert.';
   @override
   String targetCategoryTag(String name) => 'Pool: $name';
   @override
   String get overallTimeTag => 'Alle Pools';
+  @override
+  String get coinActivationBadge => 'Heute aktiviert';
+  @override
+  String get manualAwardBadge => 'Gutgeschrieben';
+  @override
+  String get manualDeductBadge => 'Abgezogen';
 
   // 9. Comms Screen
   @override

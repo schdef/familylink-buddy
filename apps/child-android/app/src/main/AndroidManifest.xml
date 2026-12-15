@@ -79,6 +79,13 @@
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
             android:excludeFromRecents="true" />
 
+        <activity
+            android:name=".ui.CoinCelebrationActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:excludeFromRecents="true" />
+
         <service
             android:name=".service.WidgetUpdateService"
             android:enabled="true"
