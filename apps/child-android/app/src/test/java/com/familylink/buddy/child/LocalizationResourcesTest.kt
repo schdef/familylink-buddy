@@ -154,6 +154,8 @@ class LocalizationResourcesTest {
         assertEquals("🎙️ Sprechen", defaultStrings["widget_preview_talk"])
         assertEquals("Synchronisiert: 12:00", defaultStrings["widget_preview_sync"])
         assertEquals("45 Min. verbleibend", defaultStrings["widget_preview_remaining_total"])
+        assertEquals("Overlay schließen", defaultStrings["overlay_close_desc"])
+        assertEquals("Overlay-Größe ändern", defaultStrings["overlay_resize_desc"])
 
         // Informal "du" in German update messages & no formal "Sie"
         val updateDescDe = defaultStrings.getValue("update_dialog_desc")
@@ -183,6 +185,21 @@ class LocalizationResourcesTest {
         assertEquals("🎙️ Talk", enStrings["widget_preview_talk"])
         assertEquals("Synced: 12:00", enStrings["widget_preview_sync"])
         assertEquals("45 min left", enStrings["widget_preview_remaining_total"])
+        assertEquals("Close overlay", enStrings["overlay_close_desc"])
+        assertEquals("Resize overlay", enStrings["overlay_resize_desc"])
+    }
+
+    @Test
+    fun testOverlayCountdownLayoutUsesLocalizedDescriptionsAndButtons() {
+        val resDir = resolveResDir()
+        val overlayXml = File(resDir, "layout/overlay_countdown.xml").readText()
+
+        assertTrue(overlayXml.contains("@+id/overlayButtonsContainer"))
+        assertTrue(overlayXml.contains("@+id/closeOverlayButton"))
+        assertTrue(overlayXml.contains("@+id/sizeToggleButton"))
+        assertTrue(overlayXml.contains("@string/overlay_close_desc"))
+        assertTrue(overlayXml.contains("@string/overlay_resize_desc"))
+        assertTrue(overlayXml.contains("android:layout_toLeftOf=\"@id/overlayButtonsContainer\""))
     }
 
     @Test

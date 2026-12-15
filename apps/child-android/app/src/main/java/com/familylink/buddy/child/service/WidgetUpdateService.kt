@@ -75,6 +75,32 @@ class WidgetUpdateService : Service() {
             val overlaySecondsRemaining: Int
         )
 
+        internal data class OverlayDismissKey(
+            val isLocked: Boolean,
+            val lockedPackageName: String?
+        )
+
+        internal fun computeOverlayDismissKey(
+            data: FamilyTimeData,
+            evaluation: OverlayLockEvaluation
+        ): OverlayDismissKey? {
+            if (!evaluation.shouldShow) return null
+            val lockedPkg = evaluation.foregroundLockedApp?.packageName
+            val isLocked = data.totalRemainingMinutes <= 0 ||
+                ((evaluation.foregroundLockedApp?.remainingMinutes ?: 1) <= 0)
+            return OverlayDismissKey(
+                isLocked = isLocked,
+                lockedPackageName = lockedPkg
+            )
+        }
+
+        internal fun shouldSuppressDismissedOverlay(
+            dismissedKey: OverlayDismissKey?,
+            currentKey: OverlayDismissKey?
+        ): Boolean {
+            return dismissedKey != null && currentKey != null && dismissedKey == currentKey
+        }
+
         internal fun evaluateOverlayLockState(
             data: FamilyTimeData,
             foregroundPkg: String?,
@@ -234,6 +260,8 @@ class WidgetUpdateService : Service() {
     private var overlayTickerJob: Job? = null
     private var volumeReportJob: Job? = null
     private var currentSizePreset = 2 // 0 = Small, 1 = Medium, 2 = Large
+    private var dismissedOverlayKey: OverlayDismissKey? = null
+    private var activeOverlayDismissKey: OverlayDismissKey? = null
     private var lastManualWifiBlock: Boolean? = null
     private var lastBedtimeSchedule: BedtimeSchedule? = null
     private var lastInstalledAppsScanMs: Long = 0L
@@ -462,25 +490,35 @@ class WidgetUpdateService : Service() {
             previousLockedAppPackage = previousAppPkg,
             currentOverlaySecondsRemaining = previousRemaining
         )
+        val currentKey = computeOverlayDismissKey(data, evaluation)
 
-        if (evaluation.shouldShow) {
-            foregroundLockedApp = evaluation.foregroundLockedApp
-            overlaySecondsRemaining = evaluation.overlaySecondsRemaining
-
-            if (!isOverlayShown) {
-                overlayTotalSeconds = overlaySecondsRemaining
-                overlayStartTimeMs = System.currentTimeMillis()
-                showOverlay()
-            } else {
-                if (foregroundLockedApp?.packageName != previousAppPkg || Math.abs(overlaySecondsRemaining - previousRemaining) > 5) {
-                    overlayTotalSeconds = overlaySecondsRemaining
-                    overlayStartTimeMs = System.currentTimeMillis()
-                }
-            }
-        } else {
+        if (!evaluation.shouldShow) {
+            dismissedOverlayKey = null
+            activeOverlayDismissKey = null
             foregroundLockedApp = null
             isMockRocketRunning = false
             hideOverlay()
+            return
+        }
+
+        if (shouldSuppressDismissedOverlay(dismissedOverlayKey, currentKey)) {
+            foregroundLockedApp = null
+            hideOverlay()
+            return
+        }
+
+        dismissedOverlayKey = null
+        activeOverlayDismissKey = currentKey
+        foregroundLockedApp = evaluation.foregroundLockedApp
+        overlaySecondsRemaining = evaluation.overlaySecondsRemaining
+
+        if (!isOverlayShown) {
+            overlayTotalSeconds = overlaySecondsRemaining
+            overlayStartTimeMs = System.currentTimeMillis()
+            showOverlay()
+        } else if (foregroundLockedApp?.packageName != previousAppPkg || Math.abs(overlaySecondsRemaining - previousRemaining) > 5) {
+            overlayTotalSeconds = overlaySecondsRemaining
+            overlayStartTimeMs = System.currentTimeMillis()
         }
     }
 
@@ -519,6 +557,8 @@ class WidgetUpdateService : Service() {
     }
 
     private fun triggerMockRocketLaunch() {
+        dismissedOverlayKey = null
+        activeOverlayDismissKey = null
         isMockRocketRunning = true
         overlaySecondsRemaining = 30
         overlayTotalSeconds = 30
@@ -582,6 +622,11 @@ class WidgetUpdateService : Service() {
         applyImageSizesForPreset(currentSizePreset)
         setupDragListener()
 
+        val closeBtn = overlayView?.findViewById<View>(com.familylink.buddy.child.R.id.closeOverlayButton)
+        closeBtn?.setOnClickListener {
+            dismissOverlayByUser()
+        }
+
         val sizeBtn = overlayView?.findViewById<View>(com.familylink.buddy.child.R.id.sizeToggleButton)
         sizeBtn?.setOnClickListener {
             cycleSizePreset()
@@ -597,6 +642,11 @@ class WidgetUpdateService : Service() {
         }
     }
 
+    private fun dismissOverlayByUser() {
+        dismissedOverlayKey = activeOverlayDismissKey
+        hideOverlay()
+    }
+
     private fun hideOverlay() {
         if (!isOverlayShown) return
         overlayTickerJob?.cancel()
@@ -610,6 +660,7 @@ class WidgetUpdateService : Service() {
         overlayParams = null
         isOverlayShown = false
         isMockRocketRunning = false
+        activeOverlayDismissKey = null
 
         if (wm != null && view != null) {
             try {

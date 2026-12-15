@@ -30,6 +30,8 @@
     <!-- Overlay Strings -->
     <string name="overlay_label">Locking</string>
     <string name="overlay_size_btn">SIZE</string>
+    <string name="overlay_close_desc">Close overlay</string>
+    <string name="overlay_resize_desc">Resize overlay</string>
     <string name="rocket_preparing">Preparing...</string>
     <string name="rocket_launching">Liftoff!</string>
     <string name="rocket_orbit">In Orbit!</string>

@@ -30,6 +30,8 @@
     <!-- Overlay Strings -->
     <string name="overlay_label">Sperrung</string>
     <string name="overlay_size_btn">GRÖSSE</string>
+    <string name="overlay_close_desc">Overlay schließen</string>
+    <string name="overlay_resize_desc">Overlay-Größe ändern</string>
     <string name="rocket_preparing">Bereitmachen...</string>
     <string name="rocket_launching">Abheben!</string>
     <string name="rocket_orbit">Im Orbit!</string>

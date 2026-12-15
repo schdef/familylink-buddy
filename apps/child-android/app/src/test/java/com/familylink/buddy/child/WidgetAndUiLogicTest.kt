@@ -574,6 +574,107 @@ class WidgetAndUiLogicTest {
         assertEquals("com.active.game", fg)
     }
 
+    @Test
+    fun testWidgetUpdateService_overlayDismissKeyAndSuppressionLifecycle() {
+        // 1. Returns null when overlay should not be shown
+        val hiddenData = FamilyTimeData(totalRemainingMinutes = 20, totalLimitMinutes = 60)
+        val hiddenEval = WidgetUpdateService.evaluateOverlayLockState(
+            data = hiddenData,
+            foregroundPkg = "com.game",
+            hasConfiguredCategoryLimits = false,
+            isOverlayShown = false,
+            previousLockedAppPackage = null,
+            currentOverlaySecondsRemaining = 0
+        )
+        assertFalse(hiddenEval.shouldShow)
+        assertNull(WidgetUpdateService.computeOverlayDismissKey(hiddenData, hiddenEval))
+
+        // 2. Returns isLocked = false during 1-3m countdown (device pool & foreground app)
+        val countdownData = FamilyTimeData(totalRemainingMinutes = 2, totalLimitMinutes = 60)
+        val countdownEval = WidgetUpdateService.evaluateOverlayLockState(
+            data = countdownData,
+            foregroundPkg = "com.game",
+            hasConfiguredCategoryLimits = false,
+            isOverlayShown = false,
+            previousLockedAppPackage = null,
+            currentOverlaySecondsRemaining = 0
+        )
+        val countdownKey = WidgetUpdateService.computeOverlayDismissKey(countdownData, countdownEval)
+        assertEquals(WidgetUpdateService.Companion.OverlayDismissKey(isLocked = false, lockedPackageName = null), countdownKey)
+
+        val appCountdownUsage = AppUsage("com.game", "Game", usedMinutes = 18, limitMinutes = 20)
+        val appCountdownData = FamilyTimeData(
+            totalRemainingMinutes = 30,
+            totalLimitMinutes = 60,
+            appUsages = listOf(appCountdownUsage)
+        )
+        val appCountdownEval = WidgetUpdateService.evaluateOverlayLockState(
+            data = appCountdownData,
+            foregroundPkg = "com.game",
+            hasConfiguredCategoryLimits = true,
+            isOverlayShown = false,
+            previousLockedAppPackage = null,
+            currentOverlaySecondsRemaining = 0
+        )
+        val appCountdownKey = WidgetUpdateService.computeOverlayDismissKey(appCountdownData, appCountdownEval)
+        assertEquals(WidgetUpdateService.Companion.OverlayDismissKey(isLocked = false, lockedPackageName = "com.game"), appCountdownKey)
+
+        // 3. Returns isLocked = true when totalRemainingMinutes <= 0 or foregroundLockedApp has 0 remaining
+        val deviceLockedData = FamilyTimeData(totalRemainingMinutes = 0, totalLimitMinutes = 60)
+        val deviceLockedEval = WidgetUpdateService.evaluateOverlayLockState(
+            data = deviceLockedData,
+            foregroundPkg = "com.game",
+            hasConfiguredCategoryLimits = true,
+            isOverlayShown = false,
+            previousLockedAppPackage = null,
+            currentOverlaySecondsRemaining = 0
+        )
+        val deviceLockedKey = WidgetUpdateService.computeOverlayDismissKey(deviceLockedData, deviceLockedEval)
+        assertEquals(WidgetUpdateService.Companion.OverlayDismissKey(isLocked = true, lockedPackageName = null), deviceLockedKey)
+
+        val appLockedUsage = AppUsage("com.game", "Game", usedMinutes = 20, limitMinutes = 20)
+        val appLockedData = FamilyTimeData(
+            totalRemainingMinutes = 30,
+            totalLimitMinutes = 60,
+            appUsages = listOf(appLockedUsage)
+        )
+        val appLockedEval = WidgetUpdateService.evaluateOverlayLockState(
+            data = appLockedData,
+            foregroundPkg = "com.game",
+            hasConfiguredCategoryLimits = true,
+            isOverlayShown = false,
+            previousLockedAppPackage = null,
+            currentOverlaySecondsRemaining = 0
+        )
+        val appLockedKey = WidgetUpdateService.computeOverlayDismissKey(appLockedData, appLockedEval)
+        assertEquals(WidgetUpdateService.Companion.OverlayDismissKey(isLocked = true, lockedPackageName = "com.game"), appLockedKey)
+
+        // 4. Suppression lifecycle:
+        // Dismissed countdown stays hidden during countdown (e.g. 2m -> 1m still isLocked=false)
+        assertTrue(WidgetUpdateService.shouldSuppressDismissedOverlay(countdownKey, countdownKey))
+        val oneMinuteLeftData = FamilyTimeData(totalRemainingMinutes = 1, totalLimitMinutes = 60)
+        val oneMinuteLeftEval = WidgetUpdateService.evaluateOverlayLockState(
+            data = oneMinuteLeftData,
+            foregroundPkg = "com.game",
+            hasConfiguredCategoryLimits = false,
+            isOverlayShown = false,
+            previousLockedAppPackage = null,
+            currentOverlaySecondsRemaining = 0
+        )
+        val oneMinuteLeftKey = WidgetUpdateService.computeOverlayDismissKey(oneMinuteLeftData, oneMinuteLeftEval)
+        assertTrue(WidgetUpdateService.shouldSuppressDismissedOverlay(countdownKey, oneMinuteLeftKey))
+
+        // Transition to "Gesperrt" (isLocked = true) when timer reaches 0 is NOT suppressed
+        assertFalse(WidgetUpdateService.shouldSuppressDismissedOverlay(countdownKey, deviceLockedKey))
+
+        // Dismissed "Gesperrt" stays suppressed across repeated foreground monitor ticks
+        assertTrue(WidgetUpdateService.shouldSuppressDismissedOverlay(deviceLockedKey, deviceLockedKey))
+
+        // Null dismissedKey (after shouldShow=false / bonus reset) allows re-showing
+        assertFalse(WidgetUpdateService.shouldSuppressDismissedOverlay(null, deviceLockedKey))
+        assertFalse(WidgetUpdateService.shouldSuppressDismissedOverlay(deviceLockedKey, null))
+    }
+
     // -------------------------------------------------------------------------
     // 6. FamilyBuddyWidget
     // -------------------------------------------------------------------------
