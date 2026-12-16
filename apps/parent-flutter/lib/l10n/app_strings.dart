@@ -348,6 +348,7 @@ abstract class AppStrings {
   String get appLimitsTitle;
   String appBlockedInstant(String name);
   String appUnblocked(String name);
+  String get blacklistSyncFailed;
   String bonusAdded(int min, String category);
   String get bonusSyncFailed;
   String categorySaved(String name);
@@ -1171,6 +1172,9 @@ class AppStringsEn extends AppStrings {
   @override
   String appUnblocked(String name) => '"$name" was unblocked.';
   @override
+  String get blacklistSyncFailed =>
+      'Device unreachable. App lock setting was not changed.';
+  @override
   String bonusAdded(int min, String category) => '+$min min bonus added for "$category"!';
   @override
   String get bonusSyncFailed => 'Bonus could not be synchronized.';
@@ -1471,7 +1475,7 @@ class AppStringsEn extends AppStrings {
   @override
   String timeReduced(int count) => '$count min reduced successfully!';
   @override
-  String get timeBankSyncFailed => 'Device unreachable. Saved locally.';
+  String get timeBankSyncFailed => 'Device unreachable. Changes were not saved.';
   @override
   String get todayImpactTitle => 'Today\'s impact on screen time';
   @override
@@ -2310,6 +2314,9 @@ class AppStringsDe extends AppStrings {
   @override
   String appUnblocked(String name) => '„$name“ wurde entsperrt.';
   @override
+  String get blacklistSyncFailed =>
+      'Gerät nicht erreichbar. App-Sperre nicht geändert.';
+  @override
   String bonusAdded(int min, String category) => '+$min Min. Bonus für „$category“ hinzugefügt!';
   @override
   String get bonusSyncFailed => 'Bonus konnte nicht synchronisiert werden.';
@@ -2612,7 +2619,8 @@ class AppStringsDe extends AppStrings {
   @override
   String timeReduced(int count) => '$count Min. erfolgreich abgezogen!';
   @override
-  String get timeBankSyncFailed => 'Gerät nicht erreichbar. Lokal vorgemerkt.';
+  String get timeBankSyncFailed =>
+      'Gerät nicht erreichbar. Änderung nicht gespeichert.';
   @override
   String get todayImpactTitle => 'Auswirkung auf heutige Bildschirmzeit';
   @override

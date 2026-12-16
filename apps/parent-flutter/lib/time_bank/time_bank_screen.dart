@@ -118,7 +118,7 @@ class _TimeBankScreenState extends State<TimeBankScreen>
                       : strings.timeBankSyncFailed,
                 ),
                 backgroundColor:
-                    synced ? accentColor : const Color(0xFFF59E0B),
+                    synced ? accentColor : const Color(0xFFEF4444),
               ),
             );
           }

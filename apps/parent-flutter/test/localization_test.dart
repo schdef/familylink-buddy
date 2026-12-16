@@ -648,6 +648,7 @@ void main() {
         s.appLimitsTitle,
         s.appBlockedInstant('Games'),
         s.appUnblocked('Games'),
+        s.blacklistSyncFailed,
         s.bonusAdded(15, 'Games'),
         s.bonusSyncFailed,
         s.categorySaved('Games'),

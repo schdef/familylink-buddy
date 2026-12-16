@@ -227,9 +227,11 @@ void main() {
       repo.dispose();
     });
 
-    test('saveRules and adjustBonusMinutes handle 401/500/timeout and saveRules fallback + dispose',
+    test('saveRules, adjustBonusMinutes, toggleBlacklist, saveCategory, and deleteCategory roll back state and cache on 401/500/timeout',
         () async {
+      SharedPreferences.setMockInitialValues({});
       var bonusStatus = 500;
+      var toggleStatus = 500;
       var setRulesStatus = 200;
       var throwTimeout = false;
       final pathsCalled = <String>[];
@@ -239,6 +241,9 @@ void main() {
         if (throwTimeout) throw TimeoutException('timeout');
         if (req.url.path == '/add_bonus_minutes') {
           return http.Response('err', bonusStatus);
+        }
+        if (req.url.path == '/toggle_block_app') {
+          return http.Response('err', toggleStatus);
         }
         if (req.url.path == '/set_app_rules') {
           return http.Response('resp', setRulesStatus);
@@ -260,6 +265,10 @@ void main() {
       );
       expect(fallbackOk, isTrue);
       expect(pathsCalled, ['/add_bonus_minutes', '/set_app_rules']);
+      expect(
+        repo.state.categories.firstWhere((c) => c.id == 'cat-games').bonusMinutes,
+        15,
+      );
 
       // 401 and 500 on saveRules
       setRulesStatus = 401;
@@ -273,7 +282,61 @@ void main() {
         isFalse,
       );
 
-      // Timeout on both adjustBonusMinutes & saveRules fallback
+      // Failing adjustBonusMinutes (500 on both endpoints) rolls back bonusMinutes and cache
+      expect(
+        await repo.adjustBonusMinutes(
+          testDevice.fcmToken,
+          'cat-games',
+          20,
+          localIpAddress: testDevice.localIpAddress,
+        ),
+        isFalse,
+      );
+      expect(
+        repo.state.categories.firstWhere((c) => c.id == 'cat-games').bonusMinutes,
+        15,
+      );
+
+      // Failing toggleBlacklist (500 on both endpoints) rolls back blacklist and cache
+      expect(
+        await repo.toggleBlacklist(
+          testDevice.fcmToken,
+          'com.roblox.client',
+          true,
+          localIpAddress: testDevice.localIpAddress,
+        ),
+        isFalse,
+      );
+      expect(repo.state.isBlacklisted('com.roblox.client'), isFalse);
+
+      // Failing saveCategory and deleteCategory roll back categories and cache
+      const failedCat = AppCategoryRule(
+        id: 'cat-failed',
+        name: 'Failed Cat',
+        packageNames: ['com.example.fail'],
+        dailyLimitMinutes: 30,
+      );
+      expect(
+        await repo.saveCategory(
+          testDevice.fcmToken,
+          failedCat,
+          localIpAddress: testDevice.localIpAddress,
+        ),
+        isFalse,
+      );
+      expect(repo.state.categories.any((c) => c.id == 'cat-failed'), isFalse);
+
+      expect(
+        await repo.deleteCategory(
+          testDevice.fcmToken,
+          'cat-games',
+          localIpAddress: testDevice.localIpAddress,
+        ),
+        isFalse,
+      );
+      expect(repo.state.categories.any((c) => c.id == 'cat-games'), isTrue);
+
+      // Timeout on both adjustBonusMinutes & saveRules fallback rolls back
       throwTimeout = true;
       expect(
         await repo.adjustBonusMinutes(
@@ -284,6 +347,20 @@ void main() {
         ),
         isFalse,
       );
+      expect(
+        repo.state.categories.firstWhere((c) => c.id == 'cat-games').bonusMinutes,
+        15,
+      );
+
+      final prefs = await SharedPreferences.getInstance();
+      final cachedBlacklist =
+          prefs.getStringList(AppLimitsRepository.blacklistKey(testDevice.fcmToken));
+      expect(cachedBlacklist, isNot(contains('com.roblox.client')));
+      final cachedCatsRaw =
+          prefs.getString(AppLimitsRepository.categoriesKey(testDevice.fcmToken));
+      final cachedCats = (jsonDecode(cachedCatsRaw!) as List).cast<Map<String, dynamic>>();
+      final cachedGames = cachedCats.firstWhere((c) => c['id'] == 'cat-games');
+      expect(cachedGames['bonusMinutes'], 15);
 
       repo.dispose();
       repo.notifyListeners();
@@ -407,6 +484,83 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repo.state.blacklistedPackages, contains('com.roblox.client'));
+      repo.dispose();
+    });
+
+    testWidgets(
+        'Tab 1 blacklist toggle failure reverts _SearchableAppChecklistModal checkbox and shows blacklistSyncFailed snackbar',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final client = MockClient((req) async {
+        if (req.url.path == '/get_app_rules') {
+          return http.Response(
+            jsonEncode({
+              'rules': {'blacklistedPackages': [], 'categories': []},
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/installed_apps') {
+          return http.Response(
+            jsonEncode({
+              'installedApps': [
+                {'packageName': 'com.roblox.client', 'label': 'Roblox'},
+              ],
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/app_history') {
+          return http.Response(jsonEncode({'history': []}), 200);
+        }
+        if (req.url.path == '/toggle_block_app' ||
+            req.url.path == '/set_app_rules') {
+          return http.Response('Server Error', 500);
+        }
+        return http.Response('OK', 200);
+      });
+
+      final repo = AppLimitsRepository(httpClient: client);
+      repo.state = const AppLimitsState(
+        installedApps: [
+          InstalledAppInfo(packageName: 'com.roblox.client', appName: 'Roblox'),
+        ],
+        blacklistedPackages: [],
+        categories: [],
+      );
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppLimitsRepository>.value(
+          value: repo,
+          child: MaterialApp(
+            home: AppLimitsScreen(device: testDevice),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final addBtn = find.text('Add app to block list');
+      await tester.ensureVisible(addBtn);
+      await tester.tap(addBtn);
+      await tester.pumpAndSettle();
+
+      final checkboxFinder =
+          find.byKey(const ValueKey('checklist_item_com.roblox.client'));
+      expect(tester.widget<CheckboxListTile>(checkboxFinder).value, isFalse);
+
+      await tester.tap(checkboxFinder);
+      await tester.pumpAndSettle();
+
+      // Checkbox reverted and repository rolled back
+      expect(tester.widget<CheckboxListTile>(checkboxFinder).value, isFalse);
+      expect(repo.state.blacklistedPackages, isEmpty);
+      expect(
+        find.text('Device unreachable. App lock setting was not changed.'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('btn_modal_done')));
+      await tester.pumpAndSettle();
       repo.dispose();
     });
 
@@ -620,7 +774,7 @@ void main() {
   });
 
   group('BedtimeRepository & BedtimeScheduleScreen Coverage', () {
-    test('BedtimeRepository handles 401/500/exception saveSchedule (no rollback), fetchSchedule errors, toggleManualBlock server override, and corrupted cache',
+    test('BedtimeRepository rolls back saveSchedule state & cache on 401/500/timeout, handles fetchSchedule errors, toggleManualBlock server override, and corrupted cache',
         () async {
       SharedPreferences.setMockInitialValues({
         BedtimeRepository.cacheKey(testDevice.fcmToken): '{corrupted-json',
@@ -660,10 +814,22 @@ void main() {
         );
       }
 
-      // saveSchedule 401/500/timeout keeps optimistic state (no rollback)
+      // Establish a saved baseline schedule
+      mode = 'happy';
+      const baseline = BedtimeSchedule(isEnabled: true, bedtimeHour: 20, bedtimeMinute: 30);
+      expect(
+        await repo.saveSchedule(
+          testDevice.fcmToken,
+          baseline,
+          localIpAddress: testDevice.localIpAddress,
+        ),
+        isTrue,
+      );
+
+      // saveSchedule 401/500/timeout rolls back state and SharedPreferences cache
       for (final errMode in ['401', '500', 'timeout']) {
         mode = errMode;
-        const target = BedtimeSchedule(isEnabled: true, bedtimeHour: 22, bedtimeMinute: 15);
+        const target = BedtimeSchedule(isEnabled: false, bedtimeHour: 22, bedtimeMinute: 15);
         expect(
           await repo.saveSchedule(
             testDevice.fcmToken,
@@ -672,8 +838,17 @@ void main() {
           ),
           isFalse,
         );
-        expect(repo.schedule.bedtimeHour, 22);
-        expect(repo.schedule.bedtimeMinute, 15);
+        expect(repo.schedule.isEnabled, isTrue);
+        expect(repo.schedule.bedtimeHour, 20);
+        expect(repo.schedule.bedtimeMinute, 30);
+
+        final prefs = await SharedPreferences.getInstance();
+        final cached = jsonDecode(
+          prefs.getString(BedtimeRepository.cacheKey(testDevice.fcmToken))!,
+        ) as Map<String, dynamic>;
+        expect(cached['isEnabled'], isTrue);
+        expect(cached['bedtimeHour'], 20);
+        expect(cached['bedtimeMinute'], 30);
       }
 
       // toggleManualBlock server override (requested true, server returns false)
@@ -757,6 +932,16 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Apply'));
       await tester.pumpAndSettle();
+      expect(find.text('Schedule could not be saved'), findsOneWidget);
+
+      ScaffoldMessenger.of(tester.element(find.byType(Scaffold))).clearSnackBars();
+      await tester.pumpAndSettle();
+
+      // Weekday toggle when failSetSchedule == true rolls back activeDays and shows snackbar
+      await tester.ensureVisible(find.text('Fr'));
+      await tester.tap(find.text('Fr'));
+      await tester.pumpAndSettle();
+      expect(repo.schedule.activeDays, contains(5));
       expect(find.text('Schedule could not be saved'), findsOneWidget);
 
       ScaffoldMessenger.of(tester.element(find.byType(Scaffold))).clearSnackBars();

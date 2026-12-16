@@ -296,9 +296,9 @@ class BedtimeRepository extends ChangeNotifier {
     BedtimeSchedule newSchedule, {
     String? localIpAddress,
   }) async {
+    final previousSchedule = _schedule;
     _schedule = newSchedule;
     notifyListeners();
-    await _saveCache(childFcmToken);
 
     final host = _resolveHost(localIpAddress, childFcmToken);
     try {
@@ -332,12 +332,12 @@ class BedtimeRepository extends ChangeNotifier {
                 Map<String, dynamic>.from(decoded['schedule'] as Map),
               );
               notifyListeners();
-              await _saveCache(childFcmToken);
             }
           }
         } catch (e) {
           debugPrint('BedtimeRepository: could not parse set_schedule response schedule: $e');
         }
+        await _saveCache(childFcmToken);
         return true;
       }
     } catch (e) {
@@ -345,6 +345,9 @@ class BedtimeRepository extends ChangeNotifier {
       unawaited(_handleConnectionFailure(childFcmToken, host));
     }
 
+    _schedule = previousSchedule;
+    notifyListeners();
+    await _saveCache(childFcmToken);
     return false;
   }
 
@@ -357,7 +360,6 @@ class BedtimeRepository extends ChangeNotifier {
     final previousSchedule = _schedule;
     _schedule = _schedule.copyWith(isCurrentlyBlocked: block);
     notifyListeners();
-    await _saveCache(childFcmToken);
 
     final host = _resolveHost(localIpAddress, childFcmToken);
     try {
@@ -383,13 +385,13 @@ class BedtimeRepository extends ChangeNotifier {
               if (_schedule.isCurrentlyBlocked != serverBlocked) {
                 _schedule = _schedule.copyWith(isCurrentlyBlocked: serverBlocked);
                 notifyListeners();
-                await _saveCache(childFcmToken);
               }
             }
           }
         } catch (e) {
           debugPrint('BedtimeRepository: could not parse toggle_wifi response: $e');
         }
+        await _saveCache(childFcmToken);
         return true;
       }
     } catch (e) {

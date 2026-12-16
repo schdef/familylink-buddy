@@ -601,6 +601,10 @@ class TimeBankRepository extends ChangeNotifier {
     String? localIpAddress,
   }) async {
     if (amount == 0) return false;
+    final previousBalance = _balance;
+    final previousTodayDelta = _todayDeltaMinutes;
+    final previousTransactions = List<TransactionModel>.from(_transactions);
+
     _balance = (_balance + amount).clamp(0, 9999999);
     final now = DateTime.now();
     final tx = TransactionModel(
@@ -615,7 +619,6 @@ class TimeBankRepository extends ChangeNotifier {
     );
     _transactions.insert(0, tx);
     notifyListeners();
-    await _saveCache(childToken);
 
     final host = _resolveHost(localIpAddress, childToken);
     try {
@@ -672,6 +675,14 @@ class TimeBankRepository extends ChangeNotifier {
       debugPrint('TimeBankRepository: adjustTimeCoins error: $e');
       unawaited(_handleConnectionFailure(childToken, host));
     }
+
+    _balance = previousBalance;
+    _todayDeltaMinutes = previousTodayDelta;
+    _transactions
+      ..clear()
+      ..addAll(previousTransactions);
+    notifyListeners();
+    await _saveCache(childToken);
     return false;
   }
 
@@ -747,7 +758,6 @@ class TimeBankRepository extends ChangeNotifier {
     String childToken, {
     String? localIpAddress,
   }) async {
-    await _saveCache(childToken);
     final host = _resolveHost(localIpAddress, childToken);
     try {
       final url = Uri.parse('http://$host:8085/time_bank/settings');
@@ -780,6 +790,7 @@ class TimeBankRepository extends ChangeNotifier {
               .timeout(const Duration(seconds: 3));
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
+        await _saveCache(childToken);
         return true;
       }
     } catch (e) {
@@ -793,19 +804,33 @@ class TimeBankRepository extends ChangeNotifier {
     String childToken,
     bool enabled, {
     String? localIpAddress,
-  }) {
+  }) async {
+    final previousEnabled = _isEnabled;
     _isEnabled = enabled;
     notifyListeners();
-    return _syncSettings(childToken, localIpAddress: localIpAddress);
+    final ok = await _syncSettings(childToken, localIpAddress: localIpAddress);
+    if (!ok) {
+      _isEnabled = previousEnabled;
+      notifyListeners();
+      await _saveCache(childToken);
+    }
+    return ok;
   }
 
   Future<bool> setChildVisible(
     String childToken,
     bool visible, {
     String? localIpAddress,
-  }) {
+  }) async {
+    final previousVisible = _isChildVisible;
     _isChildVisible = visible;
     notifyListeners();
-    return _syncSettings(childToken, localIpAddress: localIpAddress);
+    final ok = await _syncSettings(childToken, localIpAddress: localIpAddress);
+    if (!ok) {
+      _isChildVisible = previousVisible;
+      notifyListeners();
+      await _saveCache(childToken);
+    }
+    return ok;
   }
 }

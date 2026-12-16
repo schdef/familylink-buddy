@@ -270,6 +270,7 @@ void main() {
             isFalse,
             reason: 'setTimeBankEnabled should return false on $nextMode',
           );
+          expect(repo.isEnabled, isTrue);
           expect(
             await repo.setChildVisible(
               testDevice.fcmToken,
@@ -279,6 +280,7 @@ void main() {
             isFalse,
             reason: 'setChildVisible should return false on $nextMode',
           );
+          expect(repo.isChildVisible, isTrue);
         }
       }
       repo.dispose();
@@ -365,6 +367,69 @@ void main() {
       expect(posted.length, 2);
       expect(posted[0]['isEnabled'], isFalse);
       expect(posted[1]['isChildVisible'], isFalse);
+
+      repo.dispose();
+    });
+
+    testWidgets('toggling switches on 500 error rolls back switches and shows timeBankSyncFailed snackbar',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final mockClient = MockClient((req) async {
+        if (req.url.path == '/time_bank/settings') {
+          return http.Response('Server Error', 500);
+        }
+        return http.Response('Not Found', 404);
+      });
+      final repo = TimeBankRepository(httpClient: mockClient);
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<TimeBankRepository>.value(
+          value: repo,
+          child: MaterialApp(
+            home: TimeBankSettingsScreen(device: testDevice),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('switch_time_bank_enabled')));
+      await tester.pumpAndSettle();
+      expect(repo.isEnabled, isTrue);
+      expect(
+        tester
+            .widget<Switch>(find.byKey(const ValueKey('switch_time_bank_enabled')))
+            .value,
+        isTrue,
+      );
+      expect(
+        find.text('Device unreachable. Changes were not saved.'),
+        findsOneWidget,
+      );
+
+      ScaffoldMessenger.of(tester.element(find.byType(Scaffold))).clearSnackBars();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('switch_time_bank_child_visible')));
+      await tester.pumpAndSettle();
+      expect(repo.isChildVisible, isTrue);
+      expect(
+        tester
+            .widget<Switch>(
+                find.byKey(const ValueKey('switch_time_bank_child_visible')))
+            .value,
+        isTrue,
+      );
+      expect(
+        find.text('Device unreachable. Changes were not saved.'),
+        findsOneWidget,
+      );
+
+      final prefs = await SharedPreferences.getInstance();
+      final cached = jsonDecode(
+        prefs.getString(TimeBankRepository.stateKey(testDevice.fcmToken))!,
+      ) as Map<String, dynamic>;
+      expect(cached['isEnabled'], isTrue);
+      expect(cached['isChildVisible'], isTrue);
 
       repo.dispose();
     });
@@ -828,9 +893,12 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('btn_submit_time_adjust')));
       await tester.pumpAndSettle();
 
-      expect(repo.transactions.first.emoji, '🏃');
-      expect(repo.transactions.first.amount, 25);
-      expect(find.text('Device unreachable. Saved locally.'), findsOneWidget);
+      expect(repo.transactions, isEmpty);
+      expect(repo.balance, 20);
+      expect(
+        find.text('Device unreachable. Changes were not saved.'),
+        findsOneWidget,
+      );
 
       repo.dispose();
     });

@@ -466,9 +466,14 @@ void main() {
       expect(find.text('Abgezogen'), findsOneWidget);
     });
 
-    test('adjustTimeCoins clamps balance at >= 0, leaves todayDeltaMinutes unchanged, ignores 0, and returns false on error', () async {
-      final errorClient = MockClient((_) async => http.Response('Server Error', 500));
-      final repo = TimeBankRepository(httpClient: errorClient);
+    test('adjustTimeCoins rolls back balance, transactions & cache on error, clamps on 200, and ignores 0', () async {
+      SharedPreferences.setMockInitialValues({});
+      var returnError = false;
+      final client = MockClient((_) async {
+        if (returnError) return http.Response('Server Error', 500);
+        return http.Response('OK', 200);
+      });
+      final repo = TimeBankRepository(httpClient: client);
 
       final zeroRes = await repo.adjustTimeCoins(
         testDevice.fcmToken,
@@ -480,10 +485,23 @@ void main() {
       expect(zeroRes, isFalse);
       expect(repo.transactions, isEmpty);
 
-      // Award +10 (offline / 500 -> returns false, saves locally; todayDeltaMinutes stays 0)
-      final addRes = await repo.adjustTimeCoins(
+      // Establish baseline balance of 10 via 200 response
+      final seedOk = await repo.adjustTimeCoins(
         testDevice.fcmToken,
         10,
+        'Start',
+        '🌟',
+        localIpAddress: testDevice.localIpAddress,
+      );
+      expect(seedOk, isTrue);
+      expect(repo.balance, 10);
+      expect(repo.transactions.length, 1);
+
+      // Award +15 on 500 error -> returns false and rolls back balance, transactions, and cache
+      returnError = true;
+      final addRes = await repo.adjustTimeCoins(
+        testDevice.fcmToken,
+        15,
         'Lesen',
         '📚',
         localIpAddress: testDevice.localIpAddress,
@@ -491,15 +509,25 @@ void main() {
       expect(addRes, isFalse);
       expect(repo.balance, 10);
       expect(repo.todayDeltaMinutes, 0);
+      expect(repo.transactions.length, 1);
+      expect(repo.transactions.first.description, 'Start');
 
-      // Deduct -25 -> balance clamps to 0, todayDeltaMinutes remains 0
-      await repo.adjustTimeCoins(
+      final prefs = await SharedPreferences.getInstance();
+      final cachedRaw = prefs.getString(TimeBankRepository.stateKey(testDevice.fcmToken));
+      final cached = jsonDecode(cachedRaw!) as Map<String, dynamic>;
+      expect(cached['balance'], 10);
+      expect((cached['transactions'] as List).length, 1);
+
+      // Deduct -25 on 200 -> balance clamps to 0, todayDeltaMinutes remains 0
+      returnError = false;
+      final deductOk = await repo.adjustTimeCoins(
         testDevice.fcmToken,
         -25,
         'Regel verletzt',
         '⚠️',
         localIpAddress: testDevice.localIpAddress,
       );
+      expect(deductOk, isTrue);
       expect(repo.balance, 0);
       expect(repo.todayDeltaMinutes, 0);
     });

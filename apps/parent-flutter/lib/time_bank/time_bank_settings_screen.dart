@@ -84,11 +84,22 @@ class _TimeBankSettingsScreenState extends State<TimeBankSettingsScreen> {
                             value: repo.isEnabled,
                             activeThumbColor: const Color(0xFF6366F1),
                             onChanged: (val) async {
-                              await repo.setTimeBankEnabled(
+                              final messenger = ScaffoldMessenger.of(context);
+                              final syncFailedMsg = strings.timeBankSyncFailed;
+                              final ok = await repo.setTimeBankEnabled(
                                 widget.device.fcmToken,
                                 val,
                                 localIpAddress: widget.device.localIpAddress,
                               );
+                              if (mounted && !ok) {
+                                messenger.showSnackBar(
+                                  SnackBar(
+                                    content: Text(syncFailedMsg),
+                                    backgroundColor: const Color(0xFFEF4444),
+                                    duration: const Duration(seconds: 2),
+                                  ),
+                                );
+                              }
                             },
                           ),
                         ],
@@ -131,11 +142,22 @@ class _TimeBankSettingsScreenState extends State<TimeBankSettingsScreen> {
                             value: repo.isChildVisible,
                             activeThumbColor: const Color(0xFF6366F1),
                             onChanged: (val) async {
-                              await repo.setChildVisible(
+                              final messenger = ScaffoldMessenger.of(context);
+                              final syncFailedMsg = strings.timeBankSyncFailed;
+                              final ok = await repo.setChildVisible(
                                 widget.device.fcmToken,
                                 val,
                                 localIpAddress: widget.device.localIpAddress,
                               );
+                              if (mounted && !ok) {
+                                messenger.showSnackBar(
+                                  SnackBar(
+                                    content: Text(syncFailedMsg),
+                                    backgroundColor: const Color(0xFFEF4444),
+                                    duration: const Duration(seconds: 2),
+                                  ),
+                                );
+                              }
                             },
                           ),
                         ],

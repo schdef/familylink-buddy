@@ -75,7 +75,7 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
     return null;
   }
 
-  Future<void> _toggleBlacklist(String packageName, bool isBlocked) async {
+  Future<bool> _toggleBlacklist(String packageName, bool isBlocked) async {
     setState(() => _isSaving = true);
     final repo = Provider.of<AppLimitsRepository>(context, listen: false);
     final effectiveIp = _resolveEffectiveIp(context);
@@ -91,9 +91,11 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
       setState(() => _isSaving = false);
       final strings = context.strings;
       final appName = repo.state.getAppName(packageName);
-      final msg = isBlocked
-          ? strings.appBlockedInstant(appName)
-          : strings.appUnblocked(appName);
+      final msg = success
+          ? (isBlocked
+              ? strings.appBlockedInstant(appName)
+              : strings.appUnblocked(appName))
+          : strings.blacklistSyncFailed;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(msg),
@@ -103,6 +105,7 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
         ),
       );
     }
+    return success;
   }
 
   Future<void> _grantBonus(String categoryId, String categoryName, int minutes) async {
@@ -681,9 +684,7 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
           selectedPackages: repo.state.blacklistedPackages.toSet(),
           actionColor: const Color(0xFFEF4444),
           actionLabel: strings.blockApp,
-          onToggle: (pkg, isSelected) {
-            _toggleBlacklist(pkg, isSelected);
-          },
+          onToggle: (pkg, isSelected) => _toggleBlacklist(pkg, isSelected),
         );
       },
     );
@@ -1921,7 +1922,7 @@ class _SearchableAppChecklistModal extends StatefulWidget {
   final Set<String> selectedPackages;
   final Color actionColor;
   final String actionLabel;
-  final void Function(String packageName, bool isSelected) onToggle;
+  final Future<bool> Function(String packageName, bool isSelected) onToggle;
 
   const _SearchableAppChecklistModal({
     required this.title,
@@ -1942,6 +1943,7 @@ class _SearchableAppChecklistModalState
     extends State<_SearchableAppChecklistModal> {
   final TextEditingController _searchCtrl = TextEditingController();
   late Set<String> _selected;
+  final Set<String> _pendingPackages = <String>{};
 
   @override
   void initState() {
@@ -2103,16 +2105,39 @@ class _SearchableAppChecklistModalState
                               ),
                             ),
                           ),
-                          onChanged: (val) {
+                          onChanged: (val) async {
+                            if (_pendingPackages.contains(app.packageName)) {
+                              return;
+                            }
                             final nextState = val ?? false;
                             setState(() {
+                              _pendingPackages.add(app.packageName);
                               if (nextState) {
                                 _selected.add(app.packageName);
                               } else {
                                 _selected.remove(app.packageName);
                               }
                             });
-                            widget.onToggle(app.packageName, nextState);
+                            bool ok = false;
+                            try {
+                              ok = await widget.onToggle(
+                                app.packageName,
+                                nextState,
+                              );
+                            } finally {
+                              if (mounted) {
+                                setState(() {
+                                  _pendingPackages.remove(app.packageName);
+                                  if (!ok) {
+                                    if (nextState) {
+                                      _selected.remove(app.packageName);
+                                    } else {
+                                      _selected.add(app.packageName);
+                                    }
+                                  }
+                                });
+                              }
+                            }
                           },
                         );
                       },

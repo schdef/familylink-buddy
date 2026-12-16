@@ -729,7 +729,6 @@ class AppLimitsRepository extends ChangeNotifier {
     String childFcmToken, {
     String? localIpAddress,
   }) async {
-    await _saveCache(childFcmToken);
     final host = _resolveHost(localIpAddress, childFcmToken);
     try {
       final url = Uri.parse('http://$host:8085/set_app_rules');
@@ -764,6 +763,7 @@ class AppLimitsRepository extends ChangeNotifier {
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         debugPrint('Direct HTTP set_app_rules succeeded ($host)');
+        await _saveCache(childFcmToken);
         return true;
       } else {
         debugPrint('Direct HTTP set_app_rules returned status: ${response.statusCode}');
@@ -783,6 +783,7 @@ class AppLimitsRepository extends ChangeNotifier {
     bool isBlocked, {
     String? localIpAddress,
   }) async {
+    final previousState = _state;
     final list = List<String>.from(_state.blacklistedPackages);
     if (isBlocked) {
       if (!list.contains(packageName)) {
@@ -794,7 +795,6 @@ class AppLimitsRepository extends ChangeNotifier {
 
     _state = _state.copyWith(blacklistedPackages: list);
     notifyListeners();
-    await _saveCache(childFcmToken);
 
     final host = _resolveHost(localIpAddress, childFcmToken);
     try {
@@ -836,13 +836,13 @@ class AppLimitsRepository extends ChangeNotifier {
             if (rawList is List) {
               final updatedList = rawList.map((e) => e.toString()).toList();
               _state = _state.copyWith(blacklistedPackages: updatedList);
-              await _saveCache(childFcmToken);
               notifyListeners();
             }
           }
         } catch (e) {
           debugPrint('toggle_block_app JSON decode error: $e');
         }
+        await _saveCache(childFcmToken);
         return true;
       } else {
         debugPrint('toggle_block_app returned status: ${response.statusCode}');
@@ -853,7 +853,15 @@ class AppLimitsRepository extends ChangeNotifier {
     }
 
     // Fall back to saveRules for backward compatibility
-    return saveRules(childFcmToken, localIpAddress: localIpAddress);
+    final fallbackOk = await saveRules(childFcmToken, localIpAddress: localIpAddress);
+    if (fallbackOk) {
+      return true;
+    }
+
+    _state = previousState;
+    notifyListeners();
+    await _saveCache(childFcmToken);
+    return false;
   }
 
   /// Grants or deducts bonus minutes for a category (+15 Min., +30 Min., -15 Min.)
@@ -879,6 +887,7 @@ class AppLimitsRepository extends ChangeNotifier {
     String? localIpAddress,
   }) async {
     if (deltaMinutes == 0) return false;
+    final previousState = _state;
     final updatedCategories = _state.categories.map((c) {
       if (c.id == categoryId) {
         return c.copyWith(bonusMinutes: c.bonusMinutes + deltaMinutes);
@@ -925,7 +934,15 @@ class AppLimitsRepository extends ChangeNotifier {
       unawaited(_handleConnectionFailure(childFcmToken, host));
     }
 
-    return saveRules(childFcmToken, localIpAddress: localIpAddress);
+    final fallbackOk = await saveRules(childFcmToken, localIpAddress: localIpAddress);
+    if (fallbackOk) {
+      return true;
+    }
+
+    _state = previousState;
+    notifyListeners();
+    await _saveCache(childFcmToken);
+    return false;
   }
 
   /// Saves or updates a category rule
@@ -934,6 +951,7 @@ class AppLimitsRepository extends ChangeNotifier {
     AppCategoryRule category, {
     String? localIpAddress,
   }) async {
+    final previousState = _state;
     final list = List<AppCategoryRule>.from(_state.categories);
     final idx = list.indexWhere((c) => c.id == category.id);
     if (idx >= 0) {
@@ -945,7 +963,15 @@ class AppLimitsRepository extends ChangeNotifier {
     _state = _state.copyWith(categories: list);
     notifyListeners();
 
-    return saveRules(childFcmToken, localIpAddress: localIpAddress);
+    final ok = await saveRules(childFcmToken, localIpAddress: localIpAddress);
+    if (ok) {
+      return true;
+    }
+
+    _state = previousState;
+    notifyListeners();
+    await _saveCache(childFcmToken);
+    return false;
   }
 
   /// Deletes a category rule
@@ -954,11 +980,20 @@ class AppLimitsRepository extends ChangeNotifier {
     String categoryId, {
     String? localIpAddress,
   }) async {
+    final previousState = _state;
     final list = _state.categories.where((c) => c.id != categoryId).toList();
     _state = _state.copyWith(categories: list);
     notifyListeners();
 
-    return saveRules(childFcmToken, localIpAddress: localIpAddress);
+    final ok = await saveRules(childFcmToken, localIpAddress: localIpAddress);
+    if (ok) {
+      return true;
+    }
+
+    _state = previousState;
+    notifyListeners();
+    await _saveCache(childFcmToken);
+    return false;
   }
 
   /// Updates installed apps list (e.g. from tests or child report)
