@@ -88,10 +88,14 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -103,6 +107,7 @@ import androidx.lifecycle.lifecycleScope
 import com.familylink.buddy.child.R
 import com.familylink.buddy.child.data.CommunicationDatabaseHelper
 import com.familylink.buddy.child.data.FamilyChatMessage
+import com.familylink.buddy.child.data.MessageReceiptStatus
 import com.familylink.buddy.child.data.WalkieTalkieAudioManager
 import com.familylink.buddy.child.widget.FamilyBuddyWidget
 import kotlinx.coroutines.CoroutineScope
@@ -308,6 +313,8 @@ fun FamilyChatScreen(
 ) {
     val context = LocalContext.current
     var messages by remember { mutableStateOf(dbHelper.getFamilyMessages(200)) }
+    var parentLastDeliveredTs by remember { mutableStateOf(dbHelper.getLastDeliveredTimestamp("parent")) }
+    var parentLastReadTs by remember { mutableStateOf(dbHelper.getLastReadTimestamp("parent")) }
     var composerText by remember { mutableStateOf("") }
     var activeRecordingId by remember { mutableStateOf<String?>(null) }
     var pendingRecordAfterPermission by remember { mutableStateOf(false) }
@@ -358,9 +365,13 @@ fun FamilyChatScreen(
     // Immediate refresh on local DB push events
     LaunchedEffect(dbHelper) {
         messages = dbHelper.getFamilyMessages(200)
+        parentLastDeliveredTs = dbHelper.getLastDeliveredTimestamp("parent")
+        parentLastReadTs = dbHelper.getLastReadTimestamp("parent")
         dbHelper.familyMessagesUpdatedFlow.collect {
             val latest = dbHelper.getFamilyMessages(200)
             messages = latest
+            parentLastDeliveredTs = dbHelper.getLastDeliveredTimestamp("parent")
+            parentLastReadTs = dbHelper.getLastReadTimestamp("parent")
             if (CommsActivity.isForegroundActive && dbHelper.getUnreadCountForViewer("child") > 0) {
                 val latestParentTs = latest.lastOrNull { it.sender == "parent" }?.timestamp ?: 0L
                 CommsActivity.markChildChatRead(context, dbHelper, latestParentTs)
@@ -373,6 +384,8 @@ fun FamilyChatScreen(
         while (isActive) {
             delay(2500L)
             messages = dbHelper.getFamilyMessages(200)
+            parentLastDeliveredTs = dbHelper.getLastDeliveredTimestamp("parent")
+            parentLastReadTs = dbHelper.getLastReadTimestamp("parent")
         }
     }
 
@@ -424,8 +437,18 @@ fun FamilyChatScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(items = messages, key = { it.id }) { msg ->
+                            val receiptStatus = if (msg.sender == "child") {
+                                dbHelper.computeReceiptStatus(
+                                    msg.timestamp,
+                                    parentLastDeliveredTs,
+                                    parentLastReadTs
+                                )
+                            } else {
+                                null
+                            }
                             FamilyChatBubbleItem(
                                 message = msg,
+                                receiptStatus = receiptStatus,
                                 isPlayingThis = playingMessageId == msg.id && isPlaybackPlaying,
                                 isActivePlayback = playingMessageId == msg.id,
                                 playbackPositionMs = if (playingMessageId == msg.id) playbackPositionMs else 0L,
@@ -749,6 +772,7 @@ private fun FamilyChatEmptyState(modifier: Modifier = Modifier) {
 @Composable
 private fun FamilyChatBubbleItem(
     message: FamilyChatMessage,
+    receiptStatus: MessageReceiptStatus? = null,
     isPlayingThis: Boolean,
     isActivePlayback: Boolean,
     playbackPositionMs: Long,
@@ -825,6 +849,10 @@ private fun FamilyChatBubbleItem(
                         color = if (isChild) Color(0xFFC7D2FE) else Color(0xFF94A3B8),
                         fontSize = 11.sp
                     )
+                    if (isChild && receiptStatus != null) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        MessageReceiptCheckmark(status = receiptStatus)
+                    }
                     Spacer(modifier = Modifier.width(6.dp))
                     Icon(
                         imageVector = Icons.Default.MoreVert,
@@ -920,6 +948,50 @@ private fun FamilyChatBubbleItem(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MessageReceiptCheckmark(
+    status: MessageReceiptStatus,
+    modifier: Modifier = Modifier
+) {
+    val isDouble = status == MessageReceiptStatus.DELIVERED || status == MessageReceiptStatus.READ
+    val tint = if (status == MessageReceiptStatus.READ) Color(0xFF53BDEB) else Color(0xFF94A3B8)
+    val desc = stringResource(
+        when (status) {
+            MessageReceiptStatus.READ -> R.string.chat_receipt_read
+            MessageReceiptStatus.DELIVERED -> R.string.chat_receipt_delivered
+            MessageReceiptStatus.SENT -> R.string.chat_receipt_sent
+        }
+    )
+
+    Canvas(
+        modifier = modifier
+            .size(width = if (isDouble) 16.dp else 14.dp, height = 14.dp)
+            .semantics { contentDescription = desc }
+    ) {
+        val stroke = Stroke(
+            width = 1.6.dp.toPx(),
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round
+        )
+        val w = size.width
+        val h = size.height
+        val path = Path()
+        if (isDouble) {
+            path.moveTo(w * 0.06f, h * 0.55f)
+            path.lineTo(w * 0.27f, h * 0.76f)
+            path.lineTo(w * 0.65f, h * 0.27f)
+            path.moveTo(w * 0.36f, h * 0.55f)
+            path.lineTo(w * 0.56f, h * 0.76f)
+            path.lineTo(w * 0.94f, h * 0.27f)
+        } else {
+            path.moveTo(w * 0.16f, h * 0.55f)
+            path.lineTo(w * 0.40f, h * 0.76f)
+            path.lineTo(w * 0.84f, h * 0.27f)
+        }
+        drawPath(path = path, color = tint, style = stroke)
     }
 }
 

@@ -3,6 +3,7 @@ package com.familylink.buddy.child
 import com.familylink.buddy.child.data.CommunicationDatabaseHelper
 import com.familylink.buddy.child.data.FamilyChatMessage
 import com.familylink.buddy.child.data.FamilyMessageEditOutcome
+import com.familylink.buddy.child.data.MessageReceiptStatus
 import com.familylink.buddy.child.data.WalkieTalkieAudioManager
 import com.familylink.buddy.child.service.CommsActivity
 import com.familylink.buddy.child.service.LocalHttpServer
@@ -568,5 +569,132 @@ class WalkieTalkieChatLogicTest {
             0L,
             CommsActivity.computeAnchoredChildReadTimestamp(dbHelper, latestTimestamp = 99_999_999L)
         )
+    }
+
+    @Test
+    fun testComputeReceiptStatusAndMonotonicDeliveryCursors() {
+        assertEquals(
+            MessageReceiptStatus.SENT,
+            CommunicationDatabaseHelper.computeReceiptStatus(1000L, lastDeliveredTs = 0L, lastReadTs = 0L)
+        )
+        assertEquals(
+            MessageReceiptStatus.SENT,
+            CommunicationDatabaseHelper.computeReceiptStatus(1000L, lastDeliveredTs = 999L, lastReadTs = 500L)
+        )
+        assertEquals(
+            MessageReceiptStatus.DELIVERED,
+            CommunicationDatabaseHelper.computeReceiptStatus(1000L, lastDeliveredTs = 1000L, lastReadTs = 999L)
+        )
+        assertEquals(
+            MessageReceiptStatus.READ,
+            CommunicationDatabaseHelper.computeReceiptStatus(1000L, lastDeliveredTs = 1000L, lastReadTs = 1000L)
+        )
+        assertEquals(
+            MessageReceiptStatus.READ,
+            CommunicationDatabaseHelper.computeReceiptStatus(900L, lastDeliveredTs = 0L, lastReadTs = 1000L)
+        )
+
+        // Monotonic delivery cursor never moves backward
+        assertEquals(5000L, dbHelper.markFamilyMessagesDelivered("parent", 5000L))
+        assertEquals(5000L, dbHelper.markFamilyMessagesDelivered("parent", 3000L))
+        assertEquals(5000L, dbHelper.getLastDeliveredTimestamp("parent"))
+        assertEquals(7500L, dbHelper.markFamilyMessagesDelivered("parent", 7500L))
+        assertEquals(7500L, dbHelper.getLastDeliveredTimestamp("parent"))
+
+        // Invalid viewer is ignored safely
+        assertEquals(0L, dbHelper.markFamilyMessagesDelivered("stranger", 9000L))
+        assertEquals(0L, dbHelper.getLastDeliveredTimestamp("stranger"))
+
+        // markFamilyMessagesRead advances delivered cursor to at least readTs
+        dbHelper.markFamilyMessagesRead("child", 8200L)
+        assertEquals(8200L, dbHelper.getLastReadTimestamp("child"))
+        assertEquals(8200L, dbHelper.getLastDeliveredTimestamp("child"))
+
+        // clearFamilyMessages resets both read & delivered cursors
+        dbHelper.clearFamilyMessages()
+        assertEquals(0L, dbHelper.getLastDeliveredTimestamp("parent"))
+        assertEquals(0L, dbHelper.getLastDeliveredTimestamp("child"))
+        assertEquals(0L, dbHelper.getLastReadTimestamp("child"))
+
+        // clearAll also resets cursors
+        dbHelper.markFamilyMessagesDelivered("parent", 4200L)
+        dbHelper.markFamilyMessagesRead("parent", 4100L)
+        dbHelper.clearAll()
+        assertEquals(0L, dbHelper.getLastDeliveredTimestamp("parent"))
+        assertEquals(0L, dbHelper.getLastReadTimestamp("parent"))
+    }
+
+    @Test
+    fun testGetRecentUnreadMessagesForViewerOrderingAndLimit() {
+        for (i in 1..8) {
+            dbHelper.insertFamilyMessage(
+                FamilyChatMessage(
+                    id = "p_$i",
+                    sender = "parent",
+                    type = "text",
+                    text = "Msg $i",
+                    timestamp = i * 1000L
+                )
+            )
+        }
+        // Child message should never appear in child's unread incoming list
+        dbHelper.insertFamilyMessage(
+            FamilyChatMessage(id = "c_1", sender = "child", type = "text", text = "Self", timestamp = 9000L)
+        )
+        // Mark first message read
+        dbHelper.markFamilyMessagesRead("child", 1000L)
+
+        val recent = dbHelper.getRecentUnreadMessagesForViewer("child", limit = 6)
+        assertEquals(6, recent.size)
+        // Oldest -> newest among the 6 most recent unread (p_3 .. p_8)
+        assertEquals(listOf("p_3", "p_4", "p_5", "p_6", "p_7", "p_8"), recent.map { it.id })
+        assertTrue(dbHelper.getRecentUnreadMessagesForViewer("invalid", limit = 6).isEmpty())
+    }
+
+    @Test
+    fun testDeliveryValidationAndMessagesListExposeAllFourCursors() {
+        dbHelper.insertFamilyMessage(
+            FamilyChatMessage(id = "c_d1", sender = "child", type = "text", text = "Hi", timestamp = 10_000L)
+        )
+        dbHelper.insertFamilyMessage(
+            FamilyChatMessage(id = "p_d1", sender = "parent", type = "text", text = "Hey", timestamp = 11_000L)
+        )
+
+        // Invalid viewer rejected with 400
+        assertEquals(
+            400,
+            LocalHttpServer.validateAndMarkFamilyMessagesDelivered(
+                dbHelper,
+                JSONObject().put("viewer", "invalid")
+            ).httpStatus
+        )
+
+        // Delivered timestamp clamped to maxOppositeTs (10_000L for parent viewer)
+        val deliveredOk = LocalHttpServer.validateAndMarkFamilyMessagesDelivered(
+            dbHelper,
+            JSONObject().put("viewer", "parent").put("timestamp", 99_999_999L)
+        )
+        assertEquals(200, deliveredOk.httpStatus)
+        assertEquals(10_000L, deliveredOk.lastDeliveredTs)
+        assertEquals(0L, deliveredOk.lastReadTs)
+
+        // Child marks read at 11_000L -> child delivered also becomes 11_000L
+        val readChild = LocalHttpServer.validateAndMarkFamilyMessagesRead(
+            dbHelper,
+            JSONObject().put("viewer", "child").put("timestamp", 11_000L)
+        )
+        assertEquals(200, readChild.httpStatus)
+        assertEquals(11_000L, readChild.lastDeliveredTs)
+
+        // GET /comms/messages?viewer=parent auto-advances parent delivered & includes all 4 cursors
+        dbHelper.insertFamilyMessage(
+            FamilyChatMessage(id = "c_d2", sender = "child", type = "text", text = "Ping", timestamp = 12_000L)
+        )
+        val listJson = LocalHttpServer.buildFamilyMessagesListResponse(dbHelper, 50, "parent")
+        assertEquals("success", listJson.getString("status"))
+        assertEquals(12_000L, listJson.getLong("parentLastDeliveredTs"))
+        assertEquals(0L, listJson.getLong("parentLastReadTs"))
+        assertEquals(11_000L, listJson.getLong("childLastDeliveredTs"))
+        assertEquals(11_000L, listJson.getLong("childLastReadTs"))
     }
 }

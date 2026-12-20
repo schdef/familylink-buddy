@@ -318,6 +318,19 @@ class ChatNotificationService {
     } catch (_) {}
   }
 
+  /// Plays an incoming chat chime (with subtle vibration/tone fallback) while chat is open.
+  Future<void> playIncomingChatChime() async {
+    if (!_canUseMethodChannel) return;
+    await initialize();
+    try {
+      await _channel.invokeMethod<bool>('playIncomingChatChime');
+    } on MissingPluginException {
+      // Ignore on unsupported platforms / unit tests.
+    } on PlatformException {
+      // Ignore.
+    } catch (_) {}
+  }
+
   /// Returns and clears any pending deep-link deviceId from a cold-start notification tap.
   Future<String?> consumePendingOpenChatDeviceId() async {
     if (!_canUseMethodChannel) return null;

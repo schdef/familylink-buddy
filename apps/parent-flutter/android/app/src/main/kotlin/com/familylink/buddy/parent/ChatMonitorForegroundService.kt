@@ -31,6 +31,7 @@ class ChatMonitorForegroundService : Service() {
         private const val TAG = "ChatMonitorService"
         private const val CONNECT_TIMEOUT_MS = 4000
         private const val REPORT_READ_TIMEOUT_MS = 4000
+        private const val ACK_TIMEOUT_MS = 3000
         private const val SSE_READ_TIMEOUT_MS = 65000
         private val BACKOFF_DELAYS_MS = longArrayOf(5000L, 15000L, 30000L, 60000L)
     }
@@ -216,6 +217,9 @@ class ChatMonitorForegroundService : Service() {
         @Volatile
         private var workerThread: Thread? = null
 
+        @Volatile
+        private var lastAckedDeliveredTs: Long = 0L
+
         fun start() {
             val thread = Thread({
                 runLoop()
@@ -292,6 +296,7 @@ class ChatMonitorForegroundService : Service() {
                             device,
                             json
                         )
+                        maybeAckDeliveredFromSummary(json)
                     }
                 }
             } finally {
@@ -370,11 +375,52 @@ class ChatMonitorForegroundService : Service() {
                         device,
                         json
                     )
+                    maybeAckDeliveredFromSummary(json)
                 } else if (eventType == "chat_update" || eventType == "summary") {
                     performCatchUpProbe()
                 }
             } catch (e: Exception) {
                 Log.d(TAG, "Ignoring non-JSON SSE payload for ${device.id}: ${e.message}")
+            }
+        }
+
+        private fun maybeAckDeliveredFromSummary(json: JSONObject) {
+            val unreadCount = json.optInt("unreadChatCount", 0)
+            val latestTs = json.optLong("latestChildChatTimestamp", 0L)
+            if (unreadCount <= 0 || latestTs <= 0L) return
+            if (latestTs <= lastAckedDeliveredTs) return
+            Thread({
+                var conn: HttpURLConnection? = null
+                try {
+                    val url = URL("http://${device.ip}:${device.port}/comms/messages/delivered")
+                    conn = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = ACK_TIMEOUT_MS
+                        readTimeout = ACK_TIMEOUT_MS
+                        doOutput = true
+                        setRequestProperty("X-Buddy-Token", device.token)
+                        setRequestProperty("Content-Type", "application/json")
+                    }
+                    val payload = JSONObject().apply {
+                        put("viewer", "parent")
+                        put("timestamp", latestTs)
+                    }.toString().toByteArray(Charsets.UTF_8)
+                    conn.outputStream.use { it.write(payload) }
+                    val code = conn.responseCode
+                    if (code in 200..299 && latestTs > lastAckedDeliveredTs) {
+                        lastAckedDeliveredTs = latestTs
+                    }
+                } catch (_: Exception) {
+                    // Safely ignore on older child APKs or transient LAN errors.
+                } finally {
+                    try {
+                        conn?.disconnect()
+                    } catch (_: Exception) {
+                    }
+                }
+            }, "BuddyAckDelivered-${device.id}").apply {
+                isDaemon = true
+                start()
             }
         }
     }

@@ -12,12 +12,17 @@ import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import androidx.core.app.TaskStackBuilder
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -33,6 +38,7 @@ import com.familylink.buddy.child.data.BedtimeEnforcementStore
 import com.familylink.buddy.child.data.BedtimeSchedule
 import com.familylink.buddy.child.data.BedtimeWifiPolicy
 import com.familylink.buddy.child.data.CallLogManager
+import com.familylink.buddy.child.data.CoinSoundPlayer
 import com.familylink.buddy.child.data.CommunicationDatabaseHelper
 import com.familylink.buddy.child.data.AccessibilityAutoRecovery
 import com.familylink.buddy.child.data.FamilyChatMessage
@@ -85,7 +91,7 @@ class LocalHttpServer(
         const val PORT = 8085
         const val MAX_JSON_BODY_BYTES = 10 * 1024 * 1024
         const val MAX_VOICE_AUDIO_BYTES = 8 * 1024 * 1024
-        const val FAMILY_CHAT_CHANNEL_ID = "family_chat_messages"
+        const val FAMILY_CHAT_CHANNEL_ID = "family_chat_messages_v2"
         const val FAMILY_CHAT_NOTIFICATION_ID = 2401
         const val TIME_COIN_CHANNEL_ID = "time_coin_awards"
         const val TIME_COIN_NOTIFICATION_ID = 2402
@@ -131,7 +137,17 @@ class LocalHttpServer(
         data class FamilyReadValidationResult(
             val viewer: String? = null,
             val timestamp: Long = 0L,
+            val lastDeliveredTs: Long = 0L,
             val unreadCount: Int = 0,
+            val httpStatus: Int = 200,
+            val httpStatusText: String = "OK",
+            val errorMessage: String? = null
+        )
+
+        data class FamilyDeliveredValidationResult(
+            val viewer: String? = null,
+            val lastDeliveredTs: Long = 0L,
+            val lastReadTs: Long = 0L,
             val httpStatus: Int = 200,
             val httpStatusText: String = "OK",
             val errorMessage: String? = null
@@ -454,15 +470,86 @@ class LocalHttpServer(
 
             dbHelper.markFamilyMessagesRead(viewer, effectiveTimestamp)
             val remainingUnread = dbHelper.getUnreadCountForViewer(viewer)
+            val lastDelivered = dbHelper.getLastDeliveredTimestamp(viewer)
             return FamilyReadValidationResult(
                 viewer = viewer,
                 timestamp = effectiveTimestamp,
+                lastDeliveredTs = lastDelivered,
                 unreadCount = remainingUnread
             )
         }
 
         /**
-         * Builds the JSON response for `GET /comms/messages`, including `unreadCount` for [viewer].
+         * Validates and advances the delivery cursor for a viewer (`parent` or `child`) via
+         * `POST /comms/messages/delivered`, clamped to stored opposite-sender timestamps.
+         */
+        fun validateAndMarkFamilyMessagesDelivered(
+            dbHelper: CommunicationDatabaseHelper,
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String> = emptyMap(),
+            nowMs: Long = System.currentTimeMillis()
+        ): FamilyDeliveredValidationResult {
+            val viewer = parseStringParam(bodyJson, queryParams, "viewer", "parent")
+                .trim()
+                .lowercase()
+            if (viewer != "parent" && viewer != "child") {
+                return FamilyDeliveredValidationResult(
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "Invalid viewer: must be 'parent' or 'child'"
+                )
+            }
+
+            val oppositeSender = if (viewer == "parent") "child" else "parent"
+            val maxOppositeTs = dbHelper.getLatestMessageFromSender(oppositeSender)?.timestamp ?: 0L
+            val rawTimestamp = bodyJson?.optLong("timestamp", 0L)
+                ?: queryParams["timestamp"]?.toLongOrNull()
+                ?: 0L
+            val requestedTs = if (rawTimestamp > 0L) rawTimestamp else nowMs
+            val clampedTs = if (maxOppositeTs <= 0L) 0L else minOf(requestedTs, maxOppositeTs)
+
+            val storedDeliveredTs = if (clampedTs > 0L) {
+                dbHelper.markFamilyMessagesDelivered(viewer, clampedTs)
+            } else {
+                dbHelper.getLastDeliveredTimestamp(viewer)
+            }
+            return FamilyDeliveredValidationResult(
+                viewer = viewer,
+                lastDeliveredTs = storedDeliveredTs,
+                lastReadTs = dbHelper.getLastReadTimestamp(viewer)
+            )
+        }
+
+        private fun appendReceiptCursorFields(
+            json: JSONObject,
+            parentLastReadTs: Long,
+            childLastReadTs: Long,
+            parentLastDeliveredTs: Long,
+            childLastDeliveredTs: Long
+        ) {
+            json.put("parentLastReadTs", parentLastReadTs)
+            json.put("childLastReadTs", childLastReadTs)
+            json.put("parentLastDeliveredTs", parentLastDeliveredTs)
+            json.put("childLastDeliveredTs", childLastDeliveredTs)
+        }
+
+        private fun appendReceiptCursorFieldsFromDb(
+            json: JSONObject,
+            dbHelper: CommunicationDatabaseHelper
+        ) {
+            appendReceiptCursorFields(
+                json = json,
+                parentLastReadTs = dbHelper.getLastReadTimestamp("parent"),
+                childLastReadTs = dbHelper.getLastReadTimestamp("child"),
+                parentLastDeliveredTs = dbHelper.getLastDeliveredTimestamp("parent"),
+                childLastDeliveredTs = dbHelper.getLastDeliveredTimestamp("child")
+            )
+        }
+
+        /**
+         * Builds the JSON response for `GET /comms/messages`, including `unreadCount` and all
+         * delivery/read cursor timestamps. When fetched by `parent`, auto-advances the parent
+         * delivery cursor to the latest stored child message timestamp.
          */
         fun buildFamilyMessagesListResponse(
             dbHelper: CommunicationDatabaseHelper,
@@ -470,6 +557,12 @@ class LocalHttpServer(
             viewerParam: String? = null
         ): JSONObject {
             val viewer = viewerParam?.trim()?.lowercase()?.takeIf { it == "parent" || it == "child" } ?: "parent"
+            if (viewer == "parent") {
+                val latestChildTs = dbHelper.getLatestMessageFromSender("child")?.timestamp ?: 0L
+                if (latestChildTs > 0L) {
+                    dbHelper.markFamilyMessagesDelivered("parent", latestChildTs)
+                }
+            }
             val messages = dbHelper.getFamilyMessages(limit)
             val messagesArray = JSONArray()
             messages.forEach { messagesArray.put(it.toJson()) }
@@ -477,6 +570,7 @@ class LocalHttpServer(
                 put("status", "success")
                 put("messages", messagesArray)
                 put("unreadCount", dbHelper.getUnreadCountForViewer(viewer))
+                appendReceiptCursorFieldsFromDb(this, dbHelper)
             }
         }
 
@@ -486,7 +580,11 @@ class LocalHttpServer(
          */
         fun buildChatSummaryJson(
             unreadCount: Int,
-            latestChildMsg: FamilyChatMessage?
+            latestChildMsg: FamilyChatMessage?,
+            parentLastReadTs: Long = 0L,
+            childLastReadTs: Long = 0L,
+            parentLastDeliveredTs: Long = 0L,
+            childLastDeliveredTs: Long = 0L
         ): JSONObject {
             return JSONObject().apply {
                 put("unreadChatCount", unreadCount)
@@ -503,6 +601,13 @@ class LocalHttpServer(
                     put("latestChildChatDurationMs", 0L)
                     put("latestChildChatTimestamp", 0L)
                 }
+                appendReceiptCursorFields(
+                    json = this,
+                    parentLastReadTs = parentLastReadTs,
+                    childLastReadTs = childLastReadTs,
+                    parentLastDeliveredTs = parentLastDeliveredTs,
+                    childLastDeliveredTs = childLastDeliveredTs
+                )
             }
         }
 
@@ -511,8 +616,19 @@ class LocalHttpServer(
          */
         fun buildChatSseEventPayload(
             unreadCount: Int,
-            latestChildMsg: FamilyChatMessage?
-        ): String = buildChatSummaryJson(unreadCount, latestChildMsg).toString()
+            latestChildMsg: FamilyChatMessage?,
+            parentLastReadTs: Long = 0L,
+            childLastReadTs: Long = 0L,
+            parentLastDeliveredTs: Long = 0L,
+            childLastDeliveredTs: Long = 0L
+        ): String = buildChatSummaryJson(
+            unreadCount = unreadCount,
+            latestChildMsg = latestChildMsg,
+            parentLastReadTs = parentLastReadTs,
+            childLastReadTs = childLastReadTs,
+            parentLastDeliveredTs = parentLastDeliveredTs,
+            childLastDeliveredTs = childLastDeliveredTs
+        ).toString()
 
         /**
          * Formats an SSE event frame (`event: <name>\ndata: <json>\n\n`).
@@ -522,8 +638,8 @@ class LocalHttpServer(
         }
 
         /**
-         * Appends parent-facing unread chat count and latest child chat message metadata to
-         * `/status` and `/volume_report` JSON responses.
+         * Appends parent-facing unread chat count, receipt cursor timestamps, and latest child
+         * chat message metadata to `/status` and `/volume_report` JSON responses.
          */
         fun appendChatSummaryToStatusJson(
             json: JSONObject,
@@ -531,7 +647,14 @@ class LocalHttpServer(
         ) {
             val unreadCount = dbHelper.getUnreadCountForViewer("parent")
             val latestChild = dbHelper.getLatestMessageFromSender("child")
-            val summary = buildChatSummaryJson(unreadCount, latestChild)
+            val summary = buildChatSummaryJson(
+                unreadCount = unreadCount,
+                latestChildMsg = latestChild,
+                parentLastReadTs = dbHelper.getLastReadTimestamp("parent"),
+                childLastReadTs = dbHelper.getLastReadTimestamp("child"),
+                parentLastDeliveredTs = dbHelper.getLastDeliveredTimestamp("parent"),
+                childLastDeliveredTs = dbHelper.getLastDeliveredTimestamp("child")
+            )
             val keys = summary.keys()
             while (keys.hasNext()) {
                 val key = keys.next()
@@ -604,6 +727,9 @@ class LocalHttpServer(
                     description = context.getString(R.string.comms_notif_channel_desc)
                     setSound(soundUri, audioAttrs)
                     enableVibration(true)
+                    vibrationPattern = longArrayOf(0L, 220L, 120L, 220L)
+                    enableLights(true)
+                    setShowBadge(true)
                 }
                 manager.createNotificationChannel(channel)
             }
@@ -1601,6 +1727,8 @@ class LocalHttpServer(
                 handleReactFamilyMessage(writer, queryParams, parseOptionalJsonBody(rawInput, contentLength))
             } else if (path == "/comms/messages/read" && method.equals("POST", ignoreCase = true)) {
                 handleMarkFamilyMessagesRead(writer, queryParams, parseOptionalJsonBody(rawInput, contentLength))
+            } else if (path == "/comms/messages/delivered" && method.equals("POST", ignoreCase = true)) {
+                handleMarkFamilyMessagesDelivered(writer, queryParams, parseOptionalJsonBody(rawInput, contentLength))
             } else if (path == "/comms/messages/delete" && method.equals("POST", ignoreCase = true)) {
                 handleDeleteFamilyMessage(writer, queryParams, parseOptionalJsonBody(rawInput, contentLength))
             } else if (path == "/comms/signaling") {
@@ -2648,7 +2776,14 @@ class LocalHttpServer(
             fun currentEventPayload(): String {
                 val unread = dbHelper.getUnreadCountForViewer("parent")
                 val latestChild = dbHelper.getLatestMessageFromSender("child")
-                return buildChatSseEventPayload(unread, latestChild)
+                return buildChatSseEventPayload(
+                    unreadCount = unread,
+                    latestChildMsg = latestChild,
+                    parentLastReadTs = dbHelper.getLastReadTimestamp("parent"),
+                    childLastReadTs = dbHelper.getLastReadTimestamp("child"),
+                    parentLastDeliveredTs = dbHelper.getLastDeliveredTimestamp("parent"),
+                    childLastDeliveredTs = dbHelper.getLastDeliveredTimestamp("child")
+                )
             }
 
             runBlocking {
@@ -2735,6 +2870,8 @@ class LocalHttpServer(
             val storedMessage = dbHelper.insertFamilyMessageMonotonic(message)
 
             if (storedMessage.sender == "parent") {
+                // HTTP 200 proves delivery of the parent message to the child tablet.
+                dbHelper.markFamilyMessagesDelivered("child", storedMessage.timestamp)
                 if (CommsActivity.isForegroundActive) {
                     dbHelper.markFamilyMessagesRead("child", storedMessage.timestamp)
                     playIncomingChatChime(context)
@@ -2753,6 +2890,8 @@ class LocalHttpServer(
             val responseJson = JSONObject().apply {
                 put("status", "success")
                 put("message", storedMessage.toJson())
+                put("childLastDeliveredTs", dbHelper.getLastDeliveredTimestamp("child"))
+                put("childLastReadTs", dbHelper.getLastReadTimestamp("child"))
             }
             sendHttpResponse(writer, 200, "OK", responseJson.toString())
         } catch (e: Exception) {
@@ -2851,11 +2990,44 @@ class LocalHttpServer(
                 put("status", "success")
                 put("viewer", viewer)
                 put("lastReadTs", result.timestamp)
+                put("lastDeliveredTs", result.lastDeliveredTs)
                 put("unreadCount", result.unreadCount)
+                appendReceiptCursorFieldsFromDb(this, dbHelper)
             }
             sendHttpResponse(writer, 200, "OK", responseJson.toString())
         } catch (e: Exception) {
             Log.e(TAG, "Error handling mark family messages read: ${e.message}", e)
+            sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
+        }
+    }
+
+    private fun handleMarkFamilyMessagesDelivered(
+        writer: PrintWriter,
+        queryParams: Map<String, String>,
+        bodyJson: JSONObject?
+    ) {
+        try {
+            val dbHelper = CommunicationDatabaseHelper.getInstance(context)
+            val result = validateAndMarkFamilyMessagesDelivered(dbHelper, bodyJson, queryParams)
+            val viewer = result.viewer
+            if (viewer == null) {
+                val errJson = JSONObject().apply {
+                    put("status", "error")
+                    put("message", result.errorMessage ?: "Invalid delivered request")
+                }
+                sendHttpResponse(writer, result.httpStatus, result.httpStatusText, errJson.toString())
+                return
+            }
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("viewer", viewer)
+                put("lastDeliveredTs", result.lastDeliveredTs)
+                put("lastReadTs", result.lastReadTs)
+                appendReceiptCursorFieldsFromDb(this, dbHelper)
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error handling mark family messages delivered: ${e.message}", e)
             sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
         }
     }
@@ -2969,20 +3141,44 @@ class LocalHttpServer(
                 )
             }
 
-            val contentText = if (message.type == "voice") {
-                context.getString(
-                    R.string.comms_notif_voice_body,
-                    WalkieTalkieAudioManager.formatDurationMs(message.durationMs)
-                )
-            } else {
-                message.text
+            val formatNotificationText: (FamilyChatMessage) -> String = { msg ->
+                if (msg.type == "voice") {
+                    context.getString(
+                        R.string.comms_notif_voice_body,
+                        WalkieTalkieAudioManager.formatDurationMs(msg.durationMs)
+                    )
+                } else {
+                    msg.text
+                }
             }
+
+            val parentTitle = context.getString(R.string.comms_notif_title_parent)
+            val mePerson = Person.Builder()
+                .setName(context.getString(R.string.comms_sender_you))
+                .setKey("child")
+                .build()
+            val parentPerson = Person.Builder()
+                .setName(parentTitle)
+                .setKey("parent")
+                .build()
+            val unreadMessages = CommunicationDatabaseHelper.getInstance(context)
+                .getRecentUnreadMessagesForViewer("child", limit = 6)
+                .ifEmpty { listOf(message) }
+            val messagingStyle = NotificationCompat.MessagingStyle(mePerson)
+            unreadMessages.forEach { msg ->
+                messagingStyle.addMessage(formatNotificationText(msg), msg.timestamp, parentPerson)
+            }
+            val contentText = formatNotificationText(message)
 
             val notification = NotificationCompat.Builder(context, FAMILY_CHAT_CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.sym_action_chat)
-                .setContentTitle(context.getString(R.string.comms_notif_title_parent))
+                .setContentTitle(parentTitle)
                 .setContentText(contentText)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
+                .setStyle(messagingStyle)
+                .setWhen(message.timestamp)
+                .setShowWhen(true)
+                .setOnlyAlertOnce(false)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setAutoCancel(true)
@@ -3060,12 +3256,68 @@ class LocalHttpServer(
     }
 
     private fun playIncomingChatChime(context: Context) {
-        try {
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) ?: return
-            val ringtone = RingtoneManager.getRingtone(context, uri)
-            ringtone?.play()
+        triggerIncomingChatVibration(context)
+        val playedRingtone = try {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val ringtone = if (uri != null) RingtoneManager.getRingtone(context, uri) else null
+            if (ringtone != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    ringtone.audioAttributes = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                }
+                ringtone.play()
+                true
+            } else {
+                false
+            }
         } catch (t: Throwable) {
-            Log.w(TAG, "Failed playing incoming chat chime", t)
+            Log.w(TAG, "Failed playing incoming chat ringtone", t)
+            false
+        }
+        if (!playedRingtone) {
+            playIncomingChatToneFallback(context)
+        }
+    }
+
+    private fun playIncomingChatToneFallback(context: Context) {
+        Thread {
+            var toneGenerator: ToneGenerator? = null
+            try {
+                toneGenerator = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 75)
+                toneGenerator.startTone(ToneGenerator.TONE_PROP_BEEP, 180)
+                Thread.sleep(200L)
+            } catch (t: Throwable) {
+                Log.w(TAG, "ToneGenerator fallback failed, using synthesized chime", t)
+                CoinSoundPlayer.playCoinSound(context)
+            } finally {
+                runCatching { toneGenerator?.release() }
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun triggerIncomingChatVibration(context: Context) {
+        try {
+            val pattern = longArrayOf(0L, 120L, 80L, 120L)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator?.vibrate(VibrationEffect.createWaveform(pattern, -1))
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                @Suppress("DEPRECATION")
+                val v = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                v?.vibrate(VibrationEffect.createWaveform(pattern, -1))
+            } else {
+                @Suppress("DEPRECATION")
+                val v = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                @Suppress("DEPRECATION")
+                v?.vibrate(pattern, -1)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed triggering gentle chat vibration", t)
         }
     }
 

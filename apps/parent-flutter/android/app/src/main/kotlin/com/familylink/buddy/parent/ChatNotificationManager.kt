@@ -11,10 +11,16 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,13 +33,19 @@ data class MonitoredDevice(
     val token: String
 )
 
+data class RecentUnreadMessage(
+    val id: String,
+    val text: String,
+    val ts: Long
+)
+
 /**
  * Context-safe manager for chat notifications, persisted deduplication,
  * and background monitoring configuration/service lifecycle.
  */
 object ChatNotificationManager {
     private const val TAG = "ChatNotificationMgr"
-    const val FAMILY_CHAT_CHANNEL_ID = "family_chat_parent"
+    const val FAMILY_CHAT_CHANNEL_ID = "family_chat_parent_v2"
     const val BG_MONITOR_CHANNEL_ID = "family_chat_bg_monitor"
     const val EXTRA_OPEN_CHAT_DEVICE_ID = "extra_open_chat_device_id"
     const val BG_MONITOR_NOTIFICATION_ID = 7101
@@ -43,6 +55,10 @@ object ChatNotificationManager {
     const val KEY_BG_NOTIFICATIONS_ENABLED = "bg_notifications_enabled"
     private const val KEY_LAST_MSG_ID_PREFIX = "last_notified_msg_id_"
     private const val KEY_LAST_MSG_TS_PREFIX = "last_notified_ts_"
+    private const val KEY_RECENT_UNREAD_MSGS_PREFIX = "recent_unread_msgs_"
+    private const val MAX_RECENT_UNREAD_MESSAGES = 6
+    private val CHAT_VIBRATION_PATTERN = longArrayOf(0L, 220L, 120L, 220L)
+    private val CHIME_VIBRATION_PATTERN = longArrayOf(0L, 90L, 60L, 90L)
 
     private val dedupLock = Any()
 
@@ -118,6 +134,9 @@ object ChatNotificationManager {
             description = context.getString(R.string.family_chat_channel_desc)
             setSound(soundUri, audioAttrs)
             enableVibration(true)
+            vibrationPattern = CHAT_VIBRATION_PATTERN
+            enableLights(true)
+            setShowBadge(true)
         }
         manager.createNotificationChannel(notifChannel)
     }
@@ -215,6 +234,173 @@ object ChatNotificationManager {
         }
     }
 
+    fun appendRecentUnreadMessage(
+        context: Context,
+        deviceId: String,
+        messageId: String,
+        text: String,
+        timestamp: Long
+    ): List<RecentUnreadMessage> {
+        val normalizedDeviceId = deviceId.trim()
+        val entryTs = if (timestamp > 0L) timestamp else System.currentTimeMillis()
+        val newEntry = RecentUnreadMessage(
+            id = messageId.trim(),
+            text = text,
+            ts = entryTs
+        )
+        if (normalizedDeviceId.isEmpty()) {
+            return listOf(newEntry)
+        }
+        synchronized(dedupLock) {
+            val sp = prefs(context)
+            val key = "$KEY_RECENT_UNREAD_MSGS_PREFIX$normalizedDeviceId"
+            val existing = loadRecentUnreadMessagesLocked(sp, key).toMutableList()
+            if (newEntry.id.isNotEmpty()) {
+                existing.removeAll { it.id == newEntry.id }
+            }
+            existing.add(newEntry)
+            val capped = if (existing.size > MAX_RECENT_UNREAD_MESSAGES) {
+                existing.takeLast(MAX_RECENT_UNREAD_MESSAGES)
+            } else {
+                existing
+            }
+            val array = JSONArray()
+            for (item in capped) {
+                array.put(
+                    JSONObject().apply {
+                        put("id", item.id)
+                        put("text", item.text)
+                        put("ts", item.ts)
+                    }
+                )
+            }
+            sp.edit().putString(key, array.toString()).apply()
+            return capped
+        }
+    }
+
+    fun loadRecentUnreadMessages(
+        context: Context,
+        deviceId: String
+    ): List<RecentUnreadMessage> {
+        val normalizedDeviceId = deviceId.trim()
+        if (normalizedDeviceId.isEmpty()) return emptyList()
+        synchronized(dedupLock) {
+            return loadRecentUnreadMessagesLocked(
+                prefs(context),
+                "$KEY_RECENT_UNREAD_MSGS_PREFIX$normalizedDeviceId"
+            )
+        }
+    }
+
+    private fun loadRecentUnreadMessagesLocked(
+        sp: SharedPreferences,
+        key: String
+    ): List<RecentUnreadMessage> {
+        val raw = sp.getString(key, null)?.trim()
+        if (raw.isNullOrEmpty()) return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            val result = mutableListOf<RecentUnreadMessage>()
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "").trim()
+                val text = obj.optString("text", "")
+                val ts = obj.optLong("ts", 0L)
+                if (text.isNotEmpty()) {
+                    result.add(RecentUnreadMessage(id = id, text = text, ts = ts))
+                }
+            }
+            result
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse recent unread messages buffer", e)
+            emptyList()
+        }
+    }
+
+    fun clearRecentUnreadMessages(context: Context, deviceId: String?) {
+        synchronized(dedupLock) {
+            val sp = prefs(context)
+            val editor = sp.edit()
+            if (!deviceId.isNullOrBlank()) {
+                editor.remove("$KEY_RECENT_UNREAD_MSGS_PREFIX${deviceId.trim()}")
+            } else {
+                for (key in sp.all.keys) {
+                    if (key.startsWith(KEY_RECENT_UNREAD_MSGS_PREFIX)) {
+                        editor.remove(key)
+                    }
+                }
+            }
+            editor.apply()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun playIncomingChatChime(context: Context) {
+        val appContext = context.applicationContext
+        var ringtonePlayed = false
+        try {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            if (uri != null) {
+                val ringtone = RingtoneManager.getRingtone(appContext, uri)
+                if (ringtone != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        ringtone.audioAttributes = AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    }
+                    ringtone.play()
+                    ringtonePlayed = true
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to play default notification ringtone", e)
+        }
+
+        if (!ringtonePlayed) {
+            Thread({
+                var toneGen: ToneGenerator? = null
+                try {
+                    toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 75)
+                    toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 180)
+                    Thread.sleep(260L)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Fallback ToneGenerator chime failed", e)
+                } finally {
+                    try {
+                        toneGen?.release()
+                    } catch (_: Exception) {
+                    }
+                }
+            }, "BuddyChatChime").apply {
+                isDaemon = true
+                start()
+            }
+        }
+
+        try {
+            val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator
+            } else {
+                appContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vibrator != null && vibrator.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(
+                        VibrationEffect.createWaveform(CHIME_VIBRATION_PATTERN, -1)
+                    )
+                } else {
+                    vibrator.vibrate(CHIME_VIBRATION_PATTERN, -1)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Subtle chime vibration failed", e)
+        }
+    }
+
     fun showIncomingChatNotification(
         context: Context,
         deviceId: String,
@@ -259,12 +445,37 @@ object ChatNotificationManager {
             else -> appContext.getString(R.string.family_chat_fallback_title)
         }
         val text = bodyText.ifEmpty { title }
+        val effectiveTimestamp = if (timestamp > 0L) timestamp else System.currentTimeMillis()
+        val recentMessages = appendRecentUnreadMessage(
+            context = appContext,
+            deviceId = normalizedDeviceId,
+            messageId = trimmedMsgId,
+            text = text,
+            timestamp = effectiveTimestamp
+        )
+
+        val selfPerson = Person.Builder()
+            .setName(appContext.getString(R.string.app_name))
+            .build()
+        val senderName = deviceName.ifBlank { title }
+        val senderPerson = Person.Builder()
+            .setName(senderName)
+            .build()
+        val messagingStyle = NotificationCompat.MessagingStyle(selfPerson)
+        for (entry in recentMessages) {
+            val msgTs = if (entry.ts > 0L) entry.ts else effectiveTimestamp
+            messagingStyle.addMessage(entry.text, msgTs, senderPerson)
+        }
 
         val notification = NotificationCompat.Builder(appContext, FAMILY_CHAT_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.sym_action_chat)
             .setContentTitle(title)
             .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setStyle(messagingStyle)
+            .setWhen(effectiveTimestamp)
+            .setShowWhen(true)
+            .setOnlyAlertOnce(false)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)
@@ -315,6 +526,7 @@ object ChatNotificationManager {
 
     fun cancelChatNotifications(context: Context, deviceId: String?) {
         val appContext = context.applicationContext
+        clearRecentUnreadMessages(appContext, deviceId)
         val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             ?: return
         if (!deviceId.isNullOrBlank()) {

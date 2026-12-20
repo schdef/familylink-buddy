@@ -83,6 +83,10 @@ class ChatNotificationHelper(
                 )
                 result.success(true)
             }
+            "playIncomingChatChime" -> {
+                ChatNotificationManager.playIncomingChatChime(activity)
+                result.success(true)
+            }
             else -> result.notImplemented()
         }
     }

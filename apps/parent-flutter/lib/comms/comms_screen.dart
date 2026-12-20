@@ -59,6 +59,8 @@ class _CommsScreenState extends State<CommsScreen>
 
   int _lastMessageCount = 0;
   int _lastMarkedReadTs = 0;
+  bool _hasLoadedInitialMessages = false;
+  String? _lastChimedChildMessageId;
   FamilyMessage? _editingMessage;
 
   @override
@@ -116,12 +118,43 @@ class _CommsScreenState extends State<CommsScreen>
 
   void _onRepositoryChanged() {
     if (!mounted) return;
-    final count = _commsRepository.familyMessages.length;
+    final messages = _commsRepository.familyMessages;
+    final count = messages.length;
     if (count > _lastMessageCount) {
       _lastMessageCount = count;
       WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
     } else {
       _lastMessageCount = count;
+    }
+
+    if (_commsRepository.isLoadingMessages) {
+      return;
+    }
+
+    FamilyMessage? latestChildMsg;
+    for (final m in messages) {
+      if (!m.isFromParent) {
+        if (latestChildMsg == null || m.timestamp >= latestChildMsg.timestamp) {
+          latestChildMsg = m;
+        }
+      }
+    }
+
+    if (!_hasLoadedInitialMessages) {
+      if (_commsRepository.isFamilyChatConnected ||
+          _commsRepository.messagesError != null ||
+          messages.isNotEmpty) {
+        _lastChimedChildMessageId = latestChildMsg?.id;
+        _hasLoadedInitialMessages = true;
+      }
+      return;
+    }
+
+    if (latestChildMsg != null &&
+        latestChildMsg.id.isNotEmpty &&
+        latestChildMsg.id != _lastChimedChildMessageId) {
+      _lastChimedChildMessageId = latestChildMsg.id;
+      unawaited(ChatNotificationService.instance.playIncomingChatChime());
     }
   }
 
@@ -882,13 +915,14 @@ class _CommsScreenState extends State<CommsScreen>
       itemCount: messages.length,
       itemBuilder: (context, index) {
         final msg = messages[index];
-        return _buildMessageBubble(context, msg, strings);
+        return _buildMessageBubble(context, repo, msg, strings);
       },
     );
   }
 
   Widget _buildMessageBubble(
     BuildContext context,
+    CommsRepository repo,
     FamilyMessage msg,
     AppStrings strings,
   ) {
@@ -996,6 +1030,43 @@ class _CommsScreenState extends State<CommsScreen>
                             Icons.error_outline_rounded,
                             color: Color(0xFFFCA5A5),
                             size: 14,
+                          ),
+                        ] else if (isParent) ...[
+                          const SizedBox(width: 4),
+                          Builder(
+                            builder: (_) {
+                              final receiptStatus = repo.receiptStatusFor(msg);
+                              final (
+                                IconData iconData,
+                                Color iconColor,
+                                String tooltip,
+                              ) = switch (receiptStatus) {
+                                MessageReceiptStatus.read => (
+                                  Icons.done_all_rounded,
+                                  const Color(0xFF53BDEB),
+                                  strings.chatReceiptRead,
+                                ),
+                                MessageReceiptStatus.delivered => (
+                                  Icons.done_all_rounded,
+                                  const Color(0xFF94A3B8),
+                                  strings.chatReceiptDelivered,
+                                ),
+                                _ => (
+                                  Icons.done_rounded,
+                                  const Color(0xFF94A3B8),
+                                  strings.chatReceiptSent,
+                                ),
+                              };
+                              return Tooltip(
+                                message: tooltip,
+                                child: Icon(
+                                  iconData,
+                                  key: ValueKey('msg_receipt_${msg.id}'),
+                                  size: 15,
+                                  color: iconColor,
+                                ),
+                              );
+                            },
                           ),
                         ],
                         if (isParent) ...[

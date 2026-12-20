@@ -165,6 +165,9 @@
     <string name="comms_action_react">Reagieren</string>
     <string name="comms_action_edit">Bearbeiten</string>
     <string name="comms_action_delete">Löschen</string>
+    <string name="chat_receipt_sent">Gesendet</string>
+    <string name="chat_receipt_delivered">Zugestellt</string>
+    <string name="chat_receipt_read">Gelesen</string>
 
     <!-- Accessibility Service Strings -->
     <string name="accessibility_service_desc">Ermöglicht das automatische Umschalten des WLAN-Schalters zur Nachtruhe</string>

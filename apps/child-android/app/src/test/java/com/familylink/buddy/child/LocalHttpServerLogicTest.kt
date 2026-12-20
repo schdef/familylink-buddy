@@ -835,6 +835,49 @@ class LocalHttpServerLogicTest {
     }
 
     @Test
+    fun testDeliveredEndpointAuthChannelIdAndSseReceiptCursors() {
+        val token = "sec_receipt_token_42"
+        assertFalse(LocalHttpServer.isAuthorizedRequest("/comms/messages/delivered", token, null))
+        assertFalse(LocalHttpServer.isAuthorizedRequest("/comms/messages/delivered", token, "bad"))
+        assertTrue(LocalHttpServer.isAuthorizedRequest("/comms/messages/delivered", token, token))
+
+        assertEquals("family_chat_messages_v2", LocalHttpServer.FAMILY_CHAT_CHANNEL_ID)
+
+        val beforeRead = LocalHttpServer.buildChatSseEventPayload(
+            unreadCount = 1,
+            latestChildMsg = null,
+            parentLastReadTs = 100L,
+            childLastReadTs = 200L,
+            parentLastDeliveredTs = 150L,
+            childLastDeliveredTs = 250L
+        )
+        val afterChildRead = LocalHttpServer.buildChatSseEventPayload(
+            unreadCount = 1,
+            latestChildMsg = null,
+            parentLastReadTs = 100L,
+            childLastReadTs = 500L,
+            parentLastDeliveredTs = 150L,
+            childLastDeliveredTs = 500L
+        )
+        assertFalse("SSE payload must differ when child read cursor advances", beforeRead == afterChildRead)
+        val obj = JSONObject(afterChildRead)
+        assertEquals(100L, obj.getLong("parentLastReadTs"))
+        assertEquals(500L, obj.getLong("childLastReadTs"))
+        assertEquals(150L, obj.getLong("parentLastDeliveredTs"))
+        assertEquals(500L, obj.getLong("childLastDeliveredTs"))
+
+        val dbHelper = com.familylink.buddy.child.data.CommunicationDatabaseHelper.createInMemoryForTesting()
+        dbHelper.markFamilyMessagesDelivered("parent", 1000L)
+        dbHelper.markFamilyMessagesRead("child", 2000L)
+        val statusJson = JSONObject()
+        LocalHttpServer.appendChatSummaryToStatusJson(statusJson, dbHelper)
+        assertEquals(1000L, statusJson.getLong("parentLastDeliveredTs"))
+        assertEquals(0L, statusJson.getLong("parentLastReadTs"))
+        assertEquals(2000L, statusJson.getLong("childLastDeliveredTs"))
+        assertEquals(2000L, statusJson.getLong("childLastReadTs"))
+    }
+
+    @Test
     fun testAppendFocusSummaryToVolumeReport() {
         val manager = AppLimitsManager { "2026-12-14" }
 

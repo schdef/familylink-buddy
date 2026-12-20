@@ -566,6 +566,72 @@ class CommsRepository extends ChangeNotifier {
   int _unreadCount = 0;
   int get unreadCount => _unreadCount;
 
+  int _parentLastReadTs = 0;
+  int get parentLastReadTs => _parentLastReadTs;
+
+  int _childLastReadTs = 0;
+  int get childLastReadTs => _childLastReadTs;
+
+  int _parentLastDeliveredTs = 0;
+  int get parentLastDeliveredTs => _parentLastDeliveredTs;
+
+  int _childLastDeliveredTs = 0;
+  int get childLastDeliveredTs => _childLastDeliveredTs;
+
+  bool _hasDeliveryReceiptSupport = false;
+
+  int? _parseCursor(dynamic raw) {
+    if (raw == null) return null;
+    final parsed = (raw is num) ? raw.toInt() : int.tryParse(raw.toString());
+    if (parsed == null || parsed < 0) return null;
+    return parsed;
+  }
+
+  void _applyReceiptCursorsFromMap(Map decoded) {
+    if (decoded.containsKey('childLastDeliveredTs') &&
+        decoded['childLastDeliveredTs'] != null) {
+      _hasDeliveryReceiptSupport = true;
+    }
+    final parentRead = _parseCursor(decoded['parentLastReadTs']);
+    if (parentRead != null && parentRead > _parentLastReadTs) {
+      _parentLastReadTs = parentRead;
+    }
+    final childRead = _parseCursor(decoded['childLastReadTs']);
+    if (childRead != null && childRead > _childLastReadTs) {
+      _childLastReadTs = childRead;
+    }
+    final parentDelivered = _parseCursor(decoded['parentLastDeliveredTs']);
+    if (parentDelivered != null && parentDelivered > _parentLastDeliveredTs) {
+      _parentLastDeliveredTs = parentDelivered;
+    }
+    final childDelivered = _parseCursor(decoded['childLastDeliveredTs']);
+    if (childDelivered != null && childDelivered > _childLastDeliveredTs) {
+      _childLastDeliveredTs = childDelivered;
+    }
+  }
+
+  /// Computes WhatsApp-style receipt status for [msg].
+  MessageReceiptStatus receiptStatusFor(FamilyMessage msg) {
+    if (msg.isSending) return MessageReceiptStatus.sending;
+    if (msg.localFailed) return MessageReceiptStatus.failed;
+    if (msg.isFromParent) {
+      if (_childLastReadTs > 0 && msg.timestamp <= _childLastReadTs) {
+        return MessageReceiptStatus.read;
+      }
+      if (_childLastDeliveredTs > 0 && msg.timestamp <= _childLastDeliveredTs) {
+        return MessageReceiptStatus.delivered;
+      }
+      if (!_hasDeliveryReceiptSupport) {
+        return MessageReceiptStatus.delivered;
+      }
+      return MessageReceiptStatus.sent;
+    }
+    if (_parentLastReadTs > 0 && msg.timestamp <= _parentLastReadTs) {
+      return MessageReceiptStatus.read;
+    }
+    return MessageReceiptStatus.delivered;
+  }
+
   final Map<String, String> _audioBase64Cache = {};
 
   String? getCachedVoiceAudio(String messageId) => _audioBase64Cache[messageId];
@@ -609,6 +675,11 @@ class CommsRepository extends ChangeNotifier {
     if (deviceId != null && _activeDeviceId != deviceId) {
       _discoveredIpAddress = null;
       _activeDeviceId = deviceId;
+      _parentLastReadTs = 0;
+      _childLastReadTs = 0;
+      _parentLastDeliveredTs = 0;
+      _childLastDeliveredTs = 0;
+      _hasDeliveryReceiptSupport = false;
     }
 
     final host = _resolveHost(childToken, localIpAddress: localIpAddress);
@@ -643,6 +714,10 @@ class CommsRepository extends ChangeNotifier {
               ? rawUnread.toInt()
               : (int.tryParse(rawUnread?.toString() ?? '') ?? 0);
         }
+        _applyReceiptCursorsFromMap(decoded);
+      } else if (decoded is Map) {
+        rawList = const [];
+        _applyReceiptCursorsFromMap(decoded);
       } else if (decoded is List) {
         rawList = decoded;
       } else {
@@ -750,10 +825,13 @@ class CommsRepository extends ChangeNotifier {
       FamilyMessage confirmed = optimistic.copyWith(isSending: false);
       if (response.body.isNotEmpty) {
         final dynamic decoded = jsonDecode(response.body);
-        if (decoded is Map && decoded['message'] is Map) {
-          confirmed = FamilyMessage.fromJson(
-            Map<String, dynamic>.from(decoded['message'] as Map),
-          );
+        if (decoded is Map) {
+          _applyReceiptCursorsFromMap(decoded);
+          if (decoded['message'] is Map) {
+            confirmed = FamilyMessage.fromJson(
+              Map<String, dynamic>.from(decoded['message'] as Map),
+            );
+          }
         }
       }
 
@@ -847,11 +925,14 @@ class CommsRepository extends ChangeNotifier {
       FamilyMessage confirmed = optimistic.copyWith(isSending: false);
       if (response.body.isNotEmpty) {
         final dynamic decoded = jsonDecode(response.body);
-        if (decoded is Map && decoded['message'] is Map) {
-          confirmed = FamilyMessage.fromJson(
-            Map<String, dynamic>.from(decoded['message'] as Map),
-          );
-          _audioBase64Cache[confirmed.id] = audioBase64;
+        if (decoded is Map) {
+          _applyReceiptCursorsFromMap(decoded);
+          if (decoded['message'] is Map) {
+            confirmed = FamilyMessage.fromJson(
+              Map<String, dynamic>.from(decoded['message'] as Map),
+            );
+            _audioBase64Cache[confirmed.id] = audioBase64;
+          }
         }
       }
 
@@ -1178,6 +1259,68 @@ class CommsRepository extends ChangeNotifier {
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         _unreadCount = 0;
+        if (response.body.isNotEmpty) {
+          final dynamic decoded = jsonDecode(response.body);
+          if (decoded is Map) {
+            _applyReceiptCursorsFromMap(decoded);
+          }
+        }
+        notifyListeners();
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    } finally {
+      if (shouldCloseClient) {
+        httpClient.close();
+      }
+    }
+  }
+
+  /// Acknowledges delivery of child messages up to [timestamp] to this parent device.
+  Future<bool> acknowledgeMessagesDelivered(
+    String childToken, {
+    int? timestamp,
+    String? localIpAddress,
+  }) async {
+    if (_isDisposed) return false;
+
+    final host = _resolveHost(childToken, localIpAddress: localIpAddress);
+    final httpClient = _httpClient ?? http.Client();
+    final shouldCloseClient = _httpClient == null;
+
+    try {
+      final uri = Uri.parse('http://$host:8085/comms/messages/delivered');
+      final response = await httpClient
+          .post(
+            uri,
+            headers: {
+              'X-Buddy-Token': childToken,
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({
+              'viewer': 'parent',
+              'timestamp': ?timestamp,
+            }),
+          )
+          .timeout(const Duration(seconds: 3));
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        if (response.body.isNotEmpty) {
+          final dynamic decoded = jsonDecode(response.body);
+          if (decoded is Map) {
+            _applyReceiptCursorsFromMap(decoded);
+            final lastDelivered = _parseCursor(decoded['lastDeliveredTs']);
+            if (lastDelivered != null && lastDelivered > _parentLastDeliveredTs) {
+              _parentLastDeliveredTs = lastDelivered;
+            }
+            final lastRead = _parseCursor(decoded['lastReadTs']);
+            if (lastRead != null && lastRead > _parentLastReadTs) {
+              _parentLastReadTs = lastRead;
+            }
+          }
+        }
         notifyListeners();
         return true;
       }

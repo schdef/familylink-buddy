@@ -243,6 +243,8 @@ class ChatMessageRecord {
       'ChatMessageRecord(id: $id, app: $appName, package: $appPackage, sender: $senderOrChat, isOutgoing: $isOutgoing, timestamp: $timestamp, text: $text)';
 }
 
+enum MessageReceiptStatus { sending, failed, sent, delivered, read }
+
 class FamilyMessage {
   final String id;
   final String sender; // 'parent' or 'child'

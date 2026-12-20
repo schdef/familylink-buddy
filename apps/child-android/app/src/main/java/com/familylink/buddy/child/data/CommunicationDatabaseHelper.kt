@@ -180,6 +180,15 @@ sealed class FamilyMessageEditOutcome {
 }
 
 /**
+ * Delivery/read receipt state for an outgoing family chat message.
+ */
+enum class MessageReceiptStatus {
+    SENT,
+    DELIVERED,
+    READ
+}
+
+/**
  * Thread-safe SQLite helper managing call and chat communication history in comms_history.db.
  */
 class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
@@ -194,6 +203,23 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
         const val PREFS_CHAT_READ = "comms_chat_read_prefs"
         const val KEY_PARENT_LAST_READ_TS = "parent_last_read_ts"
         const val KEY_CHILD_LAST_READ_TS = "child_last_read_ts"
+        const val KEY_PARENT_LAST_DELIVERED_TS = "parent_last_delivered_ts"
+        const val KEY_CHILD_LAST_DELIVERED_TS = "child_last_delivered_ts"
+
+        /**
+         * Pure helper computing WhatsApp-style receipt status from monotonic peer cursors.
+         */
+        fun computeReceiptStatus(
+            messageTimestamp: Long,
+            lastDeliveredTs: Long,
+            lastReadTs: Long
+        ): MessageReceiptStatus {
+            return when {
+                lastReadTs > 0L && messageTimestamp <= lastReadTs -> MessageReceiptStatus.READ
+                lastDeliveredTs > 0L && messageTimestamp <= lastDeliveredTs -> MessageReceiptStatus.DELIVERED
+                else -> MessageReceiptStatus.SENT
+            }
+        }
 
         const val TABLE_CALL_RECORDS = "call_records"
         const val COLUMN_CALL_ID = "id"
@@ -379,6 +405,12 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
         readPrefs?.let { prefs ->
             put("parent", prefs.getLong(KEY_PARENT_LAST_READ_TS, 0L))
             put("child", prefs.getLong(KEY_CHILD_LAST_READ_TS, 0L))
+        }
+    }
+    private val lastDeliveredTimestamps = ConcurrentHashMap<String, Long>().apply {
+        readPrefs?.let { prefs ->
+            put("parent", prefs.getLong(KEY_PARENT_LAST_DELIVERED_TS, 0L))
+            put("child", prefs.getLong(KEY_CHILD_LAST_DELIVERED_TS, 0L))
         }
     }
     private val lock = Any()
@@ -967,7 +999,55 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
     }
 
     /**
-     * Updates the read cursor timestamp for [viewer] (`parent` or `child`) and notifies observers.
+     * Computes WhatsApp-style receipt status for an outgoing message against peer cursors.
+     */
+    fun computeReceiptStatus(
+        messageTimestamp: Long,
+        lastDeliveredTs: Long,
+        lastReadTs: Long
+    ): MessageReceiptStatus = Companion.computeReceiptStatus(messageTimestamp, lastDeliveredTs, lastReadTs)
+
+    /**
+     * Monotonically advances the delivery cursor timestamp for [viewer] (`parent` or `child`).
+     * Emits on [familyMessagesUpdatedFlow] when the stored cursor advances.
+     */
+    fun markFamilyMessagesDelivered(viewer: String, timestamp: Long = System.currentTimeMillis()): Long {
+        val normalizedViewer = viewer.trim().lowercase()
+        if (normalizedViewer != "parent" && normalizedViewer != "child") return 0L
+        val safeTs = timestamp.coerceAtLeast(0L)
+        var advanced = false
+        val storedTs = synchronized(lock) {
+            val current = lastDeliveredTimestamps[normalizedViewer] ?: 0L
+            val next = maxOf(current, safeTs)
+            if (next > current) {
+                lastDeliveredTimestamps[normalizedViewer] = next
+                readPrefs?.edit()?.putLong(deliveredPrefKeyForViewer(normalizedViewer), next)?.apply()
+                advanced = true
+            } else if (!lastDeliveredTimestamps.containsKey(normalizedViewer)) {
+                lastDeliveredTimestamps[normalizedViewer] = next
+            }
+            next
+        }
+        if (advanced) {
+            _familyMessagesUpdatedFlow.tryEmit(Unit)
+        }
+        return storedTs
+    }
+
+    /**
+     * Returns the persisted last-delivered timestamp for [viewer] (`parent` or `child`).
+     */
+    fun getLastDeliveredTimestamp(viewer: String): Long {
+        val normalizedViewer = viewer.trim().lowercase()
+        if (normalizedViewer != "parent" && normalizedViewer != "child") return 0L
+        return synchronized(lock) {
+            lastDeliveredTimestamps[normalizedViewer] ?: 0L
+        }
+    }
+
+    /**
+     * Updates the read cursor timestamp for [viewer] (`parent` or `child`), ensures the delivery
+     * cursor is at least as high (since reading implies receipt), and notifies observers.
      */
     fun markFamilyMessagesRead(viewer: String, timestamp: Long = System.currentTimeMillis()) {
         val normalizedViewer = viewer.trim().lowercase()
@@ -975,7 +1055,12 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
         val safeTs = timestamp.coerceAtLeast(0L)
         synchronized(lock) {
             lastReadTimestamps[normalizedViewer] = safeTs
-            readPrefs?.edit()?.putLong(readPrefKeyForViewer(normalizedViewer), safeTs)?.apply()
+            val nextDelivered = maxOf(lastDeliveredTimestamps[normalizedViewer] ?: 0L, safeTs)
+            lastDeliveredTimestamps[normalizedViewer] = nextDelivered
+            readPrefs?.edit()
+                ?.putLong(readPrefKeyForViewer(normalizedViewer), safeTs)
+                ?.putLong(deliveredPrefKeyForViewer(normalizedViewer), nextDelivered)
+                ?.apply()
         }
         _familyMessagesUpdatedFlow.tryEmit(Unit)
     }
@@ -1067,8 +1152,64 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
         }
     }
 
+    /**
+     * Returns up to [limit] most recent unread messages from the opposite party for [viewer]
+     * in chronological order (oldest -> newest) for `NotificationCompat.MessagingStyle`.
+     */
+    fun getRecentUnreadMessagesForViewer(viewer: String, limit: Int = 6): List<FamilyChatMessage> {
+        val normalizedViewer = viewer.trim().lowercase()
+        if (normalizedViewer != "parent" && normalizedViewer != "child") return emptyList()
+        val safeLimit = limit.coerceIn(1, 50)
+        val otherSender = if (normalizedViewer == "parent") "child" else "parent"
+        synchronized(lock) {
+            val lastReadTs = lastReadTimestamps[normalizedViewer] ?: 0L
+            val helper = openHelper
+            if (helper == null) {
+                return memoryFamilyMessages.values
+                    .filter { it.sender == otherSender && it.timestamp > lastReadTs }
+                    .sortedWith(compareByDescending<FamilyChatMessage> { it.timestamp }.thenByDescending { it.id })
+                    .take(safeLimit)
+                    .reversed()
+            }
+            val result = mutableListOf<FamilyChatMessage>()
+            var cursor: Cursor? = null
+            return try {
+                val db = helper.readableDatabase
+                cursor = db.query(
+                    TABLE_FAMILY_MESSAGES,
+                    familyMessageColumns(),
+                    "$COLUMN_FAMILY_SENDER = ? AND $COLUMN_FAMILY_TIMESTAMP > ?",
+                    arrayOf(otherSender, lastReadTs.toString()),
+                    null,
+                    null,
+                    "$COLUMN_FAMILY_TIMESTAMP DESC, $COLUMN_FAMILY_ID DESC",
+                    safeLimit.toString()
+                )
+                if (cursor != null && cursor.moveToFirst()) {
+                    do {
+                        result.add(readFamilyMessageFromCursor(cursor))
+                    } while (cursor.moveToNext())
+                }
+                result.reversed()
+            } catch (e: Exception) {
+                Log.e(TAG, "Error querying recent unread messages for $normalizedViewer: ${e.message}", e)
+                memoryFamilyMessages.values
+                    .filter { it.sender == otherSender && it.timestamp > lastReadTs }
+                    .sortedWith(compareByDescending<FamilyChatMessage> { it.timestamp }.thenByDescending { it.id })
+                    .take(safeLimit)
+                    .reversed()
+            } finally {
+                cursor?.close()
+            }
+        }
+    }
+
     private fun readPrefKeyForViewer(viewer: String): String {
         return if (viewer == "parent") KEY_PARENT_LAST_READ_TS else KEY_CHILD_LAST_READ_TS
+    }
+
+    private fun deliveredPrefKeyForViewer(viewer: String): String {
+        return if (viewer == "parent") KEY_PARENT_LAST_DELIVERED_TS else KEY_CHILD_LAST_DELIVERED_TS
     }
 
     /**
@@ -1162,6 +1303,7 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
         synchronized(lock) {
             memoryFamilyMessages.clear()
             lastReadTimestamps.clear()
+            lastDeliveredTimestamps.clear()
             readPrefs?.edit()?.clear()?.apply()
             val helper = openHelper
             if (helper != null) {
@@ -1214,6 +1356,7 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
             memoryAppHistory.clear()
             memoryFamilyMessages.clear()
             lastReadTimestamps.clear()
+            lastDeliveredTimestamps.clear()
             readPrefs?.edit()?.clear()?.apply()
 
             val helper = openHelper

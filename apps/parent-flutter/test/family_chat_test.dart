@@ -1541,6 +1541,325 @@ void main() {
       expect(de.newChatMessageFrom('Emma'), isNot(equals(en.newChatMessageFrom('Emma'))));
       expect(en.newVoiceMessageNotification, isNotEmpty);
       expect(de.newVoiceMessageNotification, isNot(equals(en.newVoiceMessageNotification)));
+      expect(en.chatReceiptSent, 'Sent');
+      expect(de.chatReceiptSent, 'Gesendet');
+      expect(en.chatReceiptDelivered, 'Delivered');
+      expect(de.chatReceiptDelivered, 'Zugestellt');
+      expect(en.chatReceiptRead, 'Read');
+      expect(de.chatReceiptRead, 'Gelesen');
+    });
+  });
+
+  group('WhatsApp-Style Receipts & Foreground Chime Tests', () {
+    final device = PairedDevice(
+      id: 'tab-rcpt',
+      name: 'Emma Tablet',
+      token: 'tok_rcpt',
+      localIpAddress: '192.168.1.121',
+      port: 8085,
+      lastSeen: DateTime.now(),
+    );
+
+    test('CommsRepository receiptStatusFor covers sending, failed, sent, delivered, read, and legacy fallback', () async {
+      Map<String, dynamic> getPayload = {
+        'status': 'success',
+        'messages': [
+          {'id': 'p_old', 'sender': 'parent', 'type': 'text', 'text': 'Old', 'timestamp': 1000},
+          {'id': 'p_mid', 'sender': 'parent', 'type': 'text', 'text': 'Mid', 'timestamp': 2000},
+          {'id': 'p_new', 'sender': 'parent', 'type': 'text', 'text': 'New', 'timestamp': 3000},
+        ],
+        'parentLastReadTs': 500,
+        'parentLastDeliveredTs': 1500,
+        'childLastReadTs': 1000,
+        'childLastDeliveredTs': 2000,
+      };
+
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET' && req.url.path == '/comms/messages') {
+          return http.Response(jsonEncode(getPayload), 200);
+        }
+        if (req.method == 'POST' && req.url.path == '/comms/messages') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          final ts = body['timestamp'] as int;
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'childLastDeliveredTs': ts,
+              'childLastReadTs': 1000,
+              'message': {
+                'id': body['id'],
+                'sender': 'parent',
+                'type': body['type'],
+                'text': body['text'],
+                'durationMs': body['durationMs'] ?? 0,
+                'waveform': body['waveform'] ?? <int>[],
+                'timestamp': ts,
+              },
+            }),
+            200,
+          );
+        }
+        if (req.method == 'POST' && req.url.path == '/comms/messages/delivered') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          expect(body['viewer'], 'parent');
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'viewer': 'parent',
+              'lastDeliveredTs': 4000,
+              'lastReadTs': 500,
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final repo = CommsRepository(httpClient: mockClient);
+      await repo.fetchFamilyMessages('tok_rcpt', localIpAddress: '192.168.1.121', deviceId: 'tab-rcpt');
+
+      expect(repo.parentLastReadTs, 500);
+      expect(repo.parentLastDeliveredTs, 1500);
+      expect(repo.childLastReadTs, 1000);
+      expect(repo.childLastDeliveredTs, 2000);
+
+      expect(repo.receiptStatusFor(repo.familyMessages[0]), MessageReceiptStatus.read);
+      expect(repo.receiptStatusFor(repo.familyMessages[1]), MessageReceiptStatus.delivered);
+      expect(repo.receiptStatusFor(repo.familyMessages[2]), MessageReceiptStatus.sent);
+
+      expect(
+        repo.receiptStatusFor(const FamilyMessage(
+          id: 's',
+          sender: 'parent',
+          type: 'text',
+          timestamp: 4000,
+          isSending: true,
+        )),
+        MessageReceiptStatus.sending,
+      );
+      expect(
+        repo.receiptStatusFor(const FamilyMessage(
+          id: 'f',
+          sender: 'parent',
+          type: 'text',
+          timestamp: 4000,
+          localFailed: true,
+        )),
+        MessageReceiptStatus.failed,
+      );
+
+      final sentOk = await repo.sendTextMessage(
+        'tok_rcpt',
+        'Bedtime soon',
+        localIpAddress: '192.168.1.121',
+      );
+      expect(sentOk, isTrue);
+      final latestSent = repo.familyMessages.last;
+      expect(repo.childLastDeliveredTs, latestSent.timestamp);
+      expect(repo.receiptStatusFor(latestSent), MessageReceiptStatus.delivered);
+
+      final ackOk = await repo.acknowledgeMessagesDelivered(
+        'tok_rcpt',
+        timestamp: 4000,
+        localIpAddress: '192.168.1.121',
+      );
+      expect(ackOk, isTrue);
+      expect(repo.parentLastDeliveredTs, 4000);
+
+      // Legacy APK without childLastDeliveredTs field falls back to delivered after HTTP 200
+      final legacyClient = MockClient((req) async => http.Response(
+            jsonEncode({
+              'status': 'success',
+              'messages': [
+                {'id': 'legacy_p', 'sender': 'parent', 'type': 'text', 'text': 'Hi', 'timestamp': 9999},
+              ],
+            }),
+            200,
+          ));
+      final legacyRepo = CommsRepository(httpClient: legacyClient);
+      await legacyRepo.fetchFamilyMessages('tok_legacy', localIpAddress: '192.168.1.122');
+      expect(legacyRepo.receiptStatusFor(legacyRepo.familyMessages.first), MessageReceiptStatus.delivered);
+    });
+
+    test('CommsRepository sendVoiceMessage parses childLastDeliveredTs and childLastReadTs', () async {
+      final mockClient = MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        final ts = body['timestamp'] as int;
+        return http.Response(
+          jsonEncode({
+            'status': 'success',
+            'childLastDeliveredTs': ts,
+            'childLastReadTs': ts,
+            'message': {
+              'id': body['id'],
+              'sender': 'parent',
+              'type': 'voice',
+              'text': '',
+              'durationMs': 1500,
+              'waveform': [20, 40, 60],
+              'timestamp': ts,
+            },
+          }),
+          200,
+        );
+      });
+
+      final repo = CommsRepository(httpClient: mockClient);
+      final ok = await repo.sendVoiceMessage(
+        'tok_rcpt',
+        audioBase64: 'YWJj',
+        durationMs: 1500,
+        waveform: [20, 40, 60],
+        localIpAddress: '192.168.1.121',
+      );
+      expect(ok, isTrue);
+      final voice = repo.familyMessages.first;
+      expect(repo.childLastDeliveredTs, voice.timestamp);
+      expect(repo.childLastReadTs, voice.timestamp);
+      expect(repo.receiptStatusFor(voice), MessageReceiptStatus.read);
+    });
+
+    testWidgets('CommsScreen renders sent, delivered, and read checkmarks with correct icons and colors', (tester) async {
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET' && req.url.path == '/comms/messages') {
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'childLastReadTs': 1000,
+              'childLastDeliveredTs': 2000,
+              'messages': [
+                {'id': 'p_read', 'sender': 'parent', 'type': 'text', 'text': 'Read msg', 'timestamp': 1000},
+                {'id': 'p_deliv', 'sender': 'parent', 'type': 'text', 'text': 'Delivered msg', 'timestamp': 2000},
+                {'id': 'p_sent', 'sender': 'parent', 'type': 'text', 'text': 'Sent msg', 'timestamp': 3000},
+                {'id': 'c_in', 'sender': 'child', 'type': 'text', 'text': 'Child msg', 'timestamp': 3500},
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'status': 'success'}), 200);
+      });
+
+      final repo = CommsRepository(httpClient: mockClient);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CommsScreen(
+            device: device,
+            localIpAddress: device.localIpAddress,
+            repository: repo,
+            audioService: FakeWalkieTalkieAudioService(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final readIcon = tester.widget<Icon>(find.byKey(const ValueKey('msg_receipt_p_read')));
+      expect(readIcon.icon, Icons.done_all_rounded);
+      expect(readIcon.color, const Color(0xFF53BDEB));
+
+      final delivIcon = tester.widget<Icon>(find.byKey(const ValueKey('msg_receipt_p_deliv')));
+      expect(delivIcon.icon, Icons.done_all_rounded);
+      expect(delivIcon.color, const Color(0xFF94A3B8));
+
+      final sentIcon = tester.widget<Icon>(find.byKey(const ValueKey('msg_receipt_p_sent')));
+      expect(sentIcon.icon, Icons.done_rounded);
+      expect(sentIcon.color, const Color(0xFF94A3B8));
+
+      // No receipt checkmark on incoming child bubble
+      expect(find.byKey(const ValueKey('msg_receipt_c_in')), findsNothing);
+    });
+
+    testWidgets('CommsScreen plays incoming chime only for new child messages after initial load', (tester) async {
+      const notifChannel = MethodChannel(ChatNotificationService.channelName);
+      int chimeCalls = 0;
+      ChatNotificationService.instance.resetForTesting();
+      ChatNotificationService.instance.enableChannelForTesting = true;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(notifChannel, (call) async {
+        if (call.method == 'playIncomingChatChime') {
+          chimeCalls++;
+        }
+        return true;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(notifChannel, null);
+        ChatNotificationService.instance.resetForTesting();
+      });
+
+      final serverMessages = <Map<String, dynamic>>[
+        {'id': 'c_init', 'sender': 'child', 'type': 'text', 'text': 'Initial', 'timestamp': 1000},
+      ];
+
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET' && req.url.path == '/comms/messages') {
+          return http.Response(
+            jsonEncode({'status': 'success', 'messages': serverMessages}),
+            200,
+          );
+        }
+        if (req.method == 'POST' && req.url.path == '/comms/messages') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          final created = {
+            'id': body['id'],
+            'sender': 'parent',
+            'type': 'text',
+            'text': body['text'],
+            'timestamp': body['timestamp'],
+          };
+          serverMessages.add(created);
+          return http.Response(jsonEncode({'status': 'success', 'message': created}), 200);
+        }
+        return http.Response(jsonEncode({'status': 'success'}), 200);
+      });
+
+      final repo = CommsRepository(httpClient: mockClient);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CommsScreen(
+            device: device,
+            localIpAddress: device.localIpAddress,
+            repository: repo,
+            audioService: FakeWalkieTalkieAudioService(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Initial load must NOT trigger chime
+      expect(chimeCalls, 0);
+
+      // Outgoing parent message must NOT trigger chime
+      await repo.sendTextMessage(device.token, 'Hi kiddo!', localIpAddress: device.localIpAddress);
+      await tester.pumpAndSettle();
+      expect(chimeCalls, 0);
+
+      // New incoming child message MUST trigger chime once
+      serverMessages.add({
+        'id': 'c_new',
+        'sender': 'child',
+        'type': 'text',
+        'text': 'Coming down!',
+        'timestamp': 5000,
+      });
+      await repo.fetchFamilyMessages(
+        device.token,
+        localIpAddress: device.localIpAddress,
+        deviceId: device.id,
+        silent: true,
+      );
+      await tester.pumpAndSettle();
+      expect(chimeCalls, 1);
+
+      // Repeated poll with same latest child message must NOT chime again
+      await repo.fetchFamilyMessages(
+        device.token,
+        localIpAddress: device.localIpAddress,
+        deviceId: device.id,
+        silent: true,
+      );
+      await tester.pumpAndSettle();
+      expect(chimeCalls, 1);
     });
   });
 }

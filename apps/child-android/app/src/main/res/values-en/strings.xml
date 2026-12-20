@@ -165,6 +165,9 @@
     <string name="comms_action_react">React</string>
     <string name="comms_action_edit">Edit</string>
     <string name="comms_action_delete">Delete</string>
+    <string name="chat_receipt_sent">Sent</string>
+    <string name="chat_receipt_delivered">Delivered</string>
+    <string name="chat_receipt_read">Read</string>
 
     <!-- Accessibility Service Strings -->
     <string name="accessibility_service_desc">Allows automated toggling of the Wi-Fi switch during bedtime</string>

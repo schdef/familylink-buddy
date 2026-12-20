@@ -623,6 +623,9 @@ abstract class AppStrings {
   String unreadMessagesBadge(int count);
   String newChatMessageFrom(String name);
   String get newVoiceMessageNotification;
+  String get chatReceiptSent;
+  String get chatReceiptDelivered;
+  String get chatReceiptRead;
 
   // ===========================================================================
   // 10. CALL HISTORY & CHAT MESSAGES
@@ -1678,6 +1681,12 @@ class AppStringsEn extends AppStrings {
   String newChatMessageFrom(String name) => 'New message from $name';
   @override
   String get newVoiceMessageNotification => 'New voice message';
+  @override
+  String get chatReceiptSent => 'Sent';
+  @override
+  String get chatReceiptDelivered => 'Delivered';
+  @override
+  String get chatReceiptRead => 'Read';
 
   // 10. Call History & Chat Messages
   @override
@@ -2823,6 +2832,12 @@ class AppStringsDe extends AppStrings {
   String newChatMessageFrom(String name) => 'Neue Nachricht von $name';
   @override
   String get newVoiceMessageNotification => 'Neue Sprachnachricht';
+  @override
+  String get chatReceiptSent => 'Gesendet';
+  @override
+  String get chatReceiptDelivered => 'Zugestellt';
+  @override
+  String get chatReceiptRead => 'Gelesen';
 
   // 10. Call History & Chat Messages
   @override
