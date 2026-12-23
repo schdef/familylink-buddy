@@ -15,6 +15,7 @@ class AppLimitsManager(
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     }
 ) {
+    private var currentDayOfWeekProvider: (() -> Int)? = null
     private var currentMinutesOfDayProvider: () -> Int = {
         val cal = Calendar.getInstance()
         cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
@@ -24,6 +25,20 @@ class AppLimitsManager(
         currentDateProvider: () -> String,
         currentMinutesOfDayProvider: () -> Int
     ) : this(currentDateProvider) {
+        this.currentMinutesOfDayProvider = currentMinutesOfDayProvider
+    }
+
+    constructor(
+        currentDateProvider: () -> String = {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        },
+        currentDayOfWeekProvider: (() -> Int)?,
+        currentMinutesOfDayProvider: () -> Int = {
+            val cal = Calendar.getInstance()
+            cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        }
+    ) : this(currentDateProvider) {
+        this.currentDayOfWeekProvider = currentDayOfWeekProvider
         this.currentMinutesOfDayProvider = currentMinutesOfDayProvider
     }
     private var appContext: Context? = null
@@ -76,13 +91,36 @@ class AppLimitsManager(
     fun getGlobalTimeBankDeltaMinutes(): Int = globalTimeBankDeltaMinutes
 
     /**
-     * Computes the effective daily limit (in minutes) for [category] by combining its configured
+     * Returns the current ISO-8601 day of week (`1` = Monday .. `7` = Sunday),
+     * derived from [currentDayOfWeekProvider] if explicitly injected, or parsed from
+     * [currentDateProvider] so midnight date rollovers stay automatically in sync.
+     */
+    @Synchronized
+    fun getCurrentIsoDayOfWeek(): Int {
+        val explicit = currentDayOfWeekProvider?.invoke()
+        if (explicit != null && explicit in 1..7) {
+            return explicit
+        }
+        return resolveIsoDayOfWeek(currentDateProvider())
+    }
+
+    /**
+     * Returns today's base daily limit (in minutes) for [category], respecting any
+     * per-weekday override in [CategoryConfig.dailyLimitsByDay] and falling back to
+     * [CategoryConfig.dailyMinutes].
+     */
+    @Synchronized
+    fun getBaseDailyLimitMinutes(category: CategoryConfig): Int =
+        category.limitMinutesForDay(getCurrentIsoDayOfWeek())
+
+    /**
+     * Computes the effective daily limit (in minutes) for [category] by combining today's
      * base limit with any category-specific [bonusMinutes] and the daily [globalTimeBankDeltaMinutes]
      * (applied uniformly when a Time Bank adjustment has no specific target category), clamped >= 0.
      */
     @Synchronized
     fun getEffectiveCategoryLimitMinutes(category: CategoryConfig): Int =
-        (category.dailyMinutes + (bonusMinutes[category.id] ?: 0) + globalTimeBankDeltaMinutes).coerceAtLeast(0)
+        (getBaseDailyLimitMinutes(category) + (bonusMinutes[category.id] ?: 0) + globalTimeBankDeltaMinutes).coerceAtLeast(0)
 
     @Synchronized
     fun setCategoryUsageSeconds(categoryId: String, seconds: Long) {
@@ -97,6 +135,11 @@ class AppLimitsManager(
     @Synchronized
     fun setDateProvider(provider: () -> String) {
         this.currentDateProvider = provider
+    }
+
+    @Synchronized
+    fun setDayOfWeekProvider(provider: (() -> Int)?) {
+        this.currentDayOfWeekProvider = provider
     }
 
     @Synchronized
@@ -466,6 +509,39 @@ class AppLimitsManager(
         private const val KEY_PACKAGE_USAGE = "key_package_usage"
         private const val KEY_BONUS_MINUTES = "key_bonus_minutes"
         private const val KEY_GLOBAL_TIME_BANK_DELTA = "key_global_time_bank_delta"
+        private val STRICT_ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+
+        /**
+         * Parses a strict `yyyy-MM-dd` date string into an ISO-8601 weekday (`1` = Monday .. `7` = Sunday),
+         * falling back to the current system [Calendar.getInstance] if [dateStr] cannot be parsed.
+         */
+        fun resolveIsoDayOfWeek(dateStr: String): Int {
+            val calendar = Calendar.getInstance()
+            val trimmed = dateStr.trim()
+            if (STRICT_ISO_DATE_REGEX.matches(trimmed)) {
+                try {
+                    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                        isLenient = false
+                    }
+                    val parsed = sdf.parse(trimmed)
+                    if (parsed != null) {
+                        calendar.time = parsed
+                    }
+                } catch (_: Exception) {
+                    // Fall back to Calendar.getInstance()
+                }
+            }
+            return when (calendar.get(Calendar.DAY_OF_WEEK)) {
+                Calendar.MONDAY -> 1
+                Calendar.TUESDAY -> 2
+                Calendar.WEDNESDAY -> 3
+                Calendar.THURSDAY -> 4
+                Calendar.FRIDAY -> 5
+                Calendar.SATURDAY -> 6
+                Calendar.SUNDAY -> 7
+                else -> 1
+            }
+        }
 
         @Volatile
         private var instance: AppLimitsManager? = null

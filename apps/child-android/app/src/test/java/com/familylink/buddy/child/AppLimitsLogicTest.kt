@@ -1164,6 +1164,357 @@ class AppLimitsLogicTest {
         assertEquals(1L, manager.getPackageUsageSeconds("com.roblox.client"))
     }
 
+    @Test
+    fun testCategoryConfigDailyLimitsByDayJsonAndMapRoundTripAndValidation() {
+        val original = CategoryConfig(
+            id = "cat-games",
+            name = "Games",
+            dailyMinutes = 30,
+            packages = setOf("com.example.game"),
+            icon = "sports_esports",
+            perAppLimitsMinutes = mapOf("com.example.game" to 15),
+            timeWindowEnabled = true,
+            allowedStartHour = 14,
+            allowedStartMinute = 30,
+            allowedEndHour = 19,
+            allowedEndMinute = 0,
+            dailyLimitsByDay = mapOf(
+                1 to 30,
+                2 to 30,
+                3 to 0,
+                4 to 30,
+                5 to 45,
+                6 to 60,
+                7 to 60
+            )
+        )
+
+        // JSON round-trip (preserving v1.2.5 time window fields alongside dailyLimitsByDay)
+        val jsonObj = original.toJsonObject()
+        val emittedByDay = jsonObj.getJSONObject("dailyLimitsByDay")
+        assertEquals(30, emittedByDay.getInt("1"))
+        assertEquals(0, emittedByDay.getInt("3"))
+        assertEquals(60, emittedByDay.getInt("6"))
+        assertEquals(60, emittedByDay.getInt("7"))
+        assertTrue(jsonObj.getBoolean("timeWindowEnabled"))
+        assertEquals(14, jsonObj.getInt("allowedStartHour"))
+        assertEquals(30, jsonObj.getInt("allowedStartMinute"))
+
+        val parsedFromJson = CategoryConfig.fromJsonObject(jsonObj)
+        assertEquals(original, parsedFromJson)
+        assertEquals(0, parsedFromJson.limitMinutesForDay(3))
+        assertEquals(60, parsedFromJson.limitMinutesForDay(6))
+
+        // Map round-trip
+        val map = original.toMap()
+        val parsedFromMap = CategoryConfig.fromMap(map)
+        assertEquals(original, parsedFromMap)
+
+        // Validation: invalid keys, negative values, non-numeric values ignored; >1440 clamped to 1440
+        val dirtyJson = org.json.JSONObject(
+            """
+            {
+              "id": "cat-dirty",
+              "name": "Dirty",
+              "dailyMinutes": 25,
+              "packages": ["com.example.a"],
+              "dailyLimitsByDay": {
+                "0": 30,
+                "1": 0,
+                "2": -15,
+                "3": "abc",
+                "4": true,
+                "5": null,
+                "6": 2000,
+                "7": 90,
+                "8": 60,
+                "foo": 45
+              }
+            }
+            """.trimIndent()
+        )
+        val sanitizedJsonCat = CategoryConfig.fromJsonObject(dirtyJson)
+        assertEquals(mapOf(1 to 0, 6 to 1440, 7 to 90), sanitizedJsonCat.dailyLimitsByDay)
+        assertEquals(0, sanitizedJsonCat.limitMinutesForDay(1))
+        assertEquals(25, sanitizedJsonCat.limitMinutesForDay(2)) // fallback because -15 ignored
+        assertEquals(1440, sanitizedJsonCat.limitMinutesForDay(6))
+        assertEquals(90, sanitizedJsonCat.limitMinutesForDay(7))
+
+        // Same validation via fromMap (accepts Int keys, guards Double/Float isFinite(), clamps >1440 & Long)
+        val dirtyMap: Map<String, Any?> = mapOf(
+            "id" to "cat-dirty-map",
+            "name" to "Dirty Map",
+            "dailyMinutes" to 0,
+            "dailyLimitsByDay" to mapOf(
+                0 to 30,
+                1 to 0,
+                "2" to -5,
+                "3" to Double.NaN,
+                "4" to Double.POSITIVE_INFINITY,
+                "5" to Float.NEGATIVE_INFINITY,
+                "6" to 1800,
+                "7" to Long.MAX_VALUE,
+                "8" to 40,
+                "bar" to 20
+            )
+        )
+        val sanitizedMapCat = CategoryConfig.fromMap(dirtyMap)
+        assertEquals(0, sanitizedMapCat.dailyMinutes)
+        assertEquals(mapOf(1 to 0, 6 to 1440, 7 to 1440), sanitizedMapCat.dailyLimitsByDay)
+
+        // sanitizeDailyLimitsByDay companion helper
+        val sanitizedDirect = CategoryConfig.sanitizeDailyLimitsByDay(
+            mapOf(0 to 10, 1 to 0, 2 to -5, 6 to 2000, 7 to 90, 8 to 15)
+        )
+        assertEquals(mapOf(1 to 0, 6 to 1440, 7 to 90), sanitizedDirect)
+
+        // Backward compatibility when dailyLimitsByDay is omitted
+        val legacyJson = org.json.JSONObject(
+            """{"id":"legacy","name":"Legacy","dailyMinutes":40,"packages":["com.legacy"]}"""
+        )
+        val legacyCat = CategoryConfig.fromJsonObject(legacyJson)
+        assertTrue(legacyCat.dailyLimitsByDay.isEmpty())
+        for (day in 1..7) {
+            assertEquals(40, legacyCat.limitMinutesForDay(day))
+        }
+
+        // Direct Kotlin construction clamping parity with Flutter (.clamp(0, 1440))
+        val outOfRangeCat = CategoryConfig(
+            id = "clamped",
+            name = "Clamped",
+            dailyMinutes = 2000,
+            dailyLimitsByDay = mapOf(1 to -10, 2 to 5000)
+        )
+        assertEquals(0, outOfRangeCat.limitMinutesForDay(1))
+        assertEquals(1440, outOfRangeCat.limitMinutesForDay(2))
+        assertEquals(1440, outOfRangeCat.limitMinutesForDay(3)) // fallback dailyMinutes=2000 clamped to 1440
+
+        val negativeFallbackCat = CategoryConfig(
+            id = "neg-fallback",
+            name = "Negative Fallback",
+            dailyMinutes = -25
+        )
+        assertEquals(0, negativeFallbackCat.limitMinutesForDay(4))
+    }
+
+    @Test
+    fun testPerDayLimitsWeekdayVsWeekendEnforcement() {
+        var currentDayOfWeek = 1 // Monday
+        val manager = AppLimitsManager(currentDayOfWeekProvider = { currentDayOfWeek })
+        val games = CategoryConfig(
+            id = "games",
+            name = "Games",
+            dailyMinutes = 30,
+            packages = setOf("com.example.game"),
+            dailyLimitsByDay = mapOf(
+                1 to 30, 2 to 30, 3 to 30, 4 to 30, 5 to 30,
+                6 to 60, 7 to 60
+            )
+        )
+        manager.updateRules(AppRules(categories = listOf(games)))
+
+        // Monday (30 min = 1800s)
+        assertEquals(30, manager.getBaseDailyLimitMinutes(games))
+        assertEquals(30, manager.getEffectiveCategoryLimitMinutes(games))
+        manager.setCategoryUsageSeconds("games", 1799L)
+        assertTrue(manager.onPackageChanged("com.example.game", "Game") is AppInterceptionResult.Allowed)
+        assertTrue(manager.onTick(isScreenInteractive = true) is AppInterceptionResult.BlockedCategoryLimit)
+
+        // Saturday (60 min = 3600s)
+        currentDayOfWeek = 6
+        assertEquals(60, manager.getBaseDailyLimitMinutes(games))
+        assertEquals(60, manager.getEffectiveCategoryLimitMinutes(games))
+        // 1800s used is still under 3600s on Saturday -> Allowed
+        assertTrue(manager.onPackageChanged("com.example.game", "Game") is AppInterceptionResult.Allowed)
+        manager.setCategoryUsageSeconds("games", 3599L)
+        assertTrue(manager.onTick(isScreenInteractive = true) is AppInterceptionResult.BlockedCategoryLimit)
+
+        // Sunday (60 min) via setDayOfWeekProvider
+        manager.setDayOfWeekProvider { 7 }
+        assertEquals(7, manager.getCurrentIsoDayOfWeek())
+        assertEquals(60, manager.getBaseDailyLimitMinutes(games))
+    }
+
+    @Test
+    fun testZeroMinuteDayImmediateBlockAndBonusOrTimeBankUnblock() {
+        // 1. Unblock via category bonus minutes
+        val bonusManager = AppLimitsManager(currentDayOfWeekProvider = { 3 }) // Wednesday
+        val games = CategoryConfig(
+            id = "games",
+            name = "Games",
+            dailyMinutes = 30,
+            packages = setOf("com.example.game"),
+            dailyLimitsByDay = mapOf(3 to 0)
+        )
+        bonusManager.updateRules(AppRules(categories = listOf(games)))
+
+        assertEquals(0, bonusManager.getBaseDailyLimitMinutes(games))
+        assertEquals(0, bonusManager.getEffectiveCategoryLimitMinutes(games))
+
+        // Immediate block at 0s usage
+        val blocked = bonusManager.onPackageChanged("com.example.game", "Game")
+        assertTrue(blocked is AppInterceptionResult.BlockedCategoryLimit)
+        assertNull(bonusManager.activeCategoryId)
+
+        // Parent grants +15 bonus minutes -> unblocked!
+        val afterBonus = bonusManager.addBonusMinutes("games", 15)
+        assertTrue(afterBonus is AppInterceptionResult.Allowed)
+        assertEquals(15, bonusManager.getEffectiveCategoryLimitMinutes(games))
+
+        for (i in 1..899) {
+            assertTrue(bonusManager.onTick(isScreenInteractive = true) is AppInterceptionResult.None)
+        }
+        assertTrue(bonusManager.onTick(isScreenInteractive = true) is AppInterceptionResult.BlockedCategoryLimit)
+
+        // 2. Unblock via global Time Bank positive delta
+        val timeBankManager = AppLimitsManager(currentDayOfWeekProvider = { 3 })
+        timeBankManager.updateRules(AppRules(categories = listOf(games)))
+        assertTrue(timeBankManager.onPackageChanged("com.example.game", "Game") is AppInterceptionResult.BlockedCategoryLimit)
+
+        val afterTimeBank = timeBankManager.adjustGlobalTimeBankDelta(10)
+        assertTrue(afterTimeBank is AppInterceptionResult.Allowed)
+        assertEquals(10, timeBankManager.getEffectiveCategoryLimitMinutes(games))
+    }
+
+    @Test
+    fun testMidnightRolloverFromFridayToSaturdayUpdatesPerDayLimit() {
+        // Verify ISO weekday parsing directly
+        assertEquals(5, AppLimitsManager.resolveIsoDayOfWeek("2026-03-06")) // Friday
+        assertEquals(6, AppLimitsManager.resolveIsoDayOfWeek("2026-03-07")) // Saturday
+        assertEquals(7, AppLimitsManager.resolveIsoDayOfWeek("2026-03-08")) // Sunday
+        assertEquals(1, AppLimitsManager.resolveIsoDayOfWeek("2026-03-09")) // Monday
+        // Invalid date strings safely fall back into 1..7 without throwing
+        assertTrue(AppLimitsManager.resolveIsoDayOfWeek("not-a-date") in 1..7)
+        assertTrue(AppLimitsManager.resolveIsoDayOfWeek("2026-02-30") in 1..7)
+        assertTrue(AppLimitsManager.resolveIsoDayOfWeek("2026-03-06extra") in 1..7)
+
+        var testDate = "2026-03-06" // Friday
+        val manager = AppLimitsManager(currentDateProvider = { testDate })
+        val games = CategoryConfig(
+            id = "games",
+            name = "Games",
+            dailyMinutes = 30,
+            packages = setOf("com.example.game"),
+            dailyLimitsByDay = mapOf(
+                1 to 30, 2 to 30, 3 to 30, 4 to 30, 5 to 30,
+                6 to 60, 7 to 60
+            )
+        )
+        manager.updateRules(AppRules(categories = listOf(games)))
+
+        // Friday: 30m limit exhausted
+        assertEquals(30, manager.getBaseDailyLimitMinutes(games))
+        manager.setCategoryUsageSeconds("games", 1800L)
+        assertTrue(manager.onPackageChanged("com.example.game", "Game") is AppInterceptionResult.BlockedCategoryLimit)
+
+        // Midnight rollover to Saturday 2026-03-07 -> usage resets and 60m Saturday limit applies
+        testDate = "2026-03-07"
+        assertTrue(manager.checkMidnightReset())
+        assertEquals(0L, manager.getCategoryUsageSeconds("games"))
+        assertEquals(60, manager.getBaseDailyLimitMinutes(games))
+        assertEquals(60, manager.getEffectiveCategoryLimitMinutes(games))
+
+        assertTrue(manager.onPackageChanged("com.example.game", "Game") is AppInterceptionResult.Allowed)
+        // Playing 35 minutes (2100s) is allowed on Saturday (exceeds Friday's 30m, below Saturday's 60m)
+        manager.setCategoryUsageSeconds("games", 2100L)
+        assertTrue(manager.onPackageChanged("com.example.game", "Game") is AppInterceptionResult.Allowed)
+        // Reaches 60m (3600s) -> blocked
+        manager.setCategoryUsageSeconds("games", 3599L)
+        assertTrue(manager.onTick(isScreenInteractive = true) is AppInterceptionResult.BlockedCategoryLimit)
+    }
+
+    @Test
+    fun testComputeSyncedFamilyTimeDataUsesTodayPerDayLimit() {
+        var testDate = "2026-03-07" // Saturday (ISO 6)
+        val manager = AppLimitsManager(currentDateProvider = { testDate })
+        val games = CategoryConfig(
+            id = "games",
+            name = "Games",
+            dailyMinutes = 30,
+            packages = setOf("com.example.game"),
+            dailyLimitsByDay = mapOf(
+                1 to 30, 2 to 30, 3 to 0, 4 to 30, 5 to 30,
+                6 to 60, 7 to 60
+            )
+        )
+        manager.updateRules(AppRules(categories = listOf(games)))
+
+        // Saturday without bonus: baseLimit=60, effective=60, delta=0 (NOT +30!)
+        val satSynced = com.familylink.buddy.child.data.FamilyTimeRepository.computeSyncedFamilyTimeData(
+            appLimitsManager = manager
+        )
+        assertEquals(60, satSynced.baseLimitMinutes)
+        assertEquals(60, satSynced.totalLimitMinutes)
+        assertEquals(60, satSynced.totalRemainingMinutes)
+        assertEquals(0, satSynced.timeBankDeltaMinutes)
+
+        // Add +15 bonus and 10m usage -> base=60, effective=75, remaining=65, delta=15
+        manager.addBonusMinutes("games", 15)
+        manager.setCategoryUsageSeconds("games", 600L)
+        val satWithBonus = com.familylink.buddy.child.data.FamilyTimeRepository.computeSyncedFamilyTimeData(
+            appLimitsManager = manager
+        )
+        assertEquals(60, satWithBonus.baseLimitMinutes)
+        assertEquals(75, satWithBonus.totalLimitMinutes)
+        assertEquals(65, satWithBonus.totalRemainingMinutes)
+        assertEquals(15, satWithBonus.timeBankDeltaMinutes)
+
+        // Roll over to Wednesday 2026-03-11 (ISO 3 -> 0m day) with +10 global Time Bank delta
+        testDate = "2026-03-11"
+        manager.adjustGlobalTimeBankDelta(10)
+        val wedSynced = com.familylink.buddy.child.data.FamilyTimeRepository.computeSyncedFamilyTimeData(
+            appLimitsManager = manager
+        )
+        assertEquals(0, wedSynced.baseLimitMinutes)
+        assertEquals(10, wedSynced.totalLimitMinutes)
+        assertEquals(10, wedSynced.totalRemainingMinutes)
+        assertEquals(10, wedSynced.timeBankDeltaMinutes)
+    }
+
+    @Test
+    fun testPerDayLimitsInteractHarmoniouslyWithAllowedTimeWindow() {
+        var testDate = "2026-03-11" // Wednesday (ISO 3 -> 0m day)
+        var nowMinutes = 14 * 60 // 14:00 (outside 15:00-19:00)
+        val manager = AppLimitsManager(
+            currentDateProvider = { testDate },
+            currentMinutesOfDayProvider = { nowMinutes }
+        )
+        val games = CategoryConfig(
+            id = "games",
+            name = "Spiele",
+            dailyMinutes = 30,
+            packages = setOf("com.example.game"),
+            timeWindowEnabled = true,
+            allowedStartHour = 15,
+            allowedStartMinute = 0,
+            allowedEndHour = 19,
+            allowedEndMinute = 0,
+            dailyLimitsByDay = mapOf(3 to 0, 6 to 60)
+        )
+        manager.updateRules(AppRules(categories = listOf(games)))
+
+        // 1. Outside time window on 0-minute day -> BlockedOutsideTimeWindow takes priority
+        assertTrue(manager.onPackageChanged("com.example.game", "Game") is AppInterceptionResult.BlockedOutsideTimeWindow)
+
+        // 2. Inside time window (16:00) on 0-minute day -> BlockedCategoryLimit
+        nowMinutes = 16 * 60
+        assertTrue(manager.onPackageChanged("com.example.game", "Game") is AppInterceptionResult.BlockedCategoryLimit)
+
+        // 3. Bonus minutes unblock on 0-minute day while inside window
+        assertTrue(manager.addBonusMinutes("games", 15) is AppInterceptionResult.Allowed)
+
+        // 4. Leaving time window (19:00) immediately blocks even with bonus minutes remaining
+        nowMinutes = 19 * 60
+        assertTrue(manager.onTick(isScreenInteractive = true) is AppInterceptionResult.BlockedOutsideTimeWindow)
+
+        // 5. Roll over to Saturday (60m) at 16:00 -> allowed up to 60m
+        testDate = "2026-03-14" // Saturday (ISO 6)
+        nowMinutes = 16 * 60
+        assertTrue(manager.checkMidnightReset())
+        assertEquals(60, manager.getBaseDailyLimitMinutes(games))
+        assertTrue(manager.onPackageChanged("com.example.game", "Game") is AppInterceptionResult.Allowed)
+    }
+
     private class FakeSharedPreferences : android.content.SharedPreferences {
         val map = mutableMapOf<String, Any?>()
 

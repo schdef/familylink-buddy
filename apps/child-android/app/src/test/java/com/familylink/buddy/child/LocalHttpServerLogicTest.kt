@@ -1014,4 +1014,93 @@ class LocalHttpServerLogicTest {
         assertEquals("🪙", parsed.emoji)
         assertEquals(0, parsed.newBalance)
     }
+
+    @Test
+    fun testAppRulesJsonContractPreservesDailyLimitsByDayAndTimeWindow() {
+        val incomingSetRulesPayload = """
+            {
+              "blacklistedPackages": ["com.blocked.app"],
+              "categories": [
+                {
+                  "id": "cat-games",
+                  "name": "Games",
+                  "dailyMinutes": 30,
+                  "dailyLimitMinutes": 30,
+                  "dailyLimitsByDay": {
+                    "1": 30,
+                    "2": 30,
+                    "3": 0,
+                    "4": 30,
+                    "5": 30,
+                    "6": 60,
+                    "7": 60
+                  },
+                  "packages": ["com.example.game"],
+                  "packageNames": ["com.example.game"],
+                  "perAppLimitsMinutes": {"com.example.game": 20},
+                  "timeWindowEnabled": true,
+                  "allowedStartHour": 15,
+                  "allowedStartMinute": 0,
+                  "allowedEndHour": 19,
+                  "allowedEndMinute": 30
+                }
+              ],
+              "bonusMinutes": {}
+            }
+        """.trimIndent()
+
+        // Mirrors /set_app_rules deserialization -> manager storage -> /get_app_rules serialization
+        val parsedRules = com.familylink.buddy.child.data.AppRules.fromJson(incomingSetRulesPayload)
+        assertEquals(1, parsedRules.categories.size)
+        val cat = parsedRules.categories[0]
+        assertEquals(
+            mapOf(1 to 30, 2 to 30, 3 to 0, 4 to 30, 5 to 30, 6 to 60, 7 to 60),
+            cat.dailyLimitsByDay
+        )
+        assertTrue(cat.timeWindowEnabled)
+        assertEquals(15, cat.allowedStartHour)
+        assertEquals(19, cat.allowedEndHour)
+        assertEquals(30, cat.allowedEndMinute)
+
+        val manager = AppLimitsManager(
+            currentDateProvider = { "2026-03-07" }, // Saturday (ISO 6 -> 60m)
+            currentMinutesOfDayProvider = { 16 * 60 }
+        )
+        manager.updateRules(parsedRules)
+        assertEquals(60, manager.getBaseDailyLimitMinutes(manager.getRules().categories[0]))
+
+        val emittedResponse = JSONObject().apply {
+            put("status", "success")
+            put("rules", JSONObject(manager.getRules().toJson()))
+        }
+        val returnedCat = emittedResponse
+            .getJSONObject("rules")
+            .getJSONArray("categories")
+            .getJSONObject(0)
+        val returnedByDay = returnedCat.getJSONObject("dailyLimitsByDay")
+        assertEquals(30, returnedByDay.getInt("1"))
+        assertEquals(30, returnedByDay.getInt("2"))
+        assertEquals(0, returnedByDay.getInt("3"))
+        assertEquals(30, returnedByDay.getInt("4"))
+        assertEquals(30, returnedByDay.getInt("5"))
+        assertEquals(60, returnedByDay.getInt("6"))
+        assertEquals(60, returnedByDay.getInt("7"))
+        assertTrue(returnedCat.getBoolean("timeWindowEnabled"))
+        assertEquals(15, returnedCat.getInt("allowedStartHour"))
+        assertEquals(19, returnedCat.getInt("allowedEndHour"))
+        assertEquals(30, returnedCat.getInt("allowedEndMinute"))
+
+        // Also verify /volume_report focus summary uses Saturday's 60m per-day limit + time window
+        manager.setCategoryUsageSeconds("cat-games", 10 * 60L)
+        val volumeSummary = JSONObject()
+        LocalHttpServer.appendFocusSummaryToVolumeReport(
+            volumeSummary,
+            AlarmClockConfig(isEnabled = false, hour = 7, minute = 0, activeDays = listOf(1, 2, 3, 4, 5)),
+            manager
+        )
+        assertEquals(60, volumeSummary.getInt("sharedPoolTotalMinutes"))
+        assertEquals(50, volumeSummary.getInt("sharedPoolRemainingMinutes"))
+        assertEquals("15:00 \u2013 19:30", volumeSummary.getString("sharedPoolTimeWindow"))
+        assertFalse(volumeSummary.getBoolean("sharedPoolOutsideWindow"))
+    }
 }

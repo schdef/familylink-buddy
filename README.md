@@ -5,7 +5,7 @@
 > FamilyLink Buddy gives parents real-time visibility, audio controls, silent camera checks, communication monitoring, bedtime Wi-Fi automation, category app limits, and screen controls for their children's Android tablets — **completely offline on your home Wi-Fi**, without cloud accounts, Firebase, subscriptions, or external servers.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/Version-v1.2.5-informational.svg)]()
+[![Version](https://img.shields.io/badge/Version-v1.2.6-informational.svg)]()
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen.svg)]()
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Flutter%20%7C%20Web%20PWA-blue.svg)]()
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local--First-green.svg)]()
@@ -69,7 +69,11 @@ Most third-party parental control apps upload private screenshots, camera photos
 
 ---
 
-## 🆕 What's New in v1.2.5
+## 🆕 What's New in v1.2.6
+
+* **Per-Day Time Limits for App Categories (#7):** Configure different daily screen-time limits per weekday — choose **Every day**, **Weekdays & Weekend** (e.g., Mon–Fri 30 min & Sat–Sun 60 min), or **Custom per day** (Mon–Sun, including `0` min to block a category on specific days) with full EN/DE localization, automatic midnight rollover, and seamless coexistence with allowed time windows and Time Bank bonuses.
+
+### Previous Release Highlights (v1.2.5)
 
 * **WhatsApp-Style Delivery & Read Checkmarks:** Sent (`✓`), Delivered (`✓✓` grey), and Read (`✓✓` blue) receipts across both Child Android and Parent Flutter with live SSE updates and background delivery acknowledgements (`POST /comms/messages/delivered`).
 * **Active `MessagingStyle` Chat Notifications & Foreground Chimes:** Fresh `IMPORTANCE_HIGH` channels (`family_chat_messages_v2` / `family_chat_parent_v2`) with explicit sound, vibration (`VIBRATE` permission added on Parent Android), message stacking, and in-chat foreground chimes on both devices.
@@ -253,7 +257,7 @@ familylink-buddy/
 
 ## 🚀 Installation & Setup
 
-### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.5)
+### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.6)
 Download the latest signed APKs or Web PWA bundle directly from the [GitHub Releases](../../releases) page or from the local `build/` directory:
 * **Child Tablet:** `child-app-release.apk`
 * **Parent Phone:** `parent-app-release.apk`

@@ -1705,4 +1705,706 @@ void main() {
       expect(savedJson['allowedEndHour'], 19);
     });
   });
+
+  group('Per-Day Category Limits Model & Repository Tests', () {
+    test('dailyLimitsByDay JSON round-trip, backward compatibility, and validation', () {
+      const rule = AppCategoryRule(
+        id: 'cat-games',
+        name: 'Games',
+        packageNames: ['com.example.game'],
+        dailyLimitMinutes: 30,
+        dailyLimitsByDay: {
+          1: 30,
+          2: 30,
+          3: 30,
+          4: 30,
+          5: 30,
+          6: 60,
+          7: 60,
+        },
+        timeWindowEnabled: true,
+        allowedStartHour: 14,
+        allowedStartMinute: 30,
+        allowedEndHour: 19,
+        allowedEndMinute: 0,
+      );
+
+      final json = rule.toJson();
+      expect(json['dailyLimitsByDay'], {
+        '1': 30,
+        '2': 30,
+        '3': 30,
+        '4': 30,
+        '5': 30,
+        '6': 60,
+        '7': 60,
+      });
+      expect(json['timeWindowEnabled'], isTrue);
+      expect(json['allowedStartHour'], 14);
+      expect(json['allowedStartMinute'], 30);
+
+      final restored = AppCategoryRule.fromJson(json);
+      expect(restored, equals(rule));
+      expect(restored.hashCode, equals(rule.hashCode));
+      expect(restored.dailyLimitsByDay, rule.dailyLimitsByDay);
+      expect(restored.timeWindowEnabled, isTrue);
+      expect(restored.allowedTimeWindowFormatted, '14:30 – 19:00');
+
+      // Backward compatibility when dailyLimitsByDay is omitted
+      final legacy = AppCategoryRule.fromJson({
+        'id': 'cat-legacy',
+        'name': 'Legacy',
+        'dailyLimitMinutes': 45,
+      });
+      expect(legacy.dailyLimitsByDay, isEmpty);
+      expect(legacy.hasPerDaySchedule, isFalse);
+      expect(legacy.limitForDay(1), 45);
+      expect(legacy.limitForDay(7), 45);
+
+      // Validation: accepts string & int keys 1..7, allows 0, clamps >1440, drops invalid/negative/non-finite
+      final sanitized = AppCategoryRule.fromJson({
+        'id': 'cat-sanitized',
+        'name': 'Sanitized',
+        'dailyLimitMinutes': 30,
+        'dailyLimitsByDay': {
+          '0': 20, // invalid day
+          '1': 0, // valid: 0 = blocked
+          2: 45, // int key valid
+          '3': -10, // negative ignored
+          '4': 2000, // clamped to 1440
+          '5': double.nan, // non-finite ignored
+          '6': double.infinity, // non-finite ignored
+          '8': 60, // invalid day
+          'mon': 30, // non-numeric key ignored
+          '7': '90', // numeric string value accepted
+        },
+      });
+      expect(sanitized.dailyLimitsByDay, {
+        1: 0,
+        2: 45,
+        4: 1440,
+        7: 90,
+      });
+
+      // fromJson also guards non-finite dailyLimitMinutes & perAppLimitsMinutes
+      final nonFiniteDaily = AppCategoryRule.fromJson({
+        'id': 'cat-nan',
+        'name': 'NaN Daily',
+        'dailyLimitMinutes': double.nan,
+        'perAppLimitsMinutes': {'com.example.a': double.infinity},
+      });
+      expect(nonFiniteDaily.dailyLimitMinutes, 60);
+      expect(nonFiniteDaily.perAppLimitsMinutes, isEmpty);
+
+      // toJson sanitizes dailyLimitsByDay: keeps keys 1..7, drops negative, clamps 0..1440, sorts keys
+      const dirty = AppCategoryRule(
+        id: 'cat-dirty',
+        name: 'Dirty',
+        dailyLimitMinutes: 30,
+        dailyLimitsByDay: {
+          7: 2000,
+          0: 45,
+          3: -5,
+          1: 0,
+          8: 60,
+          2: 30,
+        },
+      );
+      final dirtyJson = dirty.toJson()['dailyLimitsByDay'] as Map<String, int>;
+      expect(dirtyJson, {'1': 0, '2': 30, '7': 1440});
+      expect(dirtyJson.keys.toList(), ['1', '2', '7']);
+    });
+
+    test('limitForDay, todayDailyLimitMinutes, hasPerDaySchedule, isWeekdayWeekendSplit, maxDailyLimitMinutes', () {
+      const splitRule = AppCategoryRule(
+        id: 'cat-split',
+        name: 'Spiele',
+        dailyLimitMinutes: 30,
+        dailyLimitsByDay: {1: 30, 2: 30, 3: 30, 4: 30, 5: 30, 6: 60, 7: 60},
+      );
+      expect(splitRule.hasPerDaySchedule, isTrue);
+      expect(splitRule.isWeekdayWeekendSplit, isTrue);
+      expect(splitRule.maxDailyLimitMinutes, 60);
+      expect(splitRule.todayDailyLimitMinutes(weekday: 3), 30);
+      expect(splitRule.todayDailyLimitMinutes(weekday: 6), 60);
+
+      // Uniform map resolves to single limit -> hasPerDaySchedule is false
+      const uniformMapRule = AppCategoryRule(
+        id: 'cat-uniform',
+        name: 'Uniform',
+        dailyLimitMinutes: 60,
+        dailyLimitsByDay: {1: 30, 2: 30, 3: 30, 4: 30, 5: 30, 6: 30, 7: 30},
+      );
+      expect(uniformMapRule.hasPerDaySchedule, isFalse);
+      expect(uniformMapRule.isWeekdayWeekendSplit, isFalse);
+      expect(uniformMapRule.limitForDay(2), 30);
+
+      // Partial map differing from fallback dailyLimitMinutes -> hasPerDaySchedule is true
+      const partialRule = AppCategoryRule(
+        id: 'cat-partial',
+        name: 'Partial',
+        dailyLimitMinutes: 30,
+        dailyLimitsByDay: {6: 60},
+      );
+      expect(partialRule.hasPerDaySchedule, isTrue);
+      expect(partialRule.isWeekdayWeekendSplit, isFalse);
+      expect(partialRule.limitForDay(1), 30);
+      expect(partialRule.limitForDay(6), 60);
+      expect(partialRule.limitForDay(7), 30);
+      expect(partialRule.maxDailyLimitMinutes, 60);
+    });
+
+    test('0-minute day reports isLimitReached=true, usageProgress=1.0, and allows bonus/Time Bank override', () {
+      final today = DateTime.now().weekday;
+      final blockedToday = AppCategoryRule(
+        id: 'cat-zero',
+        name: 'Zero Today',
+        dailyLimitMinutes: 30,
+        dailyLimitsByDay: {today: 0},
+        usedMinutes: 0,
+      );
+
+      expect(blockedToday.todayDailyLimitMinutes(), 0);
+      expect(blockedToday.totalAllowedMinutes, 0);
+      expect(blockedToday.isLimitReached, isTrue);
+      expect(blockedToday.usageProgress, 1.0);
+      expect(blockedToday.dailyLimitFormatted, '0 Min.');
+      expect(blockedToday.localizedDailyLimitFormatted(const AppStringsEn()), '0 min');
+      expect(blockedToday.effectiveTotalAllowedMinutes(0), 0);
+      expect(blockedToday.effectiveIsLimitReached(0), isTrue);
+      expect(blockedToday.effectiveUsageProgress(0), 1.0);
+
+      // Global Time Bank bonus unlocks time even on a 0-minute day
+      expect(blockedToday.effectiveTotalAllowedMinutes(15), 15);
+      expect(blockedToday.effectiveIsLimitReached(15), isFalse);
+      expect(blockedToday.effectiveUsageProgress(15), 0.0);
+
+      // Category bonus unlocks time too
+      final withBonus = blockedToday.copyWith(bonusMinutes: 15);
+      expect(withBonus.totalAllowedMinutes, 15);
+      expect(withBonus.isLimitReached, isFalse);
+      expect(withBonus.usageProgress, 0.0);
+    });
+
+    test('copyWith and equality compare dailyLimitsByDay by value regardless of key order', () {
+      const a = AppCategoryRule(
+        id: 'cat-eq',
+        name: 'Eq',
+        dailyLimitMinutes: 30,
+        dailyLimitsByDay: {1: 30, 6: 60},
+      );
+      const b = AppCategoryRule(
+        id: 'cat-eq',
+        name: 'Eq',
+        dailyLimitMinutes: 30,
+        dailyLimitsByDay: {6: 60, 1: 30},
+      );
+      expect(a, equals(b));
+      expect(a.hashCode, equals(b.hashCode));
+
+      final modified = a.copyWith(dailyLimitsByDay: const {1: 30, 6: 90});
+      expect(modified, isNot(equals(a)));
+      expect(modified.dailyLimitsByDay, {1: 30, 6: 90});
+      expect(modified.toString(), contains('dailyLimitsByDay'));
+    });
+
+    test('AppLimitsRepository fetchRules, saveRules, saveCategory rollback, and SharedPreferences cache preserve dailyLimitsByDay', () async {
+      SharedPreferences.setMockInitialValues({});
+      const token = 'token-per-day';
+      Map<String, dynamic>? savedPayload;
+      var failSetRules = false;
+
+      final mockClient = MockClient((request) async {
+        if (request.url.path == '/get_app_rules') {
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'rules': {
+                'blacklistedPackages': [],
+                'categories': [
+                  {
+                    'id': 'cat-games',
+                    'name': 'Spiele',
+                    'packages': ['com.roblox.client'],
+                    'dailyMinutes': 30,
+                    'dailyLimitsByDay': {
+                      '1': 30,
+                      '2': 30,
+                      '3': 30,
+                      '4': 30,
+                      '5': 30,
+                      '6': 60,
+                      '7': 60,
+                    },
+                    'timeWindowEnabled': true,
+                    'allowedStartHour': 15,
+                    'allowedStartMinute': 0,
+                    'allowedEndHour': 19,
+                    'allowedEndMinute': 0,
+                  },
+                ],
+              },
+              'bonusMinutes': {'cat-games': 10},
+              'categoryUsageSeconds': {'cat-games': 600},
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/set_app_rules') {
+          if (failSetRules) {
+            return http.Response('Server error', 500);
+          }
+          savedPayload = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(jsonEncode({'status': 'success'}), 200);
+        }
+        return http.Response('{}', 200);
+      });
+
+      final repo = AppLimitsRepository(httpClient: mockClient);
+      final fetched = await repo.fetchRules(token, localIpAddress: '192.168.1.50');
+      expect(fetched, isTrue);
+
+      final cat = repo.state.categories.firstWhere((c) => c.id == 'cat-games');
+      expect(cat.dailyLimitsByDay, {1: 30, 2: 30, 3: 30, 4: 30, 5: 30, 6: 60, 7: 60});
+      expect(cat.timeWindowEnabled, isTrue);
+      expect(cat.bonusMinutes, 10);
+      expect(cat.usedMinutes, 10);
+
+      // Save rules back to LAN and cache
+      final saved = await repo.saveRules(token, localIpAddress: '192.168.1.50');
+      expect(saved, isTrue);
+      final sentCats = savedPayload!['categories'] as List;
+      expect(sentCats.first['dailyLimitsByDay'], {
+        '1': 30,
+        '2': 30,
+        '3': 30,
+        '4': 30,
+        '5': 30,
+        '6': 60,
+        '7': 60,
+      });
+
+      // Failing saveCategory rolls back state and cache to previous dailyLimitsByDay
+      failSetRules = true;
+      final attemptedUpdate = cat.copyWith(
+        dailyLimitsByDay: const {1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 120, 7: 120},
+      );
+      final saveCategoryOk = await repo.saveCategory(
+        token,
+        attemptedUpdate,
+        localIpAddress: '192.168.1.50',
+      );
+      expect(saveCategoryOk, isFalse);
+      final rolledBack = repo.state.categories.firstWhere((c) => c.id == 'cat-games');
+      expect(rolledBack.dailyLimitsByDay, {1: 30, 2: 30, 3: 30, 4: 30, 5: 30, 6: 60, 7: 60});
+
+      // Fresh repository loads dailyLimitsByDay from SharedPreferences cache
+      final freshRepo = AppLimitsRepository(httpClient: mockClient);
+      await freshRepo.loadCache(token);
+      final cachedCat = freshRepo.state.categories.firstWhere((c) => c.id == 'cat-games');
+      expect(cachedCat.dailyLimitsByDay, {1: 30, 2: 30, 3: 30, 4: 30, 5: 30, 6: 60, 7: 60});
+      expect(cachedCat.timeWindowEnabled, isTrue);
+    });
+  });
+
+  group('Per-Day Category Limits Widget Tests', () {
+    testWidgets('Creating a category with Weekdays & Weekend mode saves Mon-Fri 30m / Sat-Sun 60m', (tester) async {
+      final mockClient = MockClient((_) async => http.Response('{}', 200));
+      final repo = AppLimitsRepository(httpClient: mockClient);
+      repo.state = repo.state.copyWith(categories: const []);
+
+      await tester.pumpWidget(
+        buildTestScreen(appLimitsRepo: repo, localIpAddress: '192.168.1.100'),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('tab_categories')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('btn_new_category')));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('input_category_name')),
+        'Wochen-Spiele',
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to Weekdays & Weekend mode
+      await tester.tap(find.byKey(const ValueKey('schedule_mode_weekday_weekend')));
+      await tester.pumpAndSettle();
+
+      // Tap 30m for weekdays and 60m for weekend
+      final wdChip30 = find.byKey(const ValueKey('chip_weekday_limit_30'));
+      await tester.ensureVisible(wdChip30);
+      await tester.tap(wdChip30);
+      await tester.pumpAndSettle();
+
+      final weChip60 = find.byKey(const ValueKey('chip_weekend_limit_60'));
+      await tester.ensureVisible(weChip60);
+      await tester.tap(weChip60);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('btn_save_category')));
+      await tester.pumpAndSettle();
+
+      final saved = repo.state.categories.firstWhere((c) => c.name == 'Wochen-Spiele');
+      expect(saved.dailyLimitMinutes, 30);
+      expect(saved.dailyLimitsByDay, {
+        1: 30,
+        2: 30,
+        3: 30,
+        4: 30,
+        5: 30,
+        6: 60,
+        7: 60,
+      });
+
+      // Category card shows Mon-Fri / Sat-Sun summary badge
+      expect(find.byKey(ValueKey('schedule_summary_${saved.id}')), findsOneWidget);
+      expect(find.text('Mo–Fr: 30 Min. · Sa–So: 60 Min.'), findsOneWidget);
+    });
+
+    testWidgets('Editing an existing Weekdays & Weekend category pre-fills mode and preserves allowed time window', (tester) async {
+      final mockClient = MockClient((_) async => http.Response('{}', 200));
+      final repo = AppLimitsRepository(httpClient: mockClient);
+      repo.state = repo.state.copyWith(
+        categories: const [
+          AppCategoryRule(
+            id: 'cat-ww',
+            name: 'Spiele',
+            dailyLimitMinutes: 30,
+            dailyLimitsByDay: {1: 30, 2: 30, 3: 30, 4: 30, 5: 30, 6: 60, 7: 60},
+            timeWindowEnabled: true,
+            allowedStartHour: 15,
+            allowedStartMinute: 0,
+            allowedEndHour: 19,
+            allowedEndMinute: 0,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        buildTestScreen(appLimitsRepo: repo, localIpAddress: '192.168.1.100'),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('tab_categories')));
+      await tester.pumpAndSettle();
+
+      // Both time window badge and weekday/weekend summary render together harmoniously
+      expect(find.byKey(const ValueKey('badge_time_window_cat-ww')), findsOneWidget);
+      expect(find.byKey(const ValueKey('schedule_summary_cat-ww')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('btn_edit_category_cat-ww')));
+      await tester.pumpAndSettle();
+
+      // Should open directly in Weekdays & Weekend mode with 30 and 60 prefilled
+      final wdField = tester.widget<TextField>(
+        find.byKey(const ValueKey('input_weekday_limit_minutes')),
+      );
+      final weField = tester.widget<TextField>(
+        find.byKey(const ValueKey('input_weekend_limit_minutes')),
+      );
+      expect(wdField.controller?.text, '30');
+      expect(weField.controller?.text, '60');
+
+      // Update weekend to 90 via text input and save
+      await tester.enterText(
+        find.byKey(const ValueKey('input_weekend_limit_minutes')),
+        '90',
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('btn_save_category')));
+      await tester.pumpAndSettle();
+
+      final updated = repo.state.categories.firstWhere((c) => c.id == 'cat-ww');
+      expect(updated.dailyLimitsByDay, {
+        1: 30,
+        2: 30,
+        3: 30,
+        4: 30,
+        5: 30,
+        6: 90,
+        7: 90,
+      });
+      expect(updated.timeWindowEnabled, isTrue);
+      expect(updated.allowedTimeWindowFormatted, '15:00 – 19:00');
+    });
+
+    testWidgets('Creating a category in Custom per day mode supports steppers and 0-minute days', (tester) async {
+      final mockClient = MockClient((_) async => http.Response('{}', 200));
+      final repo = AppLimitsRepository(httpClient: mockClient);
+      repo.state = repo.state.copyWith(categories: const []);
+
+      await tester.pumpWidget(
+        buildTestScreen(appLimitsRepo: repo, localIpAddress: '192.168.1.100'),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('tab_categories')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('btn_new_category')));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('input_category_name')),
+        'Individuell-Plan',
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to Custom per day mode
+      await tester.tap(find.byKey(const ValueKey('schedule_mode_custom')));
+      await tester.pumpAndSettle();
+
+      // Set Monday (day 1) to 0 min
+      final day1Input = find.byKey(const ValueKey('input_day_limit_1'));
+      await tester.ensureVisible(day1Input);
+      await tester.enterText(day1Input, '0');
+      await tester.pumpAndSettle();
+
+      // Shows "Aus" badge for day 1
+      expect(find.byKey(const ValueKey('badge_day_off_1')), findsOneWidget);
+
+      // Tap +15 on Sunday (day 7): default 60 -> 75
+      final day7Plus = find.byKey(const ValueKey('btn_day_plus_7'));
+      await tester.ensureVisible(day7Plus);
+      await tester.tap(day7Plus);
+      await tester.pumpAndSettle();
+
+      // Tap -15 on Tuesday (day 2): default 60 -> 45
+      final day2Minus = find.byKey(const ValueKey('btn_day_minus_2'));
+      await tester.ensureVisible(day2Minus);
+      await tester.tap(day2Minus);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('btn_save_category')));
+      await tester.pumpAndSettle();
+
+      final saved = repo.state.categories.firstWhere((c) => c.name == 'Individuell-Plan');
+      expect(saved.dailyLimitsByDay, {
+        1: 0,
+        2: 45,
+        3: 60,
+        4: 60,
+        5: 60,
+        6: 60,
+        7: 75,
+      });
+    });
+
+    testWidgets('Category card displays blocked-today badge when today limit is 0 and custom day chips', (tester) async {
+      final mockClient = MockClient((_) async => http.Response('{}', 200));
+      final repo = AppLimitsRepository(httpClient: mockClient);
+      final today = DateTime.now().weekday;
+      final otherDay = today == 7 ? 1 : today + 1;
+      final map = {
+        for (var d = 1; d <= 7; d++) d: d == today ? 0 : (d == otherDay ? 45 : 30),
+      };
+
+      repo.state = repo.state.copyWith(
+        categories: [
+          AppCategoryRule(
+            id: 'cat-blocked-today',
+            name: 'Nur Wochenende',
+            dailyLimitMinutes: 30,
+            dailyLimitsByDay: map,
+            usedMinutes: 0,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        buildTestScreen(appLimitsRepo: repo, localIpAddress: '192.168.1.100'),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('tab_categories')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('badge_blocked_today_cat-blocked-today')),
+        findsOneWidget,
+      );
+      expect(find.text('Heute gesperrt'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('schedule_summary_cat-blocked-today')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Per-app cap warning compares against max daily pool across per-day schedule', (tester) async {
+      final mockClient = MockClient((_) async => http.Response('{}', 200));
+      final repo = AppLimitsRepository(httpClient: mockClient);
+      repo.state = repo.state.copyWith(
+        installedApps: const [
+          InstalledAppInfo(packageName: 'com.roblox.client', appName: 'Roblox'),
+        ],
+        categories: const [
+          AppCategoryRule(
+            id: 'cat-ww-cap',
+            name: 'Spiele',
+            packageNames: ['com.roblox.client'],
+            dailyLimitMinutes: 30,
+            dailyLimitsByDay: {1: 30, 2: 30, 3: 30, 4: 30, 5: 30, 6: 60, 7: 60},
+            perAppLimitsMinutes: {'com.roblox.client': 45},
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        buildTestScreen(appLimitsRepo: repo, localIpAddress: '192.168.1.100'),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('tab_categories')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('btn_edit_category_cat-ww-cap')));
+      await tester.pumpAndSettle();
+
+      // 45 <= max(30, 60) -> should NOT show warning
+      expect(find.textContaining('liegt über dem Pool'), findsNothing);
+
+      // Lower weekend limit to 40 -> now max(30, 40) = 40 < 45 -> warning appears against 40
+      await tester.enterText(
+        find.byKey(const ValueKey('input_weekend_limit_minutes')),
+        '40',
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Hinweis: App-Limit (45 Min.) liegt über dem Pool (40 Min.); effektiv max. 40 Min.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Editing a rule with uniform dailyLimitsByDay preserves resolved limit instead of dailyLimitMinutes fallback', (tester) async {
+      final mockClient = MockClient((_) async => http.Response('{}', 200));
+      final repo = AppLimitsRepository(httpClient: mockClient);
+      repo.state = repo.state.copyWith(
+        categories: const [
+          AppCategoryRule(
+            id: 'cat-uniform-30',
+            name: 'Uniform 30',
+            dailyLimitMinutes: 60,
+            dailyLimitsByDay: {1: 30, 2: 30, 3: 30, 4: 30, 5: 30, 6: 30, 7: 30},
+          ),
+          AppCategoryRule(
+            id: 'cat-uniform-0',
+            name: 'Uniform 0',
+            dailyLimitMinutes: 60,
+            dailyLimitsByDay: {1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0},
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        buildTestScreen(appLimitsRepo: repo, localIpAddress: '192.168.1.100'),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('tab_categories')));
+      await tester.pumpAndSettle();
+
+      // 1. Edit uniform 30 rule -> should open in Every day mode with 30 (not 60)
+      await tester.tap(find.byKey(const ValueKey('btn_edit_category_cat-uniform-30')));
+      await tester.pumpAndSettle();
+
+      final poolField = tester.widget<TextField>(
+        find.byKey(const ValueKey('input_pool_limit_minutes')),
+      );
+      expect(poolField.controller?.text, '30');
+
+      await tester.tap(find.byKey(const ValueKey('btn_save_category')));
+      await tester.pumpAndSettle();
+
+      final saved30 = repo.state.categories.firstWhere((c) => c.id == 'cat-uniform-30');
+      expect(saved30.dailyLimitMinutes, 30);
+      expect(saved30.dailyLimitsByDay, isEmpty);
+
+      // 2. Edit uniform 0 rule -> should open in Custom mode with all 7 days prefilled to 0
+      final editZeroBtn = find.byKey(const ValueKey('btn_edit_category_cat-uniform-0'));
+      await tester.ensureVisible(editZeroBtn);
+      await tester.tap(editZeroBtn);
+      await tester.pumpAndSettle();
+
+      for (var d = 1; d <= 7; d++) {
+        final dayField = tester.widget<TextFormField>(
+          find.byKey(ValueKey('input_day_limit_$d')),
+        );
+        expect(dayField.controller?.text, '0');
+      }
+
+      await tester.tap(find.byKey(const ValueKey('btn_save_category')));
+      await tester.pumpAndSettle();
+
+      final saved0 = repo.state.categories.firstWhere((c) => c.id == 'cat-uniform-0');
+      expect(saved0.dailyLimitMinutes, 0);
+      expect(saved0.dailyLimitsByDay, isEmpty);
+    });
+
+    testWidgets('Category editor modal renders cleanly in both light and dark themes', (tester) async {
+      final mockClient = MockClient((_) async => http.Response('{}', 200));
+
+      for (final theme in [
+        ThemeData(useMaterial3: true, brightness: Brightness.light),
+        ThemeData(useMaterial3: true, brightness: Brightness.dark),
+      ]) {
+        final repo = AppLimitsRepository(httpClient: mockClient);
+        repo.state = repo.state.copyWith(
+          categories: const [
+            AppCategoryRule(
+              id: 'cat-theme',
+              name: 'Theme Check',
+              dailyLimitMinutes: 30,
+              dailyLimitsByDay: {1: 30, 2: 30, 3: 30, 4: 30, 5: 30, 6: 60, 7: 60},
+              timeWindowEnabled: true,
+              allowedStartHour: 15,
+              allowedEndHour: 19,
+            ),
+          ],
+        );
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AppLimitsRepository>.value(value: repo),
+              ChangeNotifierProvider<VolumeRepository>.value(value: VolumeRepository()),
+            ],
+            child: MaterialApp(
+              theme: theme,
+              home: AppLimitsScreen(
+                device: testDevice,
+                localIpAddress: '192.168.1.100',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('tab_categories')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('btn_edit_category_cat-theme')));
+        await tester.pumpAndSettle();
+
+        // Switch through all 3 modes cleanly without overflow or exception
+        expect(find.byKey(const ValueKey('input_weekday_limit_minutes')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('schedule_mode_custom')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('input_day_limit_1')), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('schedule_mode_every_day')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('input_pool_limit_minutes')), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('btn_save_category')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+    });
+  });
 }

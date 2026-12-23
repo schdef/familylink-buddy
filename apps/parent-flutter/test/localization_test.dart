@@ -53,6 +53,25 @@ void main() {
       expect(en.nextAlarmAt('07:00'), 'Next alarm: 07:00');
       expect(en.connectionFailedHint('192.168.1.1', 8085), contains('Not Guest Wi-Fi'));
       expect(en.deviceNotFoundOnLan('123456'), contains('was not found on the local Wi-Fi'));
+      expect(en.scheduleModeLabel, 'Daily schedule');
+      expect(en.scheduleModeEveryDay, 'Every day');
+      expect(en.scheduleModeWeekdayWeekend, 'Weekdays & Weekend');
+      expect(en.scheduleModeCustom, 'Custom per day');
+      expect(en.weekdaysRangeLabel, 'Mon–Fri (Weekdays)');
+      expect(en.weekendRangeLabel, 'Sat–Sun (Weekend)');
+      expect(en.enterMinutesRangeZeroValidator, 'Enter 0 to 1440 minutes');
+      expect(en.blockedDayZeroHint, contains('0 min'));
+      expect(en.dayOffBadge, 'Off');
+      expect(en.blockedTodayBadge, 'Blocked today');
+      expect(
+        en.categoryScheduleWeekdayWeekendSummary(30, 60),
+        'Mon–Fri: 30 min · Sat–Sun: 60 min',
+      );
+      expect(en.dayFullName(1), 'Monday');
+      expect(en.dayFullName(7), 'Sunday');
+      expect(en.dayShortName(1), 'Mo');
+      expect(en.categoryScheduleCustomDayChip(1, 0), 'Mo Off');
+      expect(en.categoryScheduleCustomDayChip(6, 60), 'Sa 60m');
 
       final de = AppStrings.getStrings('de');
       expect(de, isA<AppStringsDe>());
@@ -92,6 +111,25 @@ void main() {
       expect(de.nextAlarmAt('07:00'), 'Nächster Wecker: 07:00');
       expect(de.connectionFailedHint('192.168.1.1', 8085), contains('Kein Gast-WLAN'));
       expect(de.deviceNotFoundOnLan('123456'), contains('im lokalen WLAN nicht gefunden'));
+      expect(de.scheduleModeLabel, 'Tagesplan');
+      expect(de.scheduleModeEveryDay, 'Jeden Tag');
+      expect(de.scheduleModeWeekdayWeekend, 'Mo–Fr & Sa–So');
+      expect(de.scheduleModeCustom, 'Individuell');
+      expect(de.weekdaysRangeLabel, 'Mo–Fr (Wochentage)');
+      expect(de.weekendRangeLabel, 'Sa–So (Wochenende)');
+      expect(de.enterMinutesRangeZeroValidator, '0 bis 1440 Min. eingeben');
+      expect(de.blockedDayZeroHint, contains('0 Min.'));
+      expect(de.dayOffBadge, 'Aus');
+      expect(de.blockedTodayBadge, 'Heute gesperrt');
+      expect(
+        de.categoryScheduleWeekdayWeekendSummary(30, 60),
+        'Mo–Fr: 30 Min. · Sa–So: 60 Min.',
+      );
+      expect(de.dayFullName(1), 'Montag');
+      expect(de.dayFullName(7), 'Sonntag');
+      expect(de.dayShortName(1), 'Mo');
+      expect(de.categoryScheduleCustomDayChip(1, 0), 'Mo Aus');
+      expect(de.categoryScheduleCustomDayChip(6, 60), 'Sa 60m');
     });
 
     test('Unknown language codes fall back to German by default; English codes resolve to English', () {
@@ -728,6 +766,22 @@ void main() {
         s.showAllApps,
         s.showFewerApps,
         s.minuteChipLabel(30),
+        s.scheduleModeLabel,
+        s.scheduleModeEveryDay,
+        s.scheduleModeWeekdayWeekend,
+        s.scheduleModeCustom,
+        s.weekdaysRangeLabel,
+        s.weekendRangeLabel,
+        s.enterMinutesRangeZeroValidator,
+        s.blockedDayZeroHint,
+        s.dayOffBadge,
+        s.blockedTodayBadge,
+        s.categoryScheduleWeekdayWeekendSummary(30, 60),
+        s.dayFullName(1),
+        s.dayFullName(7),
+        s.dayShortName(1),
+        s.categoryScheduleCustomDayChip(1, 0),
+        s.categoryScheduleCustomDayChip(6, 60),
         s.bedtimeTitle,
         s.scheduleSaved,
         s.scheduleSaveFailed,

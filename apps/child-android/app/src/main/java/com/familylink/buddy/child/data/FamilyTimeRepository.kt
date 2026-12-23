@@ -540,7 +540,7 @@ class FamilyTimeRepository(private val context: Context) {
                 return fallbackData
             }
 
-            val baseLimit = rules.categories.sumOf { it.dailyMinutes }
+            val baseLimit = rules.categories.sumOf { appLimitsManager.getBaseDailyLimitMinutes(it) }
             val effectiveLimit = rules.categories.sumOf { appLimitsManager.getEffectiveCategoryLimitMinutes(it) }
             val totalRemaining = rules.categories.sumOf { cat ->
                 val catEff = appLimitsManager.getEffectiveCategoryLimitMinutes(cat)

@@ -528,7 +528,7 @@ class MainActivity : ComponentActivity() {
 
                                 if (activeRules.categories.isNotEmpty()) {
                                     activeRules.categories.forEach { category ->
-                                        val baseMin = category.dailyMinutes
+                                        val baseMin = limitsManager.getBaseDailyLimitMinutes(category)
                                         val effectiveMin = limitsManager.getEffectiveCategoryLimitMinutes(category)
                                         val deltaMin = effectiveMin - baseMin
                                         val catUsedMin = (limitsManager.getCategoryUsageSeconds(category.id) / 60L).toInt()
@@ -594,7 +594,7 @@ class MainActivity : ComponentActivity() {
                                 val todayDelta = timeBankState.effectiveTodayDelta(todayStr)
                                 if (timeBankState.shouldShowToChild) {
                                     val baseForFormula = if (activeRules.categories.isNotEmpty()) {
-                                        activeRules.categories.sumOf { it.dailyMinutes }
+                                        activeRules.categories.sumOf { limitsManager.getBaseDailyLimitMinutes(it) }
                                     } else {
                                         familyData.baseLimitMinutes
                                     }

@@ -15,8 +15,16 @@ data class CategoryConfig(
     val allowedStartHour: Int = DEFAULT_ALLOWED_START_HOUR,
     val allowedStartMinute: Int = DEFAULT_ALLOWED_START_MINUTE,
     val allowedEndHour: Int = DEFAULT_ALLOWED_END_HOUR,
-    val allowedEndMinute: Int = DEFAULT_ALLOWED_END_MINUTE
+    val allowedEndMinute: Int = DEFAULT_ALLOWED_END_MINUTE,
+    val dailyLimitsByDay: Map<Int, Int> = emptyMap()
 ) {
+    /**
+     * Resolves the base daily limit (in minutes) for the given ISO-8601 weekday
+     * (`1` = Monday .. `7` = Sunday), falling back to [dailyMinutes] when no
+     * per-day override is configured.
+     */
+    fun limitMinutesForDay(isoDayOfWeek: Int): Int =
+        (dailyLimitsByDay[isoDayOfWeek] ?: dailyMinutes).coerceIn(0, MAX_DAILY_MINUTES)
     /**
      * Formats the configured allowed daily window as `"HH:mm – HH:mm"`.
      */
@@ -60,7 +68,11 @@ data class CategoryConfig(
         "allowedStartHour" to allowedStartHour.coerceIn(0, 23),
         "allowedStartMinute" to allowedStartMinute.coerceIn(0, 59),
         "allowedEndHour" to allowedEndHour.coerceIn(0, 23),
-        "allowedEndMinute" to allowedEndMinute.coerceIn(0, 59)
+        "allowedEndMinute" to allowedEndMinute.coerceIn(0, 59),
+        "dailyLimitsByDay" to sanitizeDailyLimitsByDay(dailyLimitsByDay)
+            .toSortedMap()
+            .map { (day, min) -> day.toString() to min }
+            .toMap()
     )
 
     fun toJsonObject(): JSONObject = JSONObject().apply {
@@ -86,20 +98,59 @@ data class CategoryConfig(
         put("allowedStartMinute", allowedStartMinute.coerceIn(0, 59))
         put("allowedEndHour", allowedEndHour.coerceIn(0, 23))
         put("allowedEndMinute", allowedEndMinute.coerceIn(0, 59))
+        val dailyByDayObj = JSONObject()
+        sanitizeDailyLimitsByDay(dailyLimitsByDay)
+            .toSortedMap()
+            .forEach { (day, min) -> dailyByDayObj.put(day.toString(), min) }
+        put("dailyLimitsByDay", dailyByDayObj)
     }
 
     companion object {
+        const val MAX_DAILY_MINUTES = 1440
         const val DEFAULT_ALLOWED_START_HOUR = 15
         const val DEFAULT_ALLOWED_START_MINUTE = 0
         const val DEFAULT_ALLOWED_END_HOUR = 19
         const val DEFAULT_ALLOWED_END_MINUTE = 0
 
+        fun sanitizeDailyLimitsByDay(raw: Map<Int, Int>): Map<Int, Int> {
+            val result = mutableMapOf<Int, Int>()
+            raw.forEach { (day, min) ->
+                if (day in 1..7 && min >= 0) {
+                    result[day] = min.coerceAtMost(MAX_DAILY_MINUTES)
+                }
+            }
+            return result
+        }
+
+        private fun parseNonNegativeDailyMinutes(value: Any?): Int? {
+            if (value == null || value === JSONObject.NULL) return null
+            return when (value) {
+                is Double -> if (value.isFinite() && value >= 0.0) {
+                    if (value >= MAX_DAILY_MINUTES) MAX_DAILY_MINUTES else value.toInt()
+                } else {
+                    null
+                }
+                is Float -> if (value.isFinite() && value >= 0f) {
+                    if (value >= MAX_DAILY_MINUTES) MAX_DAILY_MINUTES else value.toInt()
+                } else {
+                    null
+                }
+                is Long -> if (value >= 0L) value.coerceAtMost(MAX_DAILY_MINUTES.toLong()).toInt() else null
+                is Number -> value.toInt().takeIf { it >= 0 }?.coerceAtMost(MAX_DAILY_MINUTES)
+                is String -> value.trim().toLongOrNull()
+                    ?.takeIf { it >= 0L }
+                    ?.coerceAtMost(MAX_DAILY_MINUTES.toLong())
+                    ?.toInt()
+                else -> null
+            }
+        }
+
         fun fromMap(map: Map<String, Any?>): CategoryConfig {
             val id = (map["id"] as? String) ?: ""
             val name = (map["name"] as? String) ?: id
-            val dailyMinutes = (map["dailyMinutes"] as? Number)?.toInt()
+            val dailyMinutes = ((map["dailyMinutes"] as? Number)?.toInt()
                 ?: (map["dailyLimitMinutes"] as? Number)?.toInt()
-                ?: 0
+                ?: 0).coerceAtLeast(0)
             val rawPkgs = (map["packages"] as? List<*>) ?: emptyList<Any>()
             val rawPkgNames = (map["packageNames"] as? List<*>) ?: emptyList<Any>()
             val packages = (rawPkgs + rawPkgNames)
@@ -143,6 +194,17 @@ data class CategoryConfig(
                 0,
                 59
             )
+            val rawDailyByDay = (map["dailyLimitsByDay"] as? Map<*, *>) ?: emptyMap<Any, Any>()
+            val dailyLimitsByDay = mutableMapOf<Int, Int>()
+            rawDailyByDay.forEach { (k, v) ->
+                val day = k?.toString()?.trim()?.toIntOrNull() ?: return@forEach
+                if (day in 1..7) {
+                    val min = parseNonNegativeDailyMinutes(v)
+                    if (min != null) {
+                        dailyLimitsByDay[day] = min
+                    }
+                }
+            }
             return CategoryConfig(
                 id = id,
                 name = name,
@@ -154,18 +216,19 @@ data class CategoryConfig(
                 allowedStartHour = allowedStartHour,
                 allowedStartMinute = allowedStartMinute,
                 allowedEndHour = allowedEndHour,
-                allowedEndMinute = allowedEndMinute
+                allowedEndMinute = allowedEndMinute,
+                dailyLimitsByDay = dailyLimitsByDay
             )
         }
 
         fun fromJsonObject(json: JSONObject): CategoryConfig {
             val id = json.optString("id", "")
             val name = json.optString("name", id)
-            val dailyMinutes = if (json.has("dailyLimitMinutes")) {
+            val dailyMinutes = (if (json.has("dailyLimitMinutes") && !json.isNull("dailyLimitMinutes")) {
                 json.optInt("dailyLimitMinutes", 0)
             } else {
                 json.optInt("dailyMinutes", 0)
-            }
+            }).coerceAtLeast(0)
             val icon = when {
                 json.has("icon") && !json.isNull("icon") -> json.optString("icon").takeIf { it.isNotBlank() }
                 json.has("iconName") && !json.isNull("iconName") -> json.optString("iconName").takeIf { it.isNotBlank() }
@@ -205,6 +268,21 @@ data class CategoryConfig(
             val allowedStartMinute = optClampedInt(json, "allowedStartMinute", DEFAULT_ALLOWED_START_MINUTE, 0, 59)
             val allowedEndHour = optClampedInt(json, "allowedEndHour", DEFAULT_ALLOWED_END_HOUR, 0, 23)
             val allowedEndMinute = optClampedInt(json, "allowedEndMinute", DEFAULT_ALLOWED_END_MINUTE, 0, 59)
+            val dailyLimitsByDay = mutableMapOf<Int, Int>()
+            val dailyByDayObj = json.optJSONObject("dailyLimitsByDay")
+            if (dailyByDayObj != null) {
+                val keys = dailyByDayObj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val day = key.trim().toIntOrNull() ?: continue
+                    if (day in 1..7) {
+                        val min = parseNonNegativeDailyMinutes(dailyByDayObj.opt(key))
+                        if (min != null) {
+                            dailyLimitsByDay[day] = min
+                        }
+                    }
+                }
+            }
             return CategoryConfig(
                 id = id,
                 name = name,
@@ -216,7 +294,8 @@ data class CategoryConfig(
                 allowedStartHour = allowedStartHour,
                 allowedStartMinute = allowedStartMinute,
                 allowedEndHour = allowedEndHour,
-                allowedEndMinute = allowedEndMinute
+                allowedEndMinute = allowedEndMinute,
+                dailyLimitsByDay = dailyLimitsByDay
             )
         }
 

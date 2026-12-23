@@ -433,6 +433,48 @@ abstract class AppStrings {
   String get allowedTimeWindowInvalidEqual;
   String get outsideAllowedWindowBadge;
   String allowedWindowBadge(String window);
+  String get scheduleModeLabel;
+  String get scheduleModeEveryDay;
+  String get scheduleModeWeekdayWeekend;
+  String get scheduleModeCustom;
+  String get weekdaysRangeLabel;
+  String get weekendRangeLabel;
+  String get enterMinutesRangeZeroValidator;
+  String get blockedDayZeroHint;
+  String get dayOffBadge;
+  String get blockedTodayBadge;
+  String categoryScheduleWeekdayWeekendSummary(
+    int weekdayMinutes,
+    int weekendMinutes,
+  );
+  String dayFullName(int isoWeekday);
+
+  String dayShortName(int isoWeekday) {
+    switch (isoWeekday) {
+      case 1:
+        return dayMo;
+      case 2:
+        return dayDi;
+      case 3:
+        return dayMi;
+      case 4:
+        return dayDo;
+      case 5:
+        return dayFr;
+      case 6:
+        return daySa;
+      case 7:
+        return daySo;
+      default:
+        return '$isoWeekday';
+    }
+  }
+
+  String categoryScheduleCustomDayChip(int isoWeekday, int minutes) {
+    final short = dayShortName(isoWeekday);
+    if (minutes <= 0) return '$short $dayOffBadge';
+    return '$short ${minutes}m';
+  }
 
   // ===========================================================================
   // 7. BEDTIME SCHEDULE SCREEN
@@ -1363,6 +1405,54 @@ class AppStringsEn extends AppStrings {
   }
   @override
   String minuteChipLabel(int minutes) => '$minutes min';
+  @override
+  String get scheduleModeLabel => 'Daily schedule';
+  @override
+  String get scheduleModeEveryDay => 'Every day';
+  @override
+  String get scheduleModeWeekdayWeekend => 'Weekdays & Weekend';
+  @override
+  String get scheduleModeCustom => 'Custom per day';
+  @override
+  String get weekdaysRangeLabel => 'Mon–Fri (Weekdays)';
+  @override
+  String get weekendRangeLabel => 'Sat–Sun (Weekend)';
+  @override
+  String get enterMinutesRangeZeroValidator => 'Enter 0 to 1440 minutes';
+  @override
+  String get blockedDayZeroHint =>
+      '0 min = blocked all day (bonus time can still be added)';
+  @override
+  String get dayOffBadge => 'Off';
+  @override
+  String get blockedTodayBadge => 'Blocked today';
+  @override
+  String categoryScheduleWeekdayWeekendSummary(
+    int weekdayMinutes,
+    int weekendMinutes,
+  ) =>
+      'Mon–Fri: ${minuteChipLabel(weekdayMinutes)} · Sat–Sun: ${minuteChipLabel(weekendMinutes)}';
+  @override
+  String dayFullName(int isoWeekday) {
+    switch (isoWeekday) {
+      case 1:
+        return 'Monday';
+      case 2:
+        return 'Tuesday';
+      case 3:
+        return 'Wednesday';
+      case 4:
+        return 'Thursday';
+      case 5:
+        return 'Friday';
+      case 6:
+        return 'Saturday';
+      case 7:
+        return 'Sunday';
+      default:
+        return '$isoWeekday';
+    }
+  }
 
   // 7. Bedtime Schedule Screen
   @override
@@ -2513,6 +2603,54 @@ class AppStringsDe extends AppStrings {
   }
   @override
   String minuteChipLabel(int minutes) => '$minutes Min.';
+  @override
+  String get scheduleModeLabel => 'Tagesplan';
+  @override
+  String get scheduleModeEveryDay => 'Jeden Tag';
+  @override
+  String get scheduleModeWeekdayWeekend => 'Mo–Fr & Sa–So';
+  @override
+  String get scheduleModeCustom => 'Individuell';
+  @override
+  String get weekdaysRangeLabel => 'Mo–Fr (Wochentage)';
+  @override
+  String get weekendRangeLabel => 'Sa–So (Wochenende)';
+  @override
+  String get enterMinutesRangeZeroValidator => '0 bis 1440 Min. eingeben';
+  @override
+  String get blockedDayZeroHint =>
+      '0 Min. = ganzen Tag gesperrt (Bonuszeit weiterhin möglich)';
+  @override
+  String get dayOffBadge => 'Aus';
+  @override
+  String get blockedTodayBadge => 'Heute gesperrt';
+  @override
+  String categoryScheduleWeekdayWeekendSummary(
+    int weekdayMinutes,
+    int weekendMinutes,
+  ) =>
+      'Mo–Fr: ${minuteChipLabel(weekdayMinutes)} · Sa–So: ${minuteChipLabel(weekendMinutes)}';
+  @override
+  String dayFullName(int isoWeekday) {
+    switch (isoWeekday) {
+      case 1:
+        return 'Montag';
+      case 2:
+        return 'Dienstag';
+      case 3:
+        return 'Mittwoch';
+      case 4:
+        return 'Donnerstag';
+      case 5:
+        return 'Freitag';
+      case 6:
+        return 'Samstag';
+      case 7:
+        return 'Sonntag';
+      default:
+        return '$isoWeekday';
+    }
+  }
 
   // 7. Bedtime Schedule Screen
   @override

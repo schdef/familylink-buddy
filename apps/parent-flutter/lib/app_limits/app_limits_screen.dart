@@ -922,12 +922,15 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
     AppCategoryRule category,
   ) {
     final strings = context.strings;
+    final colorScheme = Theme.of(context).colorScheme;
     final state = repo.state;
     final globalDelta = state.globalTimeBankDeltaMinutes;
+    final todayLimit = category.todayDailyLimitMinutes();
     final totalAllowed = category.effectiveTotalAllowedMinutes(globalDelta);
     final remaining = category.effectiveRemainingMinutes(globalDelta);
     final progress = category.effectiveUsageProgress(globalDelta);
     final isDepleted = category.effectiveIsLimitReached(globalDelta);
+    final isBlockedToday = todayLimit == 0 && totalAllowed == 0;
 
     // Determine progress color
     Color progressColor = const Color(0xFF8B5CF6);
@@ -1170,12 +1173,32 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
                   runSpacing: 4,
                   children: [
                     Text(
-                      '${strings.sharedDailyPool}: ${strings.minuteChipLabel(category.dailyLimitMinutes)}',
+                      '${strings.sharedDailyPool}: ${strings.minuteChipLabel(todayLimit)}',
                       style: const TextStyle(
                         color: Color(0xFF94A3B8),
                         fontSize: 13,
                       ),
                     ),
+                    if (isBlockedToday)
+                      Container(
+                        key: ValueKey('badge_blocked_today_${category.id}'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colorScheme.errorContainer,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          strings.blockedTodayBadge,
+                          style: TextStyle(
+                            color: colorScheme.onErrorContainer,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
                     if (category.bonusMinutes != 0)
                       Container(
                         key: ValueKey('badge_bonus_${category.id}'),
@@ -1240,6 +1263,11 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
               ),
             ],
           ),
+
+          if (category.hasPerDaySchedule) ...[
+            const SizedBox(height: 8),
+            _buildCategoryScheduleSummary(context, category),
+          ],
 
           const SizedBox(height: 8),
 
@@ -1367,15 +1395,108 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
     );
   }
 
+  Widget _buildCategoryScheduleSummary(
+    BuildContext context,
+    AppCategoryRule category,
+  ) {
+    final strings = context.strings;
+    final colorScheme = Theme.of(context).colorScheme;
+
+    if (category.isWeekdayWeekendSplit) {
+      return Container(
+        key: ValueKey('schedule_summary_${category.id}'),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: colorScheme.secondaryContainer,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: colorScheme.outlineVariant.withValues(alpha: 0.5),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.calendar_today_rounded,
+              size: 13,
+              color: colorScheme.onSecondaryContainer,
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                strings.categoryScheduleWeekdayWeekendSummary(
+                  category.limitForDay(1),
+                  category.limitForDay(6),
+                ),
+                style: TextStyle(
+                  color: colorScheme.onSecondaryContainer,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final todayWeekday = DateTime.now().weekday;
+    return Wrap(
+      key: ValueKey('schedule_summary_${category.id}'),
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (var day = 1; day <= 7; day++)
+          Builder(
+            builder: (context) {
+              final mins = category.limitForDay(day);
+              final isToday = day == todayWeekday;
+              final isOff = mins == 0;
+              final bgColor = isOff
+                  ? colorScheme.errorContainer
+                  : (isToday
+                      ? colorScheme.primaryContainer
+                      : colorScheme.surfaceContainerHighest);
+              final fgColor = isOff
+                  ? colorScheme.onErrorContainer
+                  : (isToday
+                      ? colorScheme.onPrimaryContainer
+                      : colorScheme.onSurfaceVariant);
+
+              return Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: bgColor,
+                  borderRadius: BorderRadius.circular(6),
+                  border: isToday
+                      ? Border.all(color: colorScheme.primary, width: 1)
+                      : null,
+                ),
+                child: Text(
+                  strings.categoryScheduleCustomDayChip(day, mins),
+                  style: TextStyle(
+                    color: fgColor,
+                    fontSize: 10.5,
+                    fontWeight: isToday ? FontWeight.bold : FontWeight.w600,
+                  ),
+                ),
+              );
+            },
+          ),
+      ],
+    );
+  }
+
   void _showCategoryEditor(
     BuildContext context,
     AppLimitsRepository repo, {
     AppCategoryRule? existing,
   }) {
+    final colorScheme = Theme.of(context).colorScheme;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF1E293B),
+      backgroundColor: colorScheme.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -2170,6 +2291,8 @@ class _SearchableAppChecklistModalState
 // ==========================================
 // CATEGORY EDITOR MODAL (BOTTOM SHEET)
 // ==========================================
+enum _CategoryScheduleMode { everyDay, weekdayWeekend, custom }
+
 class _CategoryEditorModal extends StatefulWidget {
   final AppCategoryRule? existing;
   final List<InstalledAppInfo> installedApps;
@@ -2188,7 +2311,19 @@ class _CategoryEditorModal extends StatefulWidget {
 class _CategoryEditorModalState extends State<_CategoryEditorModal> {
   late TextEditingController _nameCtrl;
   late TextEditingController _poolLimitCtrl;
+  late TextEditingController _weekdayLimitCtrl;
+  late TextEditingController _weekendLimitCtrl;
+  late Map<int, TextEditingController> _dayLimitCtrls;
+
+  late _CategoryScheduleMode _scheduleMode;
   late int _limitMinutes;
+  late int _weekdayLimitMinutes;
+  late int _weekendLimitMinutes;
+  late Map<int, int> _customDayLimits;
+
+  bool _hasCustomizedWeekdayWeekend = false;
+  bool _hasCustomizedPerDay = false;
+
   late Set<String> _selectedPackages;
   late Map<String, int> _perAppLimits;
   late bool _timeWindowEnabled;
@@ -2197,36 +2332,202 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
   late int _allowedEndHour;
   late int _allowedEndMinute;
   final TextEditingController _searchCtrl = TextEditingController();
+
   String? _poolLimitError;
+  String? _weekdayLimitError;
+  String? _weekendLimitError;
+  final Map<int, String?> _dayLimitErrors = {};
   String? _timeWindowError;
 
   static const List<int> _quickMinuteOptions = [15, 30, 45, 60, 90, 120, 180];
+  static const List<int> _weekdayQuickMinuteOptions = [
+    0,
+    15,
+    30,
+    45,
+    60,
+    90,
+    120,
+  ];
+  static const List<int> _weekendQuickMinuteOptions = [
+    0,
+    15,
+    30,
+    45,
+    60,
+    90,
+    120,
+    180,
+  ];
   static const List<int> _perAppCapOptions = [5, 10, 15, 20, 30, 45, 60];
   static const int _customCapSentinel = -1;
 
   @override
   void initState() {
     super.initState();
-    _nameCtrl = TextEditingController(text: widget.existing?.name ?? '');
-    _limitMinutes = widget.existing?.dailyLimitMinutes ?? 60;
+    final existing = widget.existing;
+    _nameCtrl = TextEditingController(text: existing?.name ?? '');
+
+    if (existing == null) {
+      _scheduleMode = _CategoryScheduleMode.everyDay;
+      _limitMinutes = 60;
+      _weekdayLimitMinutes = 60;
+      _weekendLimitMinutes = 60;
+      _customDayLimits = {for (var d = 1; d <= 7; d++) d: 60};
+    } else if (!existing.hasPerDaySchedule) {
+      final uniformLimit = existing.limitForDay(1);
+      if (uniformLimit == 0) {
+        _scheduleMode = _CategoryScheduleMode.custom;
+        _limitMinutes = 60;
+        _weekdayLimitMinutes = 0;
+        _weekendLimitMinutes = 0;
+        _customDayLimits = {for (var d = 1; d <= 7; d++) d: 0};
+        _hasCustomizedPerDay = true;
+      } else {
+        _scheduleMode = _CategoryScheduleMode.everyDay;
+        _limitMinutes = uniformLimit.clamp(1, 1440);
+        _weekdayLimitMinutes = _limitMinutes;
+        _weekendLimitMinutes = _limitMinutes;
+        _customDayLimits = {for (var d = 1; d <= 7; d++) d: _limitMinutes};
+      }
+    } else if (existing.isWeekdayWeekendSplit) {
+      _scheduleMode = _CategoryScheduleMode.weekdayWeekend;
+      _weekdayLimitMinutes = existing.limitForDay(1);
+      _weekendLimitMinutes = existing.limitForDay(6);
+      _limitMinutes = _weekdayLimitMinutes.clamp(1, 1440);
+      _customDayLimits = {
+        for (var d = 1; d <= 7; d++) d: existing.limitForDay(d),
+      };
+      _hasCustomizedWeekdayWeekend = true;
+      _hasCustomizedPerDay = true;
+    } else {
+      _scheduleMode = _CategoryScheduleMode.custom;
+      _customDayLimits = {
+        for (var d = 1; d <= 7; d++) d: existing.limitForDay(d),
+      };
+      _weekdayLimitMinutes = existing.limitForDay(1);
+      _weekendLimitMinutes = existing.limitForDay(6);
+      _limitMinutes = existing.limitForDay(1).clamp(1, 1440);
+      _hasCustomizedWeekdayWeekend = true;
+      _hasCustomizedPerDay = true;
+    }
+
     _poolLimitCtrl = TextEditingController(text: '$_limitMinutes');
-    _selectedPackages = Set.from(widget.existing?.packageNames ?? []);
+    _weekdayLimitCtrl = TextEditingController(text: '$_weekdayLimitMinutes');
+    _weekendLimitCtrl = TextEditingController(text: '$_weekendLimitMinutes');
+    _dayLimitCtrls = {
+      for (var d = 1; d <= 7; d++)
+        d: TextEditingController(text: '${_customDayLimits[d] ?? 60}'),
+    };
+
+    _selectedPackages = Set.from(existing?.packageNames ?? []);
     _perAppLimits = Map<String, int>.from(
-      widget.existing?.perAppLimitsMinutes ?? const {},
+      existing?.perAppLimitsMinutes ?? const {},
     );
-    _timeWindowEnabled = widget.existing?.timeWindowEnabled ?? false;
-    _allowedStartHour = widget.existing?.allowedStartHour ?? 15;
-    _allowedStartMinute = widget.existing?.allowedStartMinute ?? 0;
-    _allowedEndHour = widget.existing?.allowedEndHour ?? 19;
-    _allowedEndMinute = widget.existing?.allowedEndMinute ?? 0;
+    _timeWindowEnabled = existing?.timeWindowEnabled ?? false;
+    _allowedStartHour = existing?.allowedStartHour ?? 15;
+    _allowedStartMinute = existing?.allowedStartMinute ?? 0;
+    _allowedEndHour = existing?.allowedEndHour ?? 19;
+    _allowedEndMinute = existing?.allowedEndMinute ?? 0;
   }
 
   @override
   void dispose() {
     _nameCtrl.dispose();
     _poolLimitCtrl.dispose();
+    _weekdayLimitCtrl.dispose();
+    _weekendLimitCtrl.dispose();
+    for (final ctrl in _dayLimitCtrls.values) {
+      ctrl.dispose();
+    }
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  int get _currentMaxPoolLimitMinutes {
+    switch (_scheduleMode) {
+      case _CategoryScheduleMode.everyDay:
+        return _limitMinutes;
+      case _CategoryScheduleMode.weekdayWeekend:
+        return _weekdayLimitMinutes > _weekendLimitMinutes
+            ? _weekdayLimitMinutes
+            : _weekendLimitMinutes;
+      case _CategoryScheduleMode.custom:
+        var maxVal = 0;
+        for (final v in _customDayLimits.values) {
+          if (v > maxVal) maxVal = v;
+        }
+        return maxVal;
+    }
+  }
+
+  void _switchScheduleMode(_CategoryScheduleMode nextMode) {
+    if (nextMode == _scheduleMode) return;
+    setState(() {
+      if (_scheduleMode == _CategoryScheduleMode.everyDay) {
+        if (nextMode == _CategoryScheduleMode.weekdayWeekend &&
+            !_hasCustomizedWeekdayWeekend) {
+          _weekdayLimitMinutes = _limitMinutes;
+          _weekendLimitMinutes = _limitMinutes;
+          _weekdayLimitCtrl.text = '$_weekdayLimitMinutes';
+          _weekendLimitCtrl.text = '$_weekendLimitMinutes';
+          _weekdayLimitError = null;
+          _weekendLimitError = null;
+        } else if (nextMode == _CategoryScheduleMode.custom &&
+            !_hasCustomizedPerDay) {
+          for (var d = 1; d <= 7; d++) {
+            _customDayLimits[d] = _limitMinutes;
+            _dayLimitCtrls[d]!.text = '$_limitMinutes';
+            _dayLimitErrors.remove(d);
+          }
+        }
+      } else if (_scheduleMode == _CategoryScheduleMode.weekdayWeekend) {
+        if (nextMode == _CategoryScheduleMode.custom) {
+          for (var d = 1; d <= 5; d++) {
+            _customDayLimits[d] = _weekdayLimitMinutes;
+            _dayLimitCtrls[d]!.text = '$_weekdayLimitMinutes';
+            _dayLimitErrors.remove(d);
+          }
+          for (var d = 6; d <= 7; d++) {
+            _customDayLimits[d] = _weekendLimitMinutes;
+            _dayLimitCtrls[d]!.text = '$_weekendLimitMinutes';
+            _dayLimitErrors.remove(d);
+          }
+          _hasCustomizedPerDay = true;
+        } else if (nextMode == _CategoryScheduleMode.everyDay) {
+          _limitMinutes = _weekdayLimitMinutes.clamp(1, 1440);
+          _poolLimitCtrl.text = '$_limitMinutes';
+          _poolLimitError = null;
+        }
+      } else if (_scheduleMode == _CategoryScheduleMode.custom) {
+        if (nextMode == _CategoryScheduleMode.weekdayWeekend) {
+          _weekdayLimitMinutes = _customDayLimits[1] ?? _limitMinutes;
+          _weekendLimitMinutes = _customDayLimits[6] ?? _limitMinutes;
+          _weekdayLimitCtrl.text = '$_weekdayLimitMinutes';
+          _weekendLimitCtrl.text = '$_weekendLimitMinutes';
+          _weekdayLimitError = null;
+          _weekendLimitError = null;
+          _hasCustomizedWeekdayWeekend = true;
+        } else if (nextMode == _CategoryScheduleMode.everyDay) {
+          _limitMinutes = (_customDayLimits[1] ?? _limitMinutes).clamp(1, 1440);
+          _poolLimitCtrl.text = '$_limitMinutes';
+          _poolLimitError = null;
+        }
+      }
+
+      _scheduleMode = nextMode;
+    });
+  }
+
+  void _stepCustomDay(int day, int delta) {
+    final current = _customDayLimits[day] ?? 0;
+    final next = (current + delta).clamp(0, 1440);
+    setState(() {
+      _customDayLimits[day] = next;
+      _dayLimitCtrls[day]!.text = '$next';
+      _dayLimitErrors.remove(day);
+      _hasCustomizedPerDay = true;
+    });
   }
 
   Future<void> _promptCustomPerAppCap(String packageName, String appName) async {
@@ -2254,6 +2555,8 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
 
   Future<void> _pickWindowTime({required bool isStart}) async {
     final strings = context.strings;
+    final baseTheme = Theme.of(context);
+    final colorScheme = baseTheme.colorScheme;
     final initialHour = isStart ? _allowedStartHour : _allowedEndHour;
     final initialMinute = isStart ? _allowedStartMinute : _allowedEndMinute;
 
@@ -2265,21 +2568,16 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
       confirmText: strings.apply,
       builder: (context, child) {
         return Theme(
-          data: ThemeData.dark().copyWith(
-            colorScheme: const ColorScheme.dark(
-              primary: Color(0xFF8B5CF6),
-              onPrimary: Colors.white,
-              surface: Color(0xFF1E293B),
-              onSurface: Colors.white,
-            ),
-            timePickerTheme: const TimePickerThemeData(
-              backgroundColor: Color(0xFF1E293B),
-              hourMinuteColor: Color(0xFF0F172A),
-              hourMinuteTextColor: Colors.white,
-              dialBackgroundColor: Color(0xFF0F172A),
-              dialHandColor: Color(0xFF8B5CF6),
-              dialTextColor: Colors.white,
-              entryModeIconColor: Color(0xFF94A3B8),
+          data: baseTheme.copyWith(
+            colorScheme: colorScheme,
+            timePickerTheme: TimePickerThemeData(
+              backgroundColor: colorScheme.surface,
+              hourMinuteColor: colorScheme.surfaceContainerLow,
+              hourMinuteTextColor: colorScheme.onSurface,
+              dialBackgroundColor: colorScheme.surfaceContainerLow,
+              dialHandColor: colorScheme.primary,
+              dialTextColor: colorScheme.onSurface,
+              entryModeIconColor: colorScheme.onSurfaceVariant,
             ),
           ),
           child: child!,
@@ -2302,6 +2600,7 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
   }
 
   Widget _buildWindowTimeTile({
+    required BuildContext context,
     required Key key,
     required String title,
     required String time,
@@ -2309,6 +2608,7 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
     required Color color,
     required VoidCallback onTap,
   }) {
+    final colorScheme = Theme.of(context).colorScheme;
     return InkWell(
       key: key,
       onTap: onTap,
@@ -2316,12 +2616,12 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
-          color: const Color(0xFF0F172A),
+          color: colorScheme.surface,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: _timeWindowError != null
-                ? const Color(0xFFEF4444)
-                : const Color(0xFF334155),
+                ? colorScheme.error
+                : colorScheme.outlineVariant,
           ),
         ),
         child: Column(
@@ -2334,8 +2634,8 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                 Expanded(
                   child: Text(
                     title,
-                    style: const TextStyle(
-                      color: Color(0xFF94A3B8),
+                    style: TextStyle(
+                      color: colorScheme.onSurfaceVariant,
                       fontSize: 11,
                       fontWeight: FontWeight.w500,
                     ),
@@ -2348,8 +2648,8 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
             const SizedBox(height: 6),
             Text(
               time,
-              style: const TextStyle(
-                color: Colors.white,
+              style: TextStyle(
+                color: colorScheme.onSurface,
                 fontSize: 16,
                 fontWeight: FontWeight.bold,
               ),
@@ -2362,25 +2662,93 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
 
   void _submit() {
     final strings = context.strings;
+    final colorScheme = Theme.of(context).colorScheme;
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(strings.categoryNameValidator),
-          backgroundColor: const Color(0xFFEF4444),
+          backgroundColor: colorScheme.error,
         ),
       );
       return;
     }
 
-    final parsedPool = int.tryParse(_poolLimitCtrl.text.trim());
-    if (parsedPool == null || parsedPool < 1 || parsedPool > 1440) {
-      setState(() {
-        _poolLimitError = strings.enterMinutesRangeValidator;
-      });
-      return;
+    late final int savedDailyLimit;
+    late final Map<int, int> savedDailyLimitsByDay;
+
+    switch (_scheduleMode) {
+      case _CategoryScheduleMode.everyDay:
+        final parsedPool = int.tryParse(_poolLimitCtrl.text.trim());
+        if (parsedPool == null || parsedPool < 1 || parsedPool > 1440) {
+          setState(() {
+            _poolLimitError = strings.enterMinutesRangeValidator;
+          });
+          return;
+        }
+        _limitMinutes = parsedPool;
+        savedDailyLimit = parsedPool;
+        savedDailyLimitsByDay = const {};
+        break;
+
+      case _CategoryScheduleMode.weekdayWeekend:
+        final parsedWd = int.tryParse(_weekdayLimitCtrl.text.trim());
+        final parsedWe = int.tryParse(_weekendLimitCtrl.text.trim());
+        var hasError = false;
+        setState(() {
+          if (parsedWd == null || parsedWd < 0 || parsedWd > 1440) {
+            _weekdayLimitError = strings.enterMinutesRangeZeroValidator;
+            hasError = true;
+          } else {
+            _weekdayLimitError = null;
+          }
+          if (parsedWe == null || parsedWe < 0 || parsedWe > 1440) {
+            _weekendLimitError = strings.enterMinutesRangeZeroValidator;
+            hasError = true;
+          } else {
+            _weekendLimitError = null;
+          }
+        });
+        if (hasError) return;
+        _weekdayLimitMinutes = parsedWd!;
+        _weekendLimitMinutes = parsedWe!;
+        savedDailyLimit = parsedWd;
+        savedDailyLimitsByDay = parsedWd == parsedWe
+            ? const {}
+            : {
+                1: parsedWd,
+                2: parsedWd,
+                3: parsedWd,
+                4: parsedWd,
+                5: parsedWd,
+                6: parsedWe,
+                7: parsedWe,
+              };
+        break;
+
+      case _CategoryScheduleMode.custom:
+        final parsedDays = <int, int>{};
+        var hasError = false;
+        setState(() {
+          for (var d = 1; d <= 7; d++) {
+            final parsed = int.tryParse(_dayLimitCtrls[d]!.text.trim());
+            if (parsed == null || parsed < 0 || parsed > 1440) {
+              _dayLimitErrors[d] = strings.enterMinutesRangeZeroValidator;
+              hasError = true;
+            } else {
+              _dayLimitErrors.remove(d);
+              parsedDays[d] = parsed;
+            }
+          }
+        });
+        if (hasError) return;
+        _customDayLimits = parsedDays;
+        final d1 = parsedDays[1]!;
+        savedDailyLimit = d1;
+        savedDailyLimitsByDay =
+            parsedDays.values.toSet().length == 1 ? const {} : parsedDays;
+        break;
     }
-    _limitMinutes = parsedPool;
 
     if (_timeWindowEnabled) {
       final startTotal = _allowedStartHour * 60 + _allowedStartMinute;
@@ -2406,7 +2774,8 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
       id: id,
       name: name,
       packageNames: _selectedPackages.toList(),
-      dailyLimitMinutes: _limitMinutes,
+      dailyLimitMinutes: savedDailyLimit,
+      dailyLimitsByDay: savedDailyLimitsByDay,
       bonusMinutes: widget.existing?.bonusMinutes ?? 0,
       usedMinutes: widget.existing?.usedMinutes ?? 0,
       perAppLimitsMinutes: cleanPerAppLimits,
@@ -2422,9 +2791,594 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
     widget.onSave(rule);
   }
 
+  Widget _buildScheduleModeSelector(BuildContext context) {
+    final strings = context.strings;
+    final colorScheme = Theme.of(context).colorScheme;
+
+    Widget buildChip({
+      required Key key,
+      required String label,
+      required _CategoryScheduleMode mode,
+    }) {
+      final isSelected = _scheduleMode == mode;
+      return ChoiceChip(
+        key: key,
+        label: Text(label),
+        selected: isSelected,
+        visualDensity: VisualDensity.compact,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        selectedColor: colorScheme.primaryContainer,
+        backgroundColor: colorScheme.surfaceContainerHighest,
+        checkmarkColor: colorScheme.onPrimaryContainer,
+        labelStyle: TextStyle(
+          color: isSelected
+              ? colorScheme.onPrimaryContainer
+              : colorScheme.onSurfaceVariant,
+          fontSize: 12,
+          fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+        ),
+        onSelected: (selected) {
+          if (selected) _switchScheduleMode(mode);
+        },
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Flexible(
+              child: Text(
+                '${strings.sharedDailyPool}:',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: colorScheme.onSurface,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            if (_scheduleMode == _CategoryScheduleMode.everyDay) ...[
+              const SizedBox(width: 8),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    strings.formatMinutes(_limitMinutes),
+                    style: TextStyle(
+                      color: colorScheme.primary,
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 78,
+                    child: TextField(
+                      key: const ValueKey('input_pool_limit_minutes'),
+                      controller: _poolLimitCtrl,
+                      keyboardType: TextInputType.number,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: colorScheme.onSurface,
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        hintText: strings.customPoolLimitLabel,
+                        hintStyle: TextStyle(color: colorScheme.onSurfaceVariant),
+                        filled: true,
+                        fillColor: colorScheme.surfaceContainerLow,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(
+                            color: _poolLimitError != null
+                                ? colorScheme.error
+                                : colorScheme.outlineVariant,
+                          ),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(
+                            color: _poolLimitError != null
+                                ? colorScheme.error
+                                : colorScheme.outlineVariant,
+                          ),
+                        ),
+                      ),
+                      onChanged: (val) {
+                        final parsed = int.tryParse(val.trim());
+                        setState(() {
+                          if (parsed != null && parsed >= 1 && parsed <= 1440) {
+                            _limitMinutes = parsed;
+                            _poolLimitError = null;
+                          } else {
+                            _poolLimitError =
+                                strings.enterMinutesRangeValidator;
+                          }
+                        });
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            buildChip(
+              key: const ValueKey('schedule_mode_every_day'),
+              label: strings.scheduleModeEveryDay,
+              mode: _CategoryScheduleMode.everyDay,
+            ),
+            buildChip(
+              key: const ValueKey('schedule_mode_weekday_weekend'),
+              label: strings.scheduleModeWeekdayWeekend,
+              mode: _CategoryScheduleMode.weekdayWeekend,
+            ),
+            buildChip(
+              key: const ValueKey('schedule_mode_custom'),
+              label: strings.scheduleModeCustom,
+              mode: _CategoryScheduleMode.custom,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEveryDayLimitEditor(BuildContext context) {
+    final strings = context.strings;
+    final colorScheme = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_poolLimitError != null) ...[
+          Text(
+            _poolLimitError!,
+            style: TextStyle(color: colorScheme.error, fontSize: 11),
+          ),
+          const SizedBox(height: 4),
+        ],
+        Text(
+          strings.sharedPoolHint,
+          style: TextStyle(
+            color: colorScheme.onSurfaceVariant,
+            fontSize: 11,
+          ),
+        ),
+        const SizedBox(height: 6),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: _quickMinuteOptions.map((mins) {
+              final isSelected = _limitMinutes == mins;
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  key: ValueKey('chip_limit_$mins'),
+                  label: Text(strings.minuteChipLabel(mins)),
+                  selected: isSelected,
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  selectedColor: colorScheme.primary,
+                  backgroundColor: colorScheme.surfaceContainerHighest,
+                  checkmarkColor: colorScheme.onPrimary,
+                  labelStyle: TextStyle(
+                    color: isSelected
+                        ? colorScheme.onPrimary
+                        : colorScheme.onSurfaceVariant,
+                    fontWeight:
+                        isSelected ? FontWeight.bold : FontWeight.normal,
+                  ),
+                  onSelected: (selected) {
+                    if (selected) {
+                      setState(() {
+                        _limitMinutes = mins;
+                        _poolLimitCtrl.text = '$mins';
+                        _poolLimitError = null;
+                      });
+                    }
+                  },
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRangeLimitSection({
+    required BuildContext context,
+    required String title,
+    required int currentMinutes,
+    required TextEditingController controller,
+    required Key inputKey,
+    required String chipKeyPrefix,
+    required List<int> quickOptions,
+    required String? errorText,
+    required ValueChanged<int> onMinutesChanged,
+    required ValueChanged<String?> onErrorChanged,
+  }) {
+    final strings = context.strings;
+    final colorScheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: errorText != null
+              ? colorScheme.error
+              : colorScheme.outlineVariant,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    color: colorScheme.onSurface,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    currentMinutes == 0
+                        ? strings.dayOffBadge
+                        : strings.formatMinutes(currentMinutes),
+                    style: TextStyle(
+                      color: currentMinutes == 0
+                          ? colorScheme.error
+                          : colorScheme.primary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 74,
+                    child: TextField(
+                      key: inputKey,
+                      controller: controller,
+                      keyboardType: TextInputType.number,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: colorScheme.onSurface,
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        filled: true,
+                        fillColor: colorScheme.surface,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(
+                            color: errorText != null
+                                ? colorScheme.error
+                                : colorScheme.outlineVariant,
+                          ),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(
+                            color: errorText != null
+                                ? colorScheme.error
+                                : colorScheme.outlineVariant,
+                          ),
+                        ),
+                      ),
+                      onChanged: (val) {
+                        final parsed = int.tryParse(val.trim());
+                        if (parsed != null && parsed >= 0 && parsed <= 1440) {
+                          onMinutesChanged(parsed);
+                          onErrorChanged(null);
+                        } else {
+                          onErrorChanged(
+                            strings.enterMinutesRangeZeroValidator,
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          if (errorText != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              errorText,
+              style: TextStyle(color: colorScheme.error, fontSize: 11),
+            ),
+          ],
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: quickOptions.map((mins) {
+                final isSelected = currentMinutes == mins;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    key: ValueKey('$chipKeyPrefix$mins'),
+                    label: Text(
+                      mins == 0
+                          ? '0 (${strings.dayOffBadge})'
+                          : strings.minuteChipLabel(mins),
+                    ),
+                    selected: isSelected,
+                    selectedColor: mins == 0
+                        ? colorScheme.errorContainer
+                        : colorScheme.primaryContainer,
+                    backgroundColor: colorScheme.surfaceContainerHighest,
+                    checkmarkColor: mins == 0
+                        ? colorScheme.onErrorContainer
+                        : colorScheme.onPrimaryContainer,
+                    labelStyle: TextStyle(
+                      color: isSelected
+                          ? (mins == 0
+                              ? colorScheme.onErrorContainer
+                              : colorScheme.onPrimaryContainer)
+                          : colorScheme.onSurfaceVariant,
+                      fontSize: 12,
+                      fontWeight:
+                          isSelected ? FontWeight.bold : FontWeight.normal,
+                    ),
+                    onSelected: (selected) {
+                      if (selected) {
+                        controller.text = '$mins';
+                        onMinutesChanged(mins);
+                        onErrorChanged(null);
+                      }
+                    },
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWeekdayWeekendLimitEditor(BuildContext context) {
+    final strings = context.strings;
+    final colorScheme = Theme.of(context).colorScheme;
+    final hasZero = _weekdayLimitMinutes == 0 || _weekendLimitMinutes == 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildRangeLimitSection(
+          context: context,
+          title: strings.weekdaysRangeLabel,
+          currentMinutes: _weekdayLimitMinutes,
+          controller: _weekdayLimitCtrl,
+          inputKey: const ValueKey('input_weekday_limit_minutes'),
+          chipKeyPrefix: 'chip_weekday_limit_',
+          quickOptions: _weekdayQuickMinuteOptions,
+          errorText: _weekdayLimitError,
+          onMinutesChanged: (mins) {
+            setState(() {
+              _weekdayLimitMinutes = mins;
+              _hasCustomizedWeekdayWeekend = true;
+            });
+          },
+          onErrorChanged: (err) {
+            setState(() => _weekdayLimitError = err);
+          },
+        ),
+        const SizedBox(height: 10),
+        _buildRangeLimitSection(
+          context: context,
+          title: strings.weekendRangeLabel,
+          currentMinutes: _weekendLimitMinutes,
+          controller: _weekendLimitCtrl,
+          inputKey: const ValueKey('input_weekend_limit_minutes'),
+          chipKeyPrefix: 'chip_weekend_limit_',
+          quickOptions: _weekendQuickMinuteOptions,
+          errorText: _weekendLimitError,
+          onMinutesChanged: (mins) {
+            setState(() {
+              _weekendLimitMinutes = mins;
+              _hasCustomizedWeekdayWeekend = true;
+            });
+          },
+          onErrorChanged: (err) {
+            setState(() => _weekendLimitError = err);
+          },
+        ),
+        if (hasZero) ...[
+          const SizedBox(height: 6),
+          Text(
+            strings.blockedDayZeroHint,
+            style: TextStyle(color: colorScheme.tertiary, fontSize: 11),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildCustomPerDayLimitEditor(BuildContext context) {
+    final strings = context.strings;
+    final colorScheme = Theme.of(context).colorScheme;
+    final hasZero = _customDayLimits.values.any((v) => v == 0);
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: colorScheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var day = 1; day <= 7; day++) ...[
+            if (day > 1)
+              Divider(color: colorScheme.outlineVariant, height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          strings.dayFullName(day),
+                          style: TextStyle(
+                            color: colorScheme.onSurface,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if ((_customDayLimits[day] ?? 0) == 0) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          key: ValueKey('badge_day_off_$day'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colorScheme.errorContainer,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            strings.dayOffBadge,
+                            style: TextStyle(
+                              color: colorScheme.onErrorContainer,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                IconButton(
+                  key: ValueKey('btn_day_minus_$day'),
+                  icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
+                  color: colorScheme.onSurfaceVariant,
+                  padding: const EdgeInsets.all(4),
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  onPressed: () => _stepCustomDay(day, -15),
+                ),
+                SizedBox(
+                  width: 68,
+                  child: TextFormField(
+                    key: ValueKey('input_day_limit_$day'),
+                    controller: _dayLimitCtrls[day],
+                    keyboardType: TextInputType.number,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: colorScheme.onSurface,
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 6,
+                      ),
+                      filled: true,
+                      fillColor: colorScheme.surface,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide(
+                          color: _dayLimitErrors[day] != null
+                              ? colorScheme.error
+                              : colorScheme.outlineVariant,
+                        ),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide(
+                          color: _dayLimitErrors[day] != null
+                              ? colorScheme.error
+                              : colorScheme.outlineVariant,
+                        ),
+                      ),
+                    ),
+                    onChanged: (val) {
+                      final parsed = int.tryParse(val.trim());
+                      setState(() {
+                        if (parsed != null && parsed >= 0 && parsed <= 1440) {
+                          _customDayLimits[day] = parsed;
+                          _dayLimitErrors.remove(day);
+                          _hasCustomizedPerDay = true;
+                        } else {
+                          _dayLimitErrors[day] =
+                              strings.enterMinutesRangeZeroValidator;
+                        }
+                      });
+                    },
+                  ),
+                ),
+                IconButton(
+                  key: ValueKey('btn_day_plus_$day'),
+                  icon: const Icon(Icons.add_circle_outline_rounded, size: 20),
+                  color: colorScheme.primary,
+                  padding: const EdgeInsets.all(4),
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  onPressed: () => _stepCustomDay(day, 15),
+                ),
+              ],
+            ),
+            if (_dayLimitErrors[day] != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  _dayLimitErrors[day]!,
+                  style: TextStyle(color: colorScheme.error, fontSize: 11),
+                ),
+              ),
+          ],
+          if (hasZero) ...[
+            const SizedBox(height: 8),
+            Text(
+              strings.blockedDayZeroHint,
+              style: TextStyle(color: colorScheme.tertiary, fontSize: 11),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = context.strings;
+    final colorScheme = Theme.of(context).colorScheme;
     final isNew = widget.existing == null;
     final query = _searchCtrl.text.toLowerCase().trim();
     final filtered = widget.installedApps.where((app) {
@@ -2432,6 +3386,7 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
       return app.appName.toLowerCase().contains(query) ||
           app.packageName.toLowerCase().contains(query);
     }).toList();
+    final maxPoolLimit = _currentMaxPoolLimitMinutes;
 
     return Padding(
       padding: EdgeInsets.only(
@@ -2442,7 +3397,7 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.88,
+          maxHeight: MediaQuery.of(context).size.height * 0.90,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -2454,7 +3409,7 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                 width: 40,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: const Color(0xFF475569),
+                  color: colorScheme.outlineVariant,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -2464,8 +3419,8 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
             // Title
             Text(
               isNew ? strings.newTimeCategory : strings.editCategory,
-              style: const TextStyle(
-                color: Colors.white,
+              style: TextStyle(
+                color: colorScheme.onSurface,
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
               ),
@@ -2482,7 +3437,7 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                     TextField(
                       key: const ValueKey('input_category_name'),
                       controller: _nameCtrl,
-                      style: const TextStyle(color: Colors.white),
+                      style: TextStyle(color: colorScheme.onSurface),
                       decoration: InputDecoration(
                         isDense: true,
                         contentPadding: const EdgeInsets.symmetric(
@@ -2490,172 +3445,52 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                           vertical: 10,
                         ),
                         labelText: strings.categoryNameLabel,
-                        labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                        labelStyle: TextStyle(color: colorScheme.onSurfaceVariant),
                         filled: true,
-                        fillColor: const Color(0xFF0F172A),
+                        fillColor: colorScheme.surfaceContainerLow,
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: Color(0xFF334155)),
+                          borderSide: BorderSide(color: colorScheme.outlineVariant),
                         ),
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: Color(0xFF334155)),
+                          borderSide: BorderSide(color: colorScheme.outlineVariant),
                         ),
-                        focusedBorder: const OutlineInputBorder(
-                          borderRadius: BorderRadius.all(Radius.circular(12)),
-                          borderSide: BorderSide(color: Color(0xFF8B5CF6)),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: const BorderRadius.all(Radius.circular(12)),
+                          borderSide: BorderSide(color: colorScheme.primary),
                         ),
                       ),
                     ),
+                    const SizedBox(height: 10),
+
+                    // Schedule Mode Selector
+                    _buildScheduleModeSelector(context),
                     const SizedBox(height: 8),
 
-                    // Shared Daily Pool Limit Selector
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            '${strings.sharedDailyPool}:',
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              strings.formatMinutes(_limitMinutes),
-                              style: const TextStyle(
-                                color: Color(0xFF8B5CF6),
-                                fontSize: 14,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            SizedBox(
-                              width: 78,
-                              child: TextField(
-                                key: const ValueKey('input_pool_limit_minutes'),
-                                controller: _poolLimitCtrl,
-                                keyboardType: TextInputType.number,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                                decoration: InputDecoration(
-                                  isDense: true,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 6,
-                                  ),
-                                  hintText: strings.customPoolLimitLabel,
-                                  filled: true,
-                                  fillColor: const Color(0xFF0F172A),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                    borderSide: BorderSide(
-                                      color: _poolLimitError != null
-                                          ? const Color(0xFFEF4444)
-                                          : const Color(0xFF334155),
-                                    ),
-                                  ),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                    borderSide: BorderSide(
-                                      color: _poolLimitError != null
-                                          ? const Color(0xFFEF4444)
-                                          : const Color(0xFF334155),
-                                    ),
-                                  ),
-                                ),
-                                onChanged: (val) {
-                                  final parsed = int.tryParse(val.trim());
-                                  setState(() {
-                                    if (parsed != null && parsed >= 1 && parsed <= 1440) {
-                                      _limitMinutes = parsed;
-                                      _poolLimitError = null;
-                                    } else {
-                                      _poolLimitError = strings.enterMinutesRangeValidator;
-                                    }
-                                  });
-                                },
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                    if (_poolLimitError != null) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        _poolLimitError!,
-                        style: const TextStyle(color: Color(0xFFEF4444), fontSize: 11),
-                      ),
-                    ],
-                    const SizedBox(height: 2),
-                    Text(
-                      strings.sharedPoolHint,
-                      style: const TextStyle(
-                        color: Color(0xFF94A3B8),
-                        fontSize: 11,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
+                    // Mode-specific limit controls
+                    if (_scheduleMode == _CategoryScheduleMode.everyDay)
+                      _buildEveryDayLimitEditor(context)
+                    else if (_scheduleMode ==
+                        _CategoryScheduleMode.weekdayWeekend)
+                      _buildWeekdayWeekendLimitEditor(context)
+                    else
+                      _buildCustomPerDayLimitEditor(context),
 
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: _quickMinuteOptions.map((mins) {
-                          final isSelected = _limitMinutes == mins;
-                          return Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: ChoiceChip(
-                              key: ValueKey('chip_limit_$mins'),
-                              visualDensity: VisualDensity.compact,
-                              label: Text(strings.minuteChipLabel(mins)),
-                              selected: isSelected,
-                              selectedColor: const Color(0xFF8B5CF6),
-                              backgroundColor: const Color(0xFF0F172A),
-                              labelStyle: TextStyle(
-                                color: isSelected ? Colors.white : const Color(0xFF94A3B8),
-                                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                              ),
-                              onSelected: (selected) {
-                                if (selected) {
-                                  setState(() {
-                                    _limitMinutes = mins;
-                                    _poolLimitCtrl.text = '$mins';
-                                    _poolLimitError = null;
-                                  });
-                                }
-                              },
-                            ),
-                          );
-                        }).toList(),
-                      ),
-                    ),
-
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 8),
 
                     // Allowed Daily Time Window Card
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF0F172A).withValues(alpha: 0.65),
+                        color: colorScheme.surfaceContainerLow,
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
                           color: _timeWindowError != null
-                              ? const Color(0xFFEF4444)
+                              ? colorScheme.error
                               : (_timeWindowEnabled
-                                  ? const Color(0xFF0EA5E9).withValues(alpha: 0.45)
-                                  : const Color(0xFF334155)),
+                                  ? colorScheme.primary
+                                  : colorScheme.outlineVariant),
                         ),
                       ),
                       child: Column(
@@ -2663,9 +3498,9 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                         children: [
                           Row(
                             children: [
-                              const Icon(
+                              Icon(
                                 Icons.schedule_rounded,
-                                color: Color(0xFF38BDF8),
+                                color: colorScheme.primary,
                                 size: 17,
                               ),
                               const SizedBox(width: 8),
@@ -2675,16 +3510,16 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                                   children: [
                                     Text(
                                       strings.allowedTimeWindowLabel,
-                                      style: const TextStyle(
-                                        color: Colors.white,
+                                      style: TextStyle(
+                                        color: colorScheme.onSurface,
                                         fontSize: 13,
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
                                     Text(
                                       strings.allowedTimeWindowToggleHint,
-                                      style: const TextStyle(
-                                        color: Color(0xFF94A3B8),
+                                      style: TextStyle(
+                                        color: colorScheme.onSurfaceVariant,
                                         fontSize: 10.5,
                                       ),
                                     ),
@@ -2695,8 +3530,8 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                                 key: const ValueKey('switch_category_time_window'),
                                 materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                 value: _timeWindowEnabled,
-                                activeThumbColor: Colors.white,
-                                activeTrackColor: const Color(0xFF0EA5E9),
+                                activeThumbColor: colorScheme.onPrimary,
+                                activeTrackColor: colorScheme.primary,
                                 onChanged: (val) {
                                   setState(() {
                                     _timeWindowEnabled = val;
@@ -2712,6 +3547,7 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                               children: [
                                 Expanded(
                                   child: _buildWindowTimeTile(
+                                    context: context,
                                     key: const ValueKey('btn_category_start_time'),
                                     title: strings.allowedTimeStart,
                                     time: _formatWindowTime(
@@ -2720,13 +3556,14 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                                       strings,
                                     ),
                                     icon: Icons.wb_sunny_outlined,
-                                    color: const Color(0xFF38BDF8),
+                                    color: colorScheme.primary,
                                     onTap: () => _pickWindowTime(isStart: true),
                                   ),
                                 ),
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: _buildWindowTimeTile(
+                                    context: context,
                                     key: const ValueKey('btn_category_end_time'),
                                     title: strings.allowedTimeEnd,
                                     time: _formatWindowTime(
@@ -2735,7 +3572,7 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                                       strings,
                                     ),
                                     icon: Icons.nights_stay_outlined,
-                                    color: const Color(0xFF8B5CF6),
+                                    color: colorScheme.secondary,
                                     onTap: () => _pickWindowTime(isStart: false),
                                   ),
                                 ),
@@ -2746,8 +3583,8 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                               Text(
                                 _timeWindowError!,
                                 key: const ValueKey('error_category_time_window'),
-                                style: const TextStyle(
-                                  color: Color(0xFFEF4444),
+                                style: TextStyle(
+                                  color: colorScheme.error,
                                   fontSize: 11,
                                   fontWeight: FontWeight.w500,
                                 ),
@@ -2759,7 +3596,7 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                       ),
                     ),
 
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 10),
 
                     // Select Apps Header
                     Row(
@@ -2768,8 +3605,8 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                         Expanded(
                           child: Text(
                             strings.selectAppsForCategory,
-                            style: const TextStyle(
-                              color: Colors.white,
+                            style: TextStyle(
+                              color: colorScheme.onSurface,
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
                             ),
@@ -2778,8 +3615,8 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                         const SizedBox(width: 8),
                         Text(
                           strings.selectedAppsCount(_selectedPackages.length),
-                          style: const TextStyle(
-                            color: Color(0xFF94A3B8),
+                          style: TextStyle(
+                            color: colorScheme.onSurfaceVariant,
                             fontSize: 12,
                           ),
                         ),
@@ -2790,26 +3627,33 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                     // Filter apps TextField
                     TextField(
                       controller: _searchCtrl,
-                      style: const TextStyle(color: Colors.white),
+                      style: TextStyle(color: colorScheme.onSurface),
                       decoration: InputDecoration(
                         isDense: true,
                         hintText: strings.searchApps,
-                        hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
-                        prefixIcon: const Icon(Icons.search, color: Color(0xFF94A3B8), size: 18),
+                        hintStyle: TextStyle(color: colorScheme.onSurfaceVariant),
+                        prefixIcon: Icon(
+                          Icons.search,
+                          color: colorScheme.onSurfaceVariant,
+                          size: 18,
+                        ),
                         filled: true,
-                        fillColor: const Color(0xFF0F172A),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        fillColor: colorScheme.surfaceContainerLow,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(10),
-                          borderSide: const BorderSide(color: Color(0xFF334155)),
+                          borderSide: BorderSide(color: colorScheme.outlineVariant),
                         ),
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(10),
-                          borderSide: const BorderSide(color: Color(0xFF334155)),
+                          borderSide: BorderSide(color: colorScheme.outlineVariant),
                         ),
-                        focusedBorder: const OutlineInputBorder(
-                          borderRadius: BorderRadius.all(Radius.circular(10)),
-                          borderSide: BorderSide(color: Color(0xFF8B5CF6)),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: const BorderRadius.all(Radius.circular(10)),
+                          borderSide: BorderSide(color: colorScheme.primary),
                         ),
                       ),
                       onChanged: (_) => setState(() {}),
@@ -2821,168 +3665,194 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
                       itemCount: filtered.length,
-                separatorBuilder: (context, index) => const Divider(
-                  color: Color(0xFF334155),
-                  height: 1,
-                ),
-                itemBuilder: (context, index) {
-                  final app = filtered[index];
-                  final isChecked = _selectedPackages.contains(app.packageName);
-                  final currentCap = _perAppLimits[app.packageName];
-                  final capValues = <int>{
-                    ..._perAppCapOptions,
-                    if (currentCap != null && currentCap > 0) currentCap,
-                  }.toList()
-                    ..sort();
-
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      CheckboxListTile(
-                        key: ValueKey('cat_app_check_${app.packageName}'),
-                        value: isChecked,
-                        activeColor: const Color(0xFF8B5CF6),
-                        checkColor: Colors.white,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          app.appName,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 14,
-                          ),
-                        ),
-                        subtitle: Text(
-                          app.packageName,
-                          style: const TextStyle(
-                            color: Color(0xFF94A3B8),
-                            fontSize: 11,
-                          ),
-                        ),
-                        onChanged: (val) {
-                          setState(() {
-                            if (val == true) {
-                              _selectedPackages.add(app.packageName);
-                            } else {
-                              _selectedPackages.remove(app.packageName);
-                              _perAppLimits.remove(app.packageName);
-                            }
-                          });
-                        },
+                      separatorBuilder: (context, index) => Divider(
+                        color: colorScheme.outlineVariant,
+                        height: 1,
                       ),
-                      if (isChecked)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 10, left: 4),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  const Icon(
-                                    Icons.timer_outlined,
-                                    size: 14,
-                                    color: Color(0xFF818CF8),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      '${strings.perAppCapLabel}:',
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Color(0xFF94A3B8),
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF0F172A),
-                                      borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(
-                                        color: currentCap != null && currentCap > 0
-                                            ? const Color(0xFF6366F1)
-                                            : const Color(0xFF334155),
-                                      ),
-                                    ),
-                                    child: DropdownButtonHideUnderline(
-                                      child: DropdownButton<int?>(
-                                        key: ValueKey('dropdown_per_app_cap_${app.packageName}'),
-                                        value: (currentCap != null && currentCap > 0)
-                                            ? currentCap
-                                            : null,
-                                        dropdownColor: const Color(0xFF1E293B),
-                                        isDense: true,
-                                        icon: const Icon(
-                                          Icons.arrow_drop_down,
-                                          color: Color(0xFF94A3B8),
-                                          size: 18,
+                      itemBuilder: (context, index) {
+                        final app = filtered[index];
+                        final isChecked =
+                            _selectedPackages.contains(app.packageName);
+                        final currentCap = _perAppLimits[app.packageName];
+                        final capValues = <int>{
+                          ..._perAppCapOptions,
+                          if (currentCap != null && currentCap > 0) currentCap,
+                        }.toList()
+                          ..sort();
+
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            CheckboxListTile(
+                              key: ValueKey('cat_app_check_${app.packageName}'),
+                              value: isChecked,
+                              activeColor: colorScheme.primary,
+                              checkColor: colorScheme.onPrimary,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(
+                                app.appName,
+                                style: TextStyle(
+                                  color: colorScheme.onSurface,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              subtitle: Text(
+                                app.packageName,
+                                style: TextStyle(
+                                  color: colorScheme.onSurfaceVariant,
+                                  fontSize: 11,
+                                ),
+                              ),
+                              onChanged: (val) {
+                                setState(() {
+                                  if (val == true) {
+                                    _selectedPackages.add(app.packageName);
+                                  } else {
+                                    _selectedPackages.remove(app.packageName);
+                                    _perAppLimits.remove(app.packageName);
+                                  }
+                                });
+                              },
+                            ),
+                            if (isChecked)
+                              Padding(
+                                padding:
+                                    const EdgeInsets.only(bottom: 10, left: 4),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Icon(
+                                          Icons.timer_outlined,
+                                          size: 14,
+                                          color: colorScheme.primary,
                                         ),
-                                        style: TextStyle(
-                                          color: currentCap != null && currentCap > 0
-                                              ? const Color(0xFFC7D2FE)
-                                              : const Color(0xFF94A3B8),
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                        items: [
-                                          DropdownMenuItem<int?>(
-                                            value: null,
-                                            child: Text(strings.noPerAppCap),
-                                          ),
-                                          ...capValues.map(
-                                            (mins) => DropdownMenuItem<int?>(
-                                              value: mins,
-                                              child: Text(strings.perAppMaxMinutes(mins)),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            '${strings.perAppCapLabel}:',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: colorScheme.onSurfaceVariant,
+                                              fontSize: 12,
                                             ),
                                           ),
-                                          DropdownMenuItem<int?>(
-                                            value: _customCapSentinel,
-                                            child: Text(strings.customOption),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
                                           ),
-                                        ],
-                                        onChanged: (val) {
-                                          if (val == _customCapSentinel) {
-                                            _promptCustomPerAppCap(
-                                              app.packageName,
-                                              app.appName,
-                                            );
-                                            return;
-                                          }
-                                          setState(() {
-                                            if (val == null || val <= 0) {
-                                              _perAppLimits.remove(app.packageName);
-                                            } else {
-                                              _perAppLimits[app.packageName] = val;
-                                            }
-                                          });
-                                        },
+                                          decoration: BoxDecoration(
+                                            color: colorScheme.surfaceContainerLow,
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                            border: Border.all(
+                                              color: currentCap != null &&
+                                                      currentCap > 0
+                                                  ? colorScheme.primary
+                                                  : colorScheme.outlineVariant,
+                                            ),
+                                          ),
+                                          child: DropdownButtonHideUnderline(
+                                            child: DropdownButton<int?>(
+                                              key: ValueKey(
+                                                'dropdown_per_app_cap_${app.packageName}',
+                                              ),
+                                              value: (currentCap != null &&
+                                                      currentCap > 0)
+                                                  ? currentCap
+                                                  : null,
+                                              dropdownColor:
+                                                  colorScheme.surfaceContainerHigh,
+                                              isDense: true,
+                                              icon: Icon(
+                                                Icons.arrow_drop_down,
+                                                color:
+                                                    colorScheme.onSurfaceVariant,
+                                                size: 18,
+                                              ),
+                                              style: TextStyle(
+                                                color: currentCap != null &&
+                                                        currentCap > 0
+                                                    ? colorScheme.primary
+                                                    : colorScheme
+                                                        .onSurfaceVariant,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                              items: [
+                                                DropdownMenuItem<int?>(
+                                                  value: null,
+                                                  child: Text(
+                                                    strings.noPerAppCap,
+                                                  ),
+                                                ),
+                                                ...capValues.map(
+                                                  (mins) =>
+                                                      DropdownMenuItem<int?>(
+                                                    value: mins,
+                                                    child: Text(
+                                                      strings.perAppMaxMinutes(
+                                                        mins,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                DropdownMenuItem<int?>(
+                                                  value: _customCapSentinel,
+                                                  child: Text(
+                                                    strings.customOption,
+                                                  ),
+                                                ),
+                                              ],
+                                              onChanged: (val) {
+                                                if (val == _customCapSentinel) {
+                                                  _promptCustomPerAppCap(
+                                                    app.packageName,
+                                                    app.appName,
+                                                  );
+                                                  return;
+                                                }
+                                                setState(() {
+                                                  if (val == null || val <= 0) {
+                                                    _perAppLimits.remove(
+                                                      app.packageName,
+                                                    );
+                                                  } else {
+                                                    _perAppLimits[
+                                                        app.packageName] = val;
+                                                  }
+                                                });
+                                              },
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    if (currentCap != null &&
+                                        currentCap > maxPoolLimit)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 4),
+                                        child: Text(
+                                          strings.perAppCapExceedsPoolWarning(
+                                            currentCap,
+                                            maxPoolLimit,
+                                          ),
+                                          style: TextStyle(
+                                            color: colorScheme.tertiary,
+                                            fontSize: 11,
+                                          ),
+                                        ),
                                       ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              if (currentCap != null && currentCap > _limitMinutes)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 4),
-                                  child: Text(
-                                    strings.perAppCapExceedsPoolWarning(
-                                      currentCap,
-                                      _limitMinutes,
-                                    ),
-                                    style: const TextStyle(
-                                      color: Color(0xFFF59E0B),
-                                      fontSize: 11,
-                                    ),
-                                  ),
+                                  ],
                                 ),
-                            ],
-                          ),
-                        ),
-                    ],
-                  );
-                },
-              ),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
                   ],
                 ),
               ),
@@ -2996,8 +3866,8 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                 Expanded(
                   child: OutlinedButton(
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFF94A3B8),
-                      side: const BorderSide(color: Color(0xFF334155)),
+                      foregroundColor: colorScheme.onSurfaceVariant,
+                      side: BorderSide(color: colorScheme.outlineVariant),
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
@@ -3012,8 +3882,8 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
                   child: ElevatedButton(
                     key: const ValueKey('btn_save_category'),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF8B5CF6),
-                      foregroundColor: Colors.white,
+                      backgroundColor: colorScheme.primary,
+                      foregroundColor: colorScheme.onPrimary,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
@@ -3067,11 +3937,15 @@ class _CustomPerAppCapDialogState extends State<_CustomPerAppCapDialog> {
   @override
   Widget build(BuildContext context) {
     final strings = context.strings;
+    final colorScheme = Theme.of(context).colorScheme;
     return AlertDialog(
-      backgroundColor: const Color(0xFF1E293B),
+      backgroundColor: colorScheme.surface,
       title: Text(
         widget.appName,
-        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+        style: TextStyle(
+          color: colorScheme.onSurface,
+          fontWeight: FontWeight.bold,
+        ),
       ),
       content: Form(
         key: _formKey,
@@ -3080,15 +3954,15 @@ class _CustomPerAppCapDialogState extends State<_CustomPerAppCapDialog> {
           controller: _ctrl,
           keyboardType: TextInputType.number,
           autofocus: true,
-          style: const TextStyle(color: Colors.white),
+          style: TextStyle(color: colorScheme.onSurface),
           decoration: InputDecoration(
             labelText: strings.customPerAppCapLabel,
-            labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
+            labelStyle: TextStyle(color: colorScheme.onSurfaceVariant),
             filled: true,
-            fillColor: const Color(0xFF0F172A),
+            fillColor: colorScheme.surfaceContainerLow,
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(10),
-              borderSide: const BorderSide(color: Color(0xFF334155)),
+              borderSide: BorderSide(color: colorScheme.outlineVariant),
             ),
           ),
           validator: (val) {
@@ -3103,13 +3977,16 @@ class _CustomPerAppCapDialogState extends State<_CustomPerAppCapDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(strings.cancel, style: const TextStyle(color: Color(0xFF94A3B8))),
+          child: Text(
+            strings.cancel,
+            style: TextStyle(color: colorScheme.onSurfaceVariant),
+          ),
         ),
         ElevatedButton(
           key: const ValueKey('btn_confirm_custom_per_app_cap'),
           style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF8B5CF6),
-            foregroundColor: Colors.white,
+            backgroundColor: colorScheme.primary,
+            foregroundColor: colorScheme.onPrimary,
           ),
           onPressed: () {
             if (_formKey.currentState!.validate()) {

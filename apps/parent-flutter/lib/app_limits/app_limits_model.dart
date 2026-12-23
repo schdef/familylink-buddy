@@ -116,6 +116,7 @@ class AppCategoryRule {
   final String name;
   final List<String> packageNames;
   final int dailyLimitMinutes;
+  final Map<int, int> dailyLimitsByDay;
   final int bonusMinutes;
   final int usedMinutes;
   final Map<String, int> perAppLimitsMinutes;
@@ -132,6 +133,7 @@ class AppCategoryRule {
     required this.name,
     this.packageNames = const [],
     this.dailyLimitMinutes = 60,
+    this.dailyLimitsByDay = const {},
     this.bonusMinutes = 0,
     this.usedMinutes = 0,
     this.perAppLimitsMinutes = const {},
@@ -144,11 +146,46 @@ class AppCategoryRule {
     this.allowedEndMinute = 0,
   });
 
+  /// Returns the resolved daily limit in minutes for [isoWeekday] (1 = Mon .. 7 = Sun).
+  int limitForDay(int isoWeekday) =>
+      (dailyLimitsByDay[isoWeekday] ?? dailyLimitMinutes).clamp(0, 1440);
+
+  /// Returns today's resolved daily limit in minutes (or for an optional [weekday] override).
+  int todayDailyLimitMinutes({int? weekday}) =>
+      limitForDay(weekday ?? DateTime.now().weekday);
+
+  /// True when per-day limits are configured and not all 7 days resolve to the same value.
+  bool get hasPerDaySchedule =>
+      dailyLimitsByDay.isNotEmpty &&
+      {for (var d = 1; d <= 7; d++) limitForDay(d)}.length > 1;
+
+  /// True when Mon–Fri share one limit and Sat–Sun share a different limit.
+  bool get isWeekdayWeekendSplit {
+    if (!hasPerDaySchedule) return false;
+    final wd = limitForDay(1);
+    final we = limitForDay(6);
+    if (wd == we) return false;
+    for (var d = 2; d <= 5; d++) {
+      if (limitForDay(d) != wd) return false;
+    }
+    return limitForDay(7) == we;
+  }
+
+  /// Maximum resolved daily limit across ISO weekdays 1..7.
+  int get maxDailyLimitMinutes {
+    var maxVal = 0;
+    for (var d = 1; d <= 7; d++) {
+      final v = limitForDay(d);
+      if (v > maxVal) maxVal = v;
+    }
+    return maxVal;
+  }
+
   int get totalAllowedMinutes =>
-      (dailyLimitMinutes + bonusMinutes).clamp(0, 1440 * 7);
+      (todayDailyLimitMinutes() + bonusMinutes).clamp(0, 1440 * 7);
 
   int effectiveTotalAllowedMinutes(int globalTimeBankDeltaMinutes) =>
-      (dailyLimitMinutes + bonusMinutes + globalTimeBankDeltaMinutes)
+      (todayDailyLimitMinutes() + bonusMinutes + globalTimeBankDeltaMinutes)
           .clamp(0, 1440 * 7);
 
   int get remainingMinutes {
@@ -163,37 +200,31 @@ class AppCategoryRule {
   }
 
   bool get isLimitReached =>
-      totalAllowedMinutes > 0 && usedMinutes >= totalAllowedMinutes;
+      totalAllowedMinutes <= 0 || usedMinutes >= totalAllowedMinutes;
 
   bool effectiveIsLimitReached(int globalTimeBankDeltaMinutes) {
     final allowed = effectiveTotalAllowedMinutes(globalTimeBankDeltaMinutes);
-    return usedMinutes >= allowed && (allowed > 0 || globalTimeBankDeltaMinutes < 0 || bonusMinutes < 0);
+    return allowed <= 0 || usedMinutes >= allowed;
   }
 
   double get usageProgress {
-    if (totalAllowedMinutes <= 0) return 0.0;
-    final progress = usedMinutes / totalAllowedMinutes;
-    if (progress < 0.0) return 0.0;
-    if (progress > 1.0) return 1.0;
-    return progress;
+    if (totalAllowedMinutes <= 0) return 1.0;
+    return (usedMinutes / totalAllowedMinutes).clamp(0.0, 1.0);
   }
 
   double effectiveUsageProgress(int globalTimeBankDeltaMinutes) {
     final allowed = effectiveTotalAllowedMinutes(globalTimeBankDeltaMinutes);
-    if (allowed <= 0) return usedMinutes > 0 ? 1.0 : 0.0;
-    final progress = usedMinutes / allowed;
-    if (progress < 0.0) return 0.0;
-    if (progress > 1.0) return 1.0;
-    return progress;
+    if (allowed <= 0) return 1.0;
+    return (usedMinutes / allowed).clamp(0.0, 1.0);
   }
 
-  String get dailyLimitFormatted => formatMinutes(dailyLimitMinutes);
+  String get dailyLimitFormatted => formatMinutes(todayDailyLimitMinutes());
   String get remainingFormatted => formatMinutes(remainingMinutes);
   String get usedFormatted => formatMinutes(usedMinutes);
   String get totalAllowedFormatted => formatMinutes(totalAllowedMinutes);
 
   String localizedDailyLimitFormatted(AppStrings strings) =>
-      formatMinutes(dailyLimitMinutes, strings: strings);
+      formatMinutes(todayDailyLimitMinutes(), strings: strings);
   String localizedRemainingFormatted(AppStrings strings) =>
       formatMinutes(remainingMinutes, strings: strings);
   String localizedUsedFormatted(AppStrings strings) =>
@@ -232,6 +263,15 @@ class AppCategoryRule {
     return nowMin >= startMin || nowMin < endMin;
   }
 
+  static Map<String, int> _sanitizeDailyLimitsForJson(Map<int, int> raw) {
+    final sortedKeys = raw.keys.where((d) => d >= 1 && d <= 7).toList()..sort();
+    return {
+      for (final day in sortedKeys)
+        if (raw[day] != null && raw[day]! >= 0)
+          '$day': raw[day]!.clamp(0, 1440),
+    };
+  }
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
@@ -239,6 +279,7 @@ class AppCategoryRule {
         'packages': packageNames,
         'dailyLimitMinutes': dailyLimitMinutes,
         'dailyMinutes': dailyLimitMinutes,
+        'dailyLimitsByDay': _sanitizeDailyLimitsForJson(dailyLimitsByDay),
         'bonusMinutes': bonusMinutes,
         'usedMinutes': usedMinutes,
         'perAppLimitsMinutes': perAppLimitsMinutes,
@@ -254,7 +295,7 @@ class AppCategoryRule {
 
   static bool _parseBool(dynamic value, bool fallback) {
     if (value is bool) return value;
-    if (value is num) return value != 0;
+    if (value is num) return value.isFinite && value != 0;
     if (value is String) {
       final lower = value.toLowerCase().trim();
       if (lower == 'true' || lower == '1') return true;
@@ -266,9 +307,9 @@ class AppCategoryRule {
   static int _parseClampedInt(dynamic value, int fallback, int min, int max) {
     int? parsed;
     if (value is num) {
-      parsed = value.toInt();
+      parsed = value.isFinite ? value.toInt() : null;
     } else if (value != null) {
-      parsed = int.tryParse(value.toString());
+      parsed = int.tryParse(value.toString().trim());
     }
     return (parsed ?? fallback).clamp(min, max);
   }
@@ -280,10 +321,24 @@ class AppCategoryRule {
       rawPerApp.forEach((key, value) {
         final pkg = key.toString();
         final mins = value is num
-            ? value.toInt()
-            : int.tryParse(value?.toString() ?? '');
+            ? (value.isFinite ? value.toInt() : null)
+            : int.tryParse(value?.toString().trim() ?? '');
         if (pkg.isNotEmpty && mins != null && mins > 0) {
           perAppLimits[pkg] = mins;
+        }
+      });
+    }
+
+    final rawDailyByDay = json['dailyLimitsByDay'];
+    final parsedDailyLimitsByDay = <int, int>{};
+    if (rawDailyByDay is Map) {
+      rawDailyByDay.forEach((key, value) {
+        final day = key is int ? key : int.tryParse(key.toString().trim());
+        final mins = value is num
+            ? (value.isFinite ? value.toInt() : null)
+            : int.tryParse(value?.toString().trim() ?? '');
+        if (day != null && day >= 1 && day <= 7 && mins != null && mins >= 0) {
+          parsedDailyLimitsByDay[day] = mins.clamp(0, 1440);
         }
       });
     }
@@ -292,12 +347,17 @@ class AppCategoryRule {
         (json['packageNames'] ?? json['packages']) as List<dynamic>?;
     final rawDailyLimit =
         (json['dailyLimitMinutes'] ?? json['dailyMinutes']) as num?;
+    final dailyLimitValue =
+        (rawDailyLimit != null && rawDailyLimit.isFinite)
+            ? rawDailyLimit.toInt()
+            : 60;
 
     return AppCategoryRule(
       id: (json['id'] ?? '').toString(),
       name: (json['name'] ?? '').toString(),
       packageNames: rawPackages?.map((e) => e.toString()).toList() ?? const [],
-      dailyLimitMinutes: rawDailyLimit?.toInt() ?? 60,
+      dailyLimitMinutes: dailyLimitValue.clamp(0, 1440),
+      dailyLimitsByDay: parsedDailyLimitsByDay,
       bonusMinutes: (json['bonusMinutes'] as num?)?.toInt() ?? 0,
       usedMinutes: (json['usedMinutes'] as num?)?.toInt() ?? 0,
       perAppLimitsMinutes: perAppLimits,
@@ -316,6 +376,7 @@ class AppCategoryRule {
     String? name,
     List<String>? packageNames,
     int? dailyLimitMinutes,
+    Map<int, int>? dailyLimitsByDay,
     int? bonusMinutes,
     int? usedMinutes,
     Map<String, int>? perAppLimitsMinutes,
@@ -332,6 +393,7 @@ class AppCategoryRule {
       name: name ?? this.name,
       packageNames: packageNames ?? this.packageNames,
       dailyLimitMinutes: dailyLimitMinutes ?? this.dailyLimitMinutes,
+      dailyLimitsByDay: dailyLimitsByDay ?? this.dailyLimitsByDay,
       bonusMinutes: bonusMinutes ?? this.bonusMinutes,
       usedMinutes: usedMinutes ?? this.usedMinutes,
       perAppLimitsMinutes: perAppLimitsMinutes ?? this.perAppLimitsMinutes,
@@ -354,6 +416,7 @@ class AppCategoryRule {
           name == other.name &&
           listEquals(packageNames, other.packageNames) &&
           dailyLimitMinutes == other.dailyLimitMinutes &&
+          mapEquals(dailyLimitsByDay, other.dailyLimitsByDay) &&
           bonusMinutes == other.bonusMinutes &&
           usedMinutes == other.usedMinutes &&
           mapEquals(perAppLimitsMinutes, other.perAppLimitsMinutes) &&
@@ -366,27 +429,35 @@ class AppCategoryRule {
           allowedEndMinute == other.allowedEndMinute;
 
   @override
-  int get hashCode =>
-      id.hashCode ^
-      name.hashCode ^
-      Object.hashAll(packageNames) ^
-      dailyLimitMinutes.hashCode ^
-      bonusMinutes.hashCode ^
-      usedMinutes.hashCode ^
-      Object.hashAll(
-        perAppLimitsMinutes.entries.map((e) => Object.hash(e.key, e.value)),
-      ) ^
-      (iconName?.hashCode ?? 0) ^
-      (colorHex?.hashCode ?? 0) ^
-      timeWindowEnabled.hashCode ^
-      allowedStartHour.hashCode ^
-      allowedStartMinute.hashCode ^
-      allowedEndHour.hashCode ^
-      allowedEndMinute.hashCode;
+  int get hashCode {
+    final sortedDailyEntries = dailyLimitsByDay.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    final sortedPerAppEntries = perAppLimitsMinutes.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    return id.hashCode ^
+        name.hashCode ^
+        Object.hashAll(packageNames) ^
+        dailyLimitMinutes.hashCode ^
+        Object.hashAll(
+          sortedDailyEntries.map((e) => Object.hash(e.key, e.value)),
+        ) ^
+        bonusMinutes.hashCode ^
+        usedMinutes.hashCode ^
+        Object.hashAll(
+          sortedPerAppEntries.map((e) => Object.hash(e.key, e.value)),
+        ) ^
+        (iconName?.hashCode ?? 0) ^
+        (colorHex?.hashCode ?? 0) ^
+        timeWindowEnabled.hashCode ^
+        allowedStartHour.hashCode ^
+        allowedStartMinute.hashCode ^
+        allowedEndHour.hashCode ^
+        allowedEndMinute.hashCode;
+  }
 
   @override
   String toString() =>
-      'AppCategoryRule(id: $id, name: $name, limit: $dailyLimitMinutes, used: $usedMinutes, bonus: $bonusMinutes, apps: ${packageNames.length}, perAppLimits: ${perAppLimitsMinutes.length}, timeWindowEnabled: $timeWindowEnabled, window: $allowedTimeWindowFormatted)';
+      'AppCategoryRule(id: $id, name: $name, limit: $dailyLimitMinutes, dailyLimitsByDay: $dailyLimitsByDay, used: $usedMinutes, bonus: $bonusMinutes, apps: ${packageNames.length}, perAppLimits: ${perAppLimitsMinutes.length}, timeWindowEnabled: $timeWindowEnabled, window: $allowedTimeWindowFormatted)';
 }
 
 @immutable
