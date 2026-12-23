@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'pairing/device_list_screen.dart';
 import 'pairing/pairing_repository.dart';
@@ -15,8 +16,16 @@ import 'comms/comms_repository.dart';
 import 'alarm_clock/alarm_clock_repository.dart';
 import 'l10n/app_strings.dart';
 
+const SystemUiOverlayStyle _systemUiOverlayStyle = SystemUiOverlayStyle(
+  statusBarColor: Colors.transparent,
+  statusBarIconBrightness: Brightness.light,
+  systemNavigationBarColor: Colors.transparent,
+  systemNavigationBarIconBrightness: Brightness.light,
+);
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setSystemUIOverlayStyle(_systemUiOverlayStyle);
   await AppStrings.loadSavedLocale();
 
   runApp(
@@ -61,31 +70,34 @@ class _FamilyLinkBuddyParentAppState extends State<FamilyLinkBuddyParentApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      onGenerateTitle: (ctx) => AppStrings.of(ctx).appName,
-      debugShowCheckedModeBanner: false,
-      locale: AppStrings.currentLocale,
-      supportedLocales: const [
-        Locale('de'),
-        Locale('en'),
-      ],
-      localizationsDelegates: const [
-        _FallbackMaterialLocalizationsDelegate(),
-        _FallbackCupertinoLocalizationsDelegate(),
-        DefaultWidgetsLocalizations.delegate,
-      ],
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        primaryColor: const Color(0xFF6366F1),
-        scaffoldBackgroundColor: const Color(0xFF0F172A),
-        colorScheme: const ColorScheme.dark(
-          primary: Color(0xFF6366F1),
-          secondary: Color(0xFF8B5CF6),
-          surface: Color(0xFF1E293B),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: _systemUiOverlayStyle,
+      child: MaterialApp(
+        onGenerateTitle: (ctx) => AppStrings.of(ctx).appName,
+        debugShowCheckedModeBanner: false,
+        locale: AppStrings.currentLocale,
+        supportedLocales: const [
+          Locale('de'),
+          Locale('en'),
+        ],
+        localizationsDelegates: const [
+          _FallbackMaterialLocalizationsDelegate(),
+          _FallbackCupertinoLocalizationsDelegate(),
+          DefaultWidgetsLocalizations.delegate,
+        ],
+        theme: ThemeData(
+          brightness: Brightness.dark,
+          primaryColor: const Color(0xFF6366F1),
+          scaffoldBackgroundColor: const Color(0xFF0F172A),
+          colorScheme: const ColorScheme.dark(
+            primary: Color(0xFF6366F1),
+            secondary: Color(0xFF8B5CF6),
+            surface: Color(0xFF1E293B),
+          ),
+          useMaterial3: true,
         ),
-        useMaterial3: true,
+        home: const InitialRouter(),
       ),
-      home: const InitialRouter(),
     );
   }
 }

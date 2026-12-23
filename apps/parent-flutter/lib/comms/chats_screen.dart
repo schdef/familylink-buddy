@@ -352,7 +352,12 @@ class _ChatsScreenState extends State<ChatsScreen> {
                   child: threads.isEmpty
                       ? _buildEmptyState(strings, repo.chats.isEmpty)
                       : ListView.builder(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                          padding: EdgeInsets.fromLTRB(
+                            16,
+                            8,
+                            16,
+                            16 + MediaQuery.paddingOf(context).bottom,
+                          ),
                           itemCount: threads.length,
                           itemBuilder: (context, index) {
                             final thread = threads[index];
@@ -824,7 +829,12 @@ class ChatConversationDetailScreen extends StatelessWidget {
               ),
             )
           : ListView.builder(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                16,
+                16,
+                16 + MediaQuery.paddingOf(context).bottom,
+              ),
               itemCount: thread.messages.length,
               itemBuilder: (context, index) {
                 final msg = thread.messages[index];

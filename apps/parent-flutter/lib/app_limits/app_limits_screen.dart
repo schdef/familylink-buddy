@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
@@ -408,7 +409,12 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
     final blocked = state.blacklistedPackages;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        16 + MediaQuery.paddingOf(context).bottom,
+      ),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 800),
@@ -671,6 +677,7 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: const Color(0xFF1E293B),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -699,7 +706,12 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
     final categories = state.categories;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        16 + MediaQuery.paddingOf(context).bottom,
+      ),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 800),
@@ -1496,6 +1508,7 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: colorScheme.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -1768,7 +1781,12 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
     final history = repo.appHistory;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        16 + MediaQuery.paddingOf(context).bottom,
+      ),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 800),
@@ -2087,32 +2105,46 @@ class _SearchableAppChecklistModalState
           app.packageName.toLowerCase().contains(query);
     }).toList();
 
+    final mediaQuery = MediaQuery.of(context);
+    final keyboardInset = mediaQuery.viewInsets.bottom;
+    final bottomSafeInset = mediaQuery.padding.bottom;
+    final availableHeight = math.max(
+      240.0,
+      mediaQuery.size.height -
+          mediaQuery.viewPadding.top -
+          keyboardInset -
+          bottomSafeInset,
+    );
+    final maxSheetContentHeight = math.min(
+      availableHeight * 0.75,
+      math.max(0.0, availableHeight - 40.0),
+    );
+
     return Padding(
-      padding: EdgeInsets.only(
-        top: 20,
-        left: 16,
-        right: 16,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
-      ),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.75,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Handle bar
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF475569),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
+      padding: EdgeInsets.only(bottom: keyboardInset),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 20, 16, 20),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: maxSheetContentHeight,
             ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Handle bar
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF475569),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
             const SizedBox(height: 16),
 
             // Header
@@ -2284,7 +2316,9 @@ class _SearchableAppChecklistModalState
           ],
         ),
       ),
-    );
+    ),
+  ),
+);
   }
 }
 
@@ -3388,32 +3422,46 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
     }).toList();
     final maxPoolLimit = _currentMaxPoolLimitMinutes;
 
+    final mediaQuery = MediaQuery.of(context);
+    final keyboardInset = mediaQuery.viewInsets.bottom;
+    final bottomSafeInset = mediaQuery.padding.bottom;
+    final availableHeight = math.max(
+      240.0,
+      mediaQuery.size.height -
+          mediaQuery.viewPadding.top -
+          keyboardInset -
+          bottomSafeInset,
+    );
+    final maxSheetContentHeight = math.min(
+      availableHeight * 0.90,
+      math.max(0.0, availableHeight - 24.0),
+    );
+
     return Padding(
-      padding: EdgeInsets.only(
-        top: 12,
-        left: 16,
-        right: 16,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 12,
-      ),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.90,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Handle bar
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: colorScheme.outlineVariant,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
+      padding: EdgeInsets.only(bottom: keyboardInset),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: maxSheetContentHeight,
             ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Handle bar
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: colorScheme.outlineVariant,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
             const SizedBox(height: 8),
 
             // Title
@@ -3901,7 +3949,9 @@ class _CategoryEditorModalState extends State<_CategoryEditorModal> {
           ],
         ),
       ),
-    );
+    ),
+  ),
+);
   }
 }
 

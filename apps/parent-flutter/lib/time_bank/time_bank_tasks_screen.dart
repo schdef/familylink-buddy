@@ -354,7 +354,12 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
                       ),
                     )
                   : ListView.builder(
-                      padding: const EdgeInsets.all(24),
+                      padding: EdgeInsets.fromLTRB(
+                        24,
+                        24,
+                        24,
+                        88 + MediaQuery.paddingOf(context).bottom,
+                      ),
                       itemCount: repo.tasks.length,
                       itemBuilder: (context, index) {
                         final task = repo.tasks[index];
@@ -405,7 +410,12 @@ class _TimeBankTasksScreenState extends State<TimeBankTasksScreen> with SingleTi
                       ),
                     )
                   : ListView.builder(
-                      padding: const EdgeInsets.all(24),
+                      padding: EdgeInsets.fromLTRB(
+                        24,
+                        24,
+                        24,
+                        88 + MediaQuery.paddingOf(context).bottom,
+                      ),
                       itemCount: repo.rewards.length,
                       itemBuilder: (context, index) {
                         final reward = repo.rewards[index];

@@ -320,6 +320,7 @@ class _CommsScreenState extends State<CommsScreen>
 
     showModalBottomSheet<void>(
       context: context,
+      useSafeArea: true,
       backgroundColor: const Color(0xFF1E293B),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -327,6 +328,7 @@ class _CommsScreenState extends State<CommsScreen>
       builder: (sheetCtx) {
         final parentReaction = msg.reactions['parent'];
         return SafeArea(
+          top: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
             child: Column(

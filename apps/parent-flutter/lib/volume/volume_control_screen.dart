@@ -1767,7 +1767,12 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
             child: ScrollConfiguration(
               behavior: _ScrollBehavior(),
               child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
+                padding: EdgeInsets.fromLTRB(
+                  24,
+                  24,
+                  24,
+                  24 + MediaQuery.paddingOf(context).bottom,
+                ),
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 800),

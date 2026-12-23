@@ -167,50 +167,63 @@ class _TimeBankActivityScreenState extends State<TimeBankActivityScreen> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceAround,
                     children: [
-                      Column(
-                        children: [
-                          Text(
-                            strings.earned,
-                            style: const TextStyle(
-                              color: Color(0xFF94A3B8),
-                              fontSize: 14,
+                      Expanded(
+                        child: Column(
+                          children: [
+                            Text(
+                              strings.earned,
+                              style: const TextStyle(
+                                color: Color(0xFF94A3B8),
+                                fontSize: 14,
+                              ),
+                              overflow: TextOverflow.ellipsis,
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            '+$earned${strings.shortMinuteUnit} ⏳',
-                            style: const TextStyle(
-                              color: Color(0xFF10B981),
-                              fontSize: 24,
-                              fontWeight: FontWeight.bold,
+                            const SizedBox(height: 8),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                '+$earned${strings.shortMinuteUnit} ⏳',
+                                style: const TextStyle(
+                                  color: Color(0xFF10B981),
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                       Container(
                         width: 1,
                         height: 40,
+                        margin: const EdgeInsets.symmetric(horizontal: 8),
                         color: const Color(0xFF334155),
                       ),
-                      Column(
-                        children: [
-                          Text(
-                            strings.spent,
-                            style: const TextStyle(
-                              color: Color(0xFF94A3B8),
-                              fontSize: 14,
+                      Expanded(
+                        child: Column(
+                          children: [
+                            Text(
+                              strings.spent,
+                              style: const TextStyle(
+                                color: Color(0xFF94A3B8),
+                                fontSize: 14,
+                              ),
+                              overflow: TextOverflow.ellipsis,
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            '-$spent${strings.shortMinuteUnit} ⏳',
-                            style: const TextStyle(
-                              color: Color(0xFFEF4444),
-                              fontSize: 24,
-                              fontWeight: FontWeight.bold,
+                            const SizedBox(height: 8),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                '-$spent${strings.shortMinuteUnit} ⏳',
+                                style: const TextStyle(
+                                  color: Color(0xFFEF4444),
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -227,7 +240,12 @@ class _TimeBankActivityScreenState extends State<TimeBankActivityScreen> {
                         ),
                       )
                     : ListView.builder(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        padding: EdgeInsets.fromLTRB(
+                          24,
+                          0,
+                          24,
+                          16 + MediaQuery.paddingOf(context).bottom,
+                        ),
                         itemCount: filteredTxs.length,
                         itemBuilder: (context, index) {
                           final tx = filteredTxs[index];

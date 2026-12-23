@@ -518,6 +518,7 @@ class _PairingScreenState extends State<PairingScreen> {
           color: const Color(0xFF1E293B),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: SafeArea(
+            top: false,
             child: Row(
               children: [
                 Expanded(

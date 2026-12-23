@@ -30,7 +30,12 @@ class _TimeBankSettingsScreenState extends State<TimeBankSettingsScreen> {
         builder: (context, repo, child) {
           final strings = context.strings;
           return ListView(
-            padding: const EdgeInsets.all(24),
+            padding: EdgeInsets.fromLTRB(
+              24,
+              24,
+              24,
+              24 + MediaQuery.paddingOf(context).bottom,
+            ),
             children: [
               // Main description card
               Container(

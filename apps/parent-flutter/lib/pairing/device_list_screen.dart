@@ -386,7 +386,12 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(strings.myChildren),
+            Flexible(
+              child: Text(
+                strings.myChildren,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
             const SizedBox(width: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -475,7 +480,12 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                   ),
                 )
               : ListView.builder(
-                  padding: const EdgeInsets.all(16),
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    16,
+                    16,
+                    88 + MediaQuery.paddingOf(context).bottom,
+                  ),
                   itemCount: _devices.length,
                   itemBuilder: (context, index) {
                     final device = _devices[index];
