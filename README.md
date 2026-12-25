@@ -16,35 +16,40 @@
 
 ## 📱 Visual Overview & Screenshots
 
-| Parent Control Dashboard | 1-Second QR-Code Pairing |
+| Parent Control Dashboard (`Focus` & `Quick Pause`) | 1-Second QR-Code Pairing |
 | :---: | :---: |
 | <img src="docs/screenshots/parent_dashboard.png" width="360" alt="Parent Control Dashboard" /> | <img src="docs/screenshots/parent_pairing.png" width="360" alt="1-Second QR-Code Pairing" /> |
-| *Real-time Spotify track info, 1-tap remote audio stop, volume sliders, and quick action tiles.* | *Instant local Wi-Fi pairing via QR-code scan or IP/PIN entry without accounts or cloud setup.* |
+| *Real-time Spotify track info, 1-tap remote audio stop, live alarm & shared-pool status, and Quick Pause presets.* | *Instant local Wi-Fi pairing via QR-code scan or IP/PIN entry without accounts or cloud setup.* |
+
+| Instant Household Pause / Focus Mode | Multi-Kid Device List & Household Pause |
+| :---: | :---: |
+| <img src="docs/screenshots/parent_pause_mode.png" width="360" alt="Instant Household Pause & Focus Mode" /> | <img src="docs/screenshots/parent_device_list.png" width="360" alt="Multi-Kid Device List & Household Pause" /> |
+| *`PauseModeSheet`: Dinner (30m), Homework (60m) with Learning-app access, custom duration/label, audio stop, and 1-child or All-children targeting.* | *`DeviceListScreen`: Household Pause All card (`Dinner`, `Homework`, `Resume All`), live LAN status, paused & health badges, and Time Bank / Chat shortcuts.* |
+
+| Protection Health Check | Daily Automatic Settings Backup & Restore |
+| :---: | :---: |
+| <img src="docs/screenshots/parent_protection_health.png" width="360" alt="Protection Health Check" /> | <img src="docs/screenshots/parent_backup_settings.png" width="360" alt="Daily Automatic Settings Backup & Restore" /> |
+| *`ProtectionHealthScreen`: 15 live critical & feature permission checks (including Accessibility zombie detection) with actionable fix guidance.* | *`BackupSettingsScreen`: 7-day rotating local/SAF daily auto-backups, Android OS Auto Backup support (zero cloud SDKs), manual export, and validated restore.* |
 
 | WhatsApp-Style Family Chat & Voice Notes | Time Bank & Task Rewards |
 | :---: | :---: |
 | <img src="docs/screenshots/parent_walkie_talkie_chat.png" width="360" alt="WhatsApp-Style Family Chat & Voice Notes" /> | <img src="docs/screenshots/parent_time_bank.png" width="360" alt="Time Bank & Task Rewards" /> |
-| *`CommsScreen`: parent-child text chat, `.m4a` voice messages with 24-bar waveforms, Play/Pause, edit/delete, and emoji reactions.* | *`TimeBankScreen`: Time Coins balance, chore/task rewards, and shared pool ledger.* |
+| *`CommsScreen`: parent-child text chat, `.m4a` voice messages with 24-bar waveforms, delivery/read checkmarks, edit/delete, and emoji reactions.* | *`TimeBankScreen`: persistent Time Coin wallet, chore/task rewards, and shared pool ledger.* |
 
-| Kid Alarm Clock | Multi-Kid Device List |
+| Kid Alarm Clock | App Limits, Per-Day Schedules & Time Windows |
 | :---: | :---: |
-| <img src="docs/screenshots/parent_alarm_clock.png" width="360" alt="Kid Alarm Clock" /> | <img src="docs/screenshots/parent_device_list.png" width="360" alt="Multi-Kid Device List" /> |
-| *`AlarmClockScreen`: weekday wake-up schedule, snooze, and remote alarm stop.* | *`DeviceListScreen`: direct device switcher from the dashboard, live LAN status, unread Chat badges, and Time Bank & Chat shortcuts.* |
+| <img src="docs/screenshots/parent_alarm_clock.png" width="360" alt="Kid Alarm Clock" /> | <img src="docs/screenshots/parent_app_limits.png" width="360" alt="App Limits, Per-Day Schedules & Time Windows" /> |
+| *`AlarmClockScreen`: weekday wake-up schedule, snooze, and remote alarm stop.* | *Shared daily pools with weekday/weekend or custom per-day limits (e.g. Mon–Fri 30 min · Sat–Sun 60 min), allowed time windows, per-app caps, and quick bonus buttons.* |
 
 | Communication & Calls Monitor | WhatsApp & SMS Message Feeds |
 | :---: | :---: |
 | <img src="docs/screenshots/parent_calls_monitoring.png" width="360" alt="Calls Activity Monitoring" /> | <img src="docs/screenshots/parent_chats_monitoring.png" width="360" alt="Chats & Messaging Monitoring" /> |
 | *Live call logs (Incoming, Outgoing, Missed), call durations, contact avatars, and search.* | *Chat notifications log from WhatsApp and SMS with search, app filters, and thread history.* |
 
-| App Limits & Category Quotas | Bedtime & Nightly Wi-Fi Automation |
+| Bedtime & Nightly Wi-Fi Automation | Silent Camera & Remote Screenshots |
 | :---: | :---: |
-| <img src="docs/screenshots/parent_app_limits.png" width="360" alt="App Limits & Category Quotas" /> | <img src="docs/screenshots/parent_bedtime.png" width="360" alt="Bedtime Schedule & Wi-Fi Automation" /> |
-| *Daily category quotas (Games, Streaming, Social), reliable foreground timer tracking, +15m bonus buttons, and instant app closer.* | *Automated bedtime/wake-up hours, weekday selection, and auto Wi-Fi deactivation.* |
-
-| Silent Camera & Remote Screenshots |
-| :---: |
-| <img src="docs/screenshots/parent_camera_screenshots.png" width="360" alt="Silent Camera & Remote Screenshots" /> |
-| *Silent front/back camera photo capture (flash OFF) and live remote screen capture gallery.* |
+| <img src="docs/screenshots/parent_bedtime.png" width="360" alt="Bedtime Schedule & Wi-Fi Automation" /> | <img src="docs/screenshots/parent_camera_screenshots.png" width="360" alt="Silent Camera & Remote Screenshots" /> |
+| *Automated bedtime/wake-up hours, weekday selection, and auto Wi-Fi deactivation.* | *Silent front/back camera photo capture (flash OFF) and live remote screen capture gallery.* |
 
 ---
 
@@ -169,11 +174,12 @@ Most third-party parental control apps upload private screenshots, camera photos
 * **1-Tap Direct Block:** Instantly block any app directly from the history view.
 * **Searchable Available Apps Picker:** Filter and search installed launcher apps with smart Spotify exclusion (ensuring music remains accessible unless explicitly blocked).
 
-### ⏳ 11. Shared Category Limits & Bonus Minutes
-* **Category Time Tracking:** Group apps into shared categories (e.g. *Gaming*, *Streaming*, *Social*) with shared daily minute limits.
-* **Reliable Foreground Game Timer Tracking:** `ForegroundAppTracker` combines live foreground accessibility window inspection with `UsageStats` event resolution so transient overlays (such as `SystemUI`, keyboards, permission prompts, or Play Games popups) do not pause active category countdowns.
-* **Auto-Close on Limit Exceeded:** Automatically closes any app in the category once the daily quota is reached.
-* **Quick Bonus Buttons:** Grant **+15 min** or **+30 min** bonus time directly from the parent app with a single tap.
+### ⏳ 11. Shared Category Limits, Per-Day Schedules, Time Windows & Per-App Caps
+* **Shared Category Time Pools:** Group apps into shared categories (e.g. *Games*, *Streaming*, *Social*) with per-app caps (`perAppLimitsMinutes`) inside each shared daily pool.
+* **Per-Day Category Schedules (`dailyLimitsByDay`):** Choose **Every day**, **Weekdays & Weekend** (e.g. Mon–Fri 30 min & Sat–Sun 60 min), or **Custom per day** (Mon–Sun, including `0` min to block a category on specific days), with automatic midnight rollover.
+* **Allowed Time Windows:** Restrict any category to specific daily allowed hours (e.g. `15:00 – 19:00`, same-day or overnight) that cannot be bypassed by bonus minutes.
+* **Reliable Foreground Game Timer Tracking:** `ForegroundAppTracker` combines live foreground accessibility window inspection with `UsageStats` event resolution so transient overlays (`SystemUI`, keyboards, permission prompts, Play Games popups) do not pause active category countdowns.
+* **Auto-Close & Quick Bonus Buttons:** Automatically closes apps when quotas or windows are exceeded, and lets parents grant **-15 min**, **+15 min**, or **+30 min** adjustments with one tap.
 
 ### 🌙 12. Bedtime Schedule & Wi-Fi Automation
 * **Automated Bedtime Hours:** Set specific bedtime and wakeup times per weekday.
@@ -220,6 +226,20 @@ Most third-party parental control apps upload private screenshots, camera photos
 * **German Default with Full English Localization:** Defaults to German (`de`) across Android (`values/strings.xml` and `values-de/strings.xml`) and Flutter/Web (`AppStringsDe`), with complete English translations (`values-en/strings.xml` and `AppStringsEn`).
 * **Manual In-App Language Toggle:** Switch languages on the fly via the top bar selector (`EN` / `DE`) with persisted preferences.
 
+### ⏸️ 22. Instant Household "Pause All / Homework & Dinner Mode"
+* **1-Tap Household & Single-Child Presets:** Pause one tablet or **all paired children's devices simultaneously** for **Dinner (30m)**, **Homework (60m)**, or a custom duration/label (`POST /pause_mode`, `POST /resume_mode`) right from the Device List or Focus dashboard.
+* **Optional Learning-Apps Access & Audio Stop:** Homework mode keeps apps in the *Learning* category accessible while blocking games, videos, and music (Spotify/entertainment are not exempted during pause) and optionally stops active media playback immediately.
+* **Calm Child Countdown UI & Auto-Expiry:** Persists across restarts on the child tablet, displays a calm live countdown card on the child dashboard plus a floating countdown pill overlay, and automatically resumes when time expires or when parents tap **Resume Now / Resume All**.
+
+### 🩺 23. Child Protection Health Check
+* **15 Live Permission & Service Diagnostics:** Authenticated `GET /health_status` checks all 4 critical protections (Accessibility live vs. zombie state, Usage Access, Battery Optimization exemption, Background Service) plus 9 recommended feature permissions (Overlay, Exact Alarms, Full-Screen Intent, Notifications, Chat Notification Access, DND, Camera, Call Logs, 4-Digit Parent PIN).
+* **Actionable Parent Visibility:** Compact health summaries surface on the Focus tab warning banner, Overview status card, and Multi-Kid Device List badges, linking directly to `ProtectionHealthScreen` with step-by-step fix instructions.
+
+### 💾 24. Daily Automatic Settings Backup & Restore (Local + Android OS Auto Backup)
+* **7-Day Rotating Local / SAF Auto-Backups:** Automatically saves a daily JSON settings snapshot (paired devices, app categories, per-day limits, bedtime schedules, alarms, Time Bank, and language preferences — excluding transient logs) into a user-selected Android Storage Access Framework folder or default app backup folder, keeping the last 7 daily files.
+* **Android OS Auto Backup (Zero Cloud SDKs):** Configured via `android:allowBackup="true"` with `backup_rules.xml` and `data_extraction_rules.xml` so Android's built-in device backup protects parent settings without adding any cloud SDKs or breaking F-Droid readiness.
+* **1-Tap Export & Validated Restore:** Export a copy anywhere, or restore from any saved backup with a confirmation preview (timestamp, device & category counts) and best-effort LAN sync to online child tablets.
+
 ---
 
 ## 🏗️ Repository Architecture
@@ -233,21 +253,25 @@ familylink-buddy/
 │   │   │   ├── values-de/    # German string resources
 │   │   │   └── values-en/    # English string resources
 │   │   └── app/src/main/java/com/familylink/buddy/child/
-│   │       ├── data/         # AccessibilityAutoRecovery, ForegroundAppTracker, CommunicationDatabaseHelper, TimeBankData, AlarmClockConfig, UpdateManager
-│   │       ├── service/      # LocalHttpServer (Port 8085), Accessibility, Bedtime, CommsActivity, KidAlarmService
-│   │       ├── ui/           # SetupWizardScreen, SetupGuideDialog, ParentPinDialog, SharedPoolDashboard
+│   │       ├── data/         # AppLimitsManager, ProtectionHealthChecker, ForegroundAppTracker, BedtimeWifiPolicy, CommunicationDatabaseHelper, TimeBankData, AlarmClockConfig, UpdateManager
+│   │       ├── service/      # LocalHttpServer (Port 8085), Accessibility, WidgetUpdateService, Bedtime, CommsActivity, KidAlarmService
+│   │       ├── ui/           # SetupWizardScreen, SetupGuideDialog, ParentPinDialog, SharedPoolDashboard, CoinCelebrationActivity
 │   │       └── widget/       # FamilyBuddyWidget (Glance home widget with unread Chat badge)
 │   └── parent-flutter/       # Cross-Platform Parent App (Flutter Android & Web PWA, Material3)
+│       ├── android/          # Native SAF BackupStorageHelper, Auto Backup XML rules, WLAN SSE ChatMonitorForegroundService
 │       ├── lib/
-│       │   ├── l10n/         # Reactive bilingual dictionary (EN & DE)
-│       │   ├── volume/       # Dashboard, volume sliders, live Spotify stop card
+│       │   ├── l10n/         # Reactive bilingual dictionary (DE default & EN)
+│       │   ├── backup/       # Daily rotating local/SAF backup & validated restore (`SettingsBackupService`, `BackupSettingsScreen`)
+│       │   ├── health/       # Child protection health monitor (`ProtectionHealthRepository`, `ProtectionHealthScreen`)
+│       │   ├── pause_mode/   # Instant Household Pause / Dinner & Homework Mode (`PauseModeRepository`, `PauseModeSheet`)
+│       │   ├── volume/       # Focus & Overview dashboard, volume sliders, live Spotify stop card
 │       │   ├── comms/        # Family Chat & Voice Messages, ChatNotificationService, Calls & Chats monitoring
-│       │   ├── time_bank/    # Time Bank, Time Coins, chores & ledger history
+│       │   ├── time_bank/    # Persistent Time Coin wallet, chores, rewards & ledger history
 │       │   ├── alarm_clock/  # Kid Alarm Clock scheduling & remote stop
-│       │   ├── app_limits/   # Blacklist & category quotas
+│       │   ├── app_limits/   # Blacklist, shared categories, per-day limits, time windows & history
 │       │   ├── bedtime/      # Bedtime & Wi-Fi automation
 │       │   ├── screenshot/   # Remote screen & silent camera capture
-│       │   ├── pairing/      # LAN discovery, QR code pairing & DeviceListScreen
+│       │   ├── pairing/      # LAN discovery, QR code pairing & DeviceListScreen (with Household Pause All)
 │       │   └── updater/      # In-App updater & P2P tablet update push
 │       └── web/              # Progressive Web App manifest, index.html & service worker
 ├── docs/

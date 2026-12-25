@@ -15,6 +15,8 @@ import 'package:parent_app/alarm_clock/alarm_clock_screen.dart';
 import 'package:parent_app/app_limits/app_limits_model.dart';
 import 'package:parent_app/app_limits/app_limits_repository.dart';
 import 'package:parent_app/app_limits/app_limits_screen.dart';
+import 'package:parent_app/backup/backup_settings_screen.dart';
+import 'package:parent_app/backup/settings_backup_service.dart';
 import 'package:parent_app/bedtime/bedtime_repository.dart';
 import 'package:parent_app/bedtime/bedtime_schedule.dart';
 import 'package:parent_app/bedtime/bedtime_schedule_screen.dart';
@@ -24,11 +26,16 @@ import 'package:parent_app/comms/comms_models.dart';
 import 'package:parent_app/comms/comms_repository.dart';
 import 'package:parent_app/comms/comms_screen.dart';
 import 'package:parent_app/comms/walkie_talkie_audio_service.dart';
+import 'package:parent_app/health/protection_health_model.dart';
+import 'package:parent_app/health/protection_health_repository.dart';
+import 'package:parent_app/health/protection_health_screen.dart';
 import 'package:parent_app/l10n/app_strings.dart';
 import 'package:parent_app/pairing/device_list_screen.dart';
 import 'package:parent_app/pairing/lan_discovery_service.dart';
 import 'package:parent_app/pairing/pairing_repository.dart';
 import 'package:parent_app/pairing/pairing_screen.dart';
+import 'package:parent_app/pause_mode/pause_mode_model.dart';
+import 'package:parent_app/pause_mode/pause_mode_repository.dart';
 import 'package:parent_app/screenshot/screenshot_model.dart';
 import 'package:parent_app/screenshot/screenshot_repository.dart';
 import 'package:parent_app/screenshot/screenshot_screen.dart';
@@ -152,6 +159,37 @@ class TestPairingRepository extends PairingRepository {
   }
 }
 
+class NoOpBackupPlatformAdapter implements BackupPlatformAdapter {
+  @override
+  Future<Map<String, String>?> pickBackupFolder() async => null;
+
+  @override
+  Future<Map<String, dynamic>> writeBackupFile({
+    required String fileName,
+    required String content,
+    String? treeUri,
+    int maxKeep = 7,
+  }) async =>
+      const {'success': true, 'path': 'noop', 'rotatedDeleted': 0};
+
+  @override
+  Future<List<Map<String, dynamic>>> listBackupFiles({String? treeUri}) async =>
+      const [];
+
+  @override
+  Future<String> readBackupFile(String uriOrPath) async => '';
+
+  @override
+  Future<Map<String, dynamic>?> exportBackupFile({
+    required String fileName,
+    required String content,
+  }) async =>
+      const {'success': true};
+
+  @override
+  Future<Map<String, String>?> pickAndReadBackupFile() async => null;
+}
+
 void main() {
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -200,6 +238,7 @@ void main() {
               'sharedPoolCategoryName': 'Games',
               'sharedPoolRemainingMinutes': 26,
               'sharedPoolTotalMinutes': 60,
+              'sharedPoolTimeWindow': '15:00 – 19:00',
               'timestamp': DateTime(2026, 11, 21, 12, 0).millisecondsSinceEpoch,
             }),
             200,
@@ -230,6 +269,7 @@ void main() {
         sharedPoolCategoryName: 'Games',
         sharedPoolRemainingMinutes: 26,
         sharedPoolTotalMinutes: 60,
+        sharedPoolTimeWindow: '15:00 – 19:00',
         timestamp: DateTime(2026, 11, 21, 12, 0),
       );
 
@@ -241,6 +281,13 @@ void main() {
       final bedtimeRepo = BedtimeRepository(httpClient: volMockClient);
       final screenshotRepo = ScreenshotRepository(httpClient: volMockClient);
       final commsRepo = CommsRepository(httpClient: volMockClient);
+      final pauseRepo = PauseModeRepository(client: volMockClient);
+      final healthRepo = ProtectionHealthRepository(httpClient: volMockClient);
+      final backupService = SettingsBackupService(
+        platformAdapter: NoOpBackupPlatformAdapter(),
+        useNativeStorage: true,
+        clock: () => DateTime(2026, 12, 25, 8, 30),
+      );
 
       await tester.pumpWidget(
         MultiProvider(
@@ -252,6 +299,9 @@ void main() {
             ChangeNotifierProvider<BedtimeRepository>.value(value: bedtimeRepo),
             ChangeNotifierProvider<ScreenshotRepository>.value(value: screenshotRepo),
             ChangeNotifierProvider<CommsRepository>.value(value: commsRepo),
+            ChangeNotifierProvider<PauseModeRepository>.value(value: pauseRepo),
+            ChangeNotifierProvider<ProtectionHealthRepository>.value(value: healthRepo),
+            ChangeNotifierProvider<SettingsBackupService>.value(value: backupService),
           ],
           child: MaterialApp(
             debugShowCheckedModeBanner: false,
@@ -270,6 +320,9 @@ void main() {
       );
 
       volRepo.stopPolling();
+      pauseRepo.dispose();
+      healthRepo.dispose();
+      backupService.dispose();
     });
 
     // 2. Communication & Calls Monitoring Screen (CallsScreen)
@@ -464,9 +517,23 @@ void main() {
             'com.mojang.minecraftpe',
             'com.supercell.brawlstars',
           ],
-          dailyLimitMinutes: 60,
+          dailyLimitMinutes: 30,
+          dailyLimitsByDay: {
+            1: 30,
+            2: 30,
+            3: 30,
+            4: 30,
+            5: 30,
+            6: 60,
+            7: 60,
+          },
           bonusMinutes: 15,
-          usedMinutes: 45,
+          usedMinutes: 15,
+          timeWindowEnabled: true,
+          allowedStartHour: 15,
+          allowedStartMinute: 0,
+          allowedEndHour: 19,
+          allowedEndMinute: 0,
         ),
         const AppCategoryRule(
           id: 'cat-video',
@@ -1030,14 +1097,49 @@ void main() {
         ),
       );
 
+      final mockClient = MockClient((request) async {
+        return http.Response('{"status":"ok"}', 200);
+      });
+
+      final pauseRepo = PauseModeRepository(client: mockClient);
+      pauseRepo.setStateForTesting(
+        'sec_mia_token_001',
+        const PauseModeState(
+          isActive: true,
+          label: 'Dinner',
+          preset: PauseModeState.presetDinner,
+          endsAtMillis: 0,
+          remainingSeconds: 24 * 60,
+          allowLearningApps: false,
+        ),
+      );
+
+      final healthRepo = ProtectionHealthRepository(httpClient: mockClient);
+      final backupService = SettingsBackupService(
+        platformAdapter: NoOpBackupPlatformAdapter(),
+        useNativeStorage: true,
+        clock: () => DateTime(2026, 12, 25, 8, 30),
+      );
+
       await tester.pumpWidget(
-        MaterialApp(
-          debugShowCheckedModeBanner: false,
-          locale: const Locale('en'),
-          theme: appDarkTheme,
-          home: DeviceListScreen(
-            repository: pairingRepo,
-            autoRediscover: false,
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<PauseModeRepository>.value(value: pauseRepo),
+            ChangeNotifierProvider<ProtectionHealthRepository>.value(
+              value: healthRepo,
+            ),
+            ChangeNotifierProvider<SettingsBackupService>.value(
+              value: backupService,
+            ),
+          ],
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            locale: const Locale('en'),
+            theme: appDarkTheme,
+            home: DeviceListScreen(
+              repository: pairingRepo,
+              autoRediscover: false,
+            ),
           ),
         ),
       );
@@ -1048,6 +1150,284 @@ void main() {
         find.byType(MaterialApp),
         matchesGoldenFile('../../../docs/screenshots/parent_device_list.png'),
       );
+
+      pauseRepo.dispose();
+      healthRepo.dispose();
+      backupService.dispose();
+    });
+
+    // 12. Pause / Focus Mode Sheet (showPauseModeSheet over VolumeControlScreen)
+    testWidgets('parent_pause_mode', (tester) async {
+      await tester.runAsync(() async => await loadRealFonts());
+      tester.view.physicalSize = const Size(412 * 3, 892 * 3);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.binding.setSurfaceSize(const Size(412, 892));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final volMockClient = MockClient((request) async {
+        if (request.url.path == '/volume_report') {
+          return http.Response(
+            jsonEncode({
+              'mediaVolume': 10,
+              'ringtoneVolume': 7,
+              'alarmVolume': 12,
+              'maxMediaVolume': 15,
+              'maxRingtoneVolume': 15,
+              'maxAlarmVolume': 15,
+              'isMuted': false,
+              'isMusicActive': false,
+              'alarmEnabled': true,
+              'alarmHour': 6,
+              'alarmMinute': 45,
+              'alarmDays': [1, 2, 3, 4, 5],
+              'sharedPoolCategoryName': 'Games',
+              'sharedPoolRemainingMinutes': 26,
+              'sharedPoolTotalMinutes': 60,
+              'pauseActive': true,
+              'pauseLabel': 'Dinner',
+              'pausePreset': 'dinner',
+              'pauseEndsAtMillis': 0,
+              'pauseRemainingSeconds': 24 * 60,
+              'pauseAllowLearning': false,
+              'timestamp': DateTime(2026, 11, 21, 12, 0).millisecondsSinceEpoch,
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('{"status":"ok"}', 200);
+      });
+
+      final volRepo = VolumeRepository(httpClient: volMockClient);
+      volRepo.localIpAddress = testDevice.localIpAddress;
+      volRepo.volumeStateForTesting = VolumeState(
+        mediaVolume: 10,
+        ringtoneVolume: 7,
+        alarmVolume: 12,
+        maxMediaVolume: 15,
+        maxRingtoneVolume: 15,
+        maxAlarmVolume: 15,
+        isMuted: false,
+        isMusicActive: false,
+        alarmEnabled: true,
+        alarmHour: 6,
+        alarmMinute: 45,
+        alarmDays: const [1, 2, 3, 4, 5],
+        sharedPoolCategoryName: 'Games',
+        sharedPoolRemainingMinutes: 26,
+        sharedPoolTotalMinutes: 60,
+        pauseActive: true,
+        pauseLabel: 'Dinner',
+        pausePreset: PauseModeState.presetDinner,
+        pauseEndsAtMillis: 0,
+        pauseRemainingSeconds: 24 * 60,
+        pauseAllowLearning: false,
+        timestamp: DateTime(2026, 11, 21, 12, 0),
+      );
+
+      final pairingRepo = PairingRepository();
+      await pairingRepo.savePairedDevice(testDevice);
+      await pairingRepo.savePairedDevice(
+        PairedDevice(
+          id: 'tablet_leo',
+          name: "Leo's Tablet",
+          token: 'sec_leo_token_002',
+          localIpAddress: '192.168.1.151',
+          port: 8085,
+          lastSeen: DateTime(2026, 11, 21, 17, 45),
+        ),
+      );
+
+      final lanDiscoveryService = LanDiscoveryService(client: volMockClient);
+      final appLimitsRepo = AppLimitsRepository(httpClient: volMockClient);
+      final bedtimeRepo = BedtimeRepository(httpClient: volMockClient);
+      final screenshotRepo = ScreenshotRepository(httpClient: volMockClient);
+      final commsRepo = CommsRepository(httpClient: volMockClient);
+      final pauseRepo = PauseModeRepository(client: volMockClient);
+      pauseRepo.setStateForTesting(
+        testDevice.token,
+        const PauseModeState(
+          isActive: true,
+          label: 'Dinner',
+          preset: PauseModeState.presetDinner,
+          endsAtMillis: 0,
+          remainingSeconds: 24 * 60,
+          allowLearningApps: false,
+        ),
+      );
+      final healthRepo = ProtectionHealthRepository(httpClient: volMockClient);
+      final backupService = SettingsBackupService(
+        platformAdapter: NoOpBackupPlatformAdapter(),
+        useNativeStorage: true,
+        clock: () => DateTime(2026, 12, 25, 8, 30),
+      );
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<VolumeRepository>.value(value: volRepo),
+            Provider<PairingRepository>.value(value: pairingRepo),
+            Provider<LanDiscoveryService>.value(value: lanDiscoveryService),
+            ChangeNotifierProvider<AppLimitsRepository>.value(value: appLimitsRepo),
+            ChangeNotifierProvider<BedtimeRepository>.value(value: bedtimeRepo),
+            ChangeNotifierProvider<ScreenshotRepository>.value(value: screenshotRepo),
+            ChangeNotifierProvider<CommsRepository>.value(value: commsRepo),
+            ChangeNotifierProvider<PauseModeRepository>.value(value: pauseRepo),
+            ChangeNotifierProvider<ProtectionHealthRepository>.value(value: healthRepo),
+            ChangeNotifierProvider<SettingsBackupService>.value(value: backupService),
+          ],
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            locale: const Locale('en'),
+            theme: appDarkTheme,
+            home: VolumeControlScreen(device: testDevice),
+          ),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+
+      // Open the Material 3 Pause / Focus Mode modal bottom sheet
+      final customPauseBtn = find.byKey(const ValueKey('btn_quick_pause_custom'));
+      await tester.ensureVisible(customPauseBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(customPauseBtn);
+      await tester.pumpAndSettle();
+
+      // Select Homework preset (60m + Allow Learning Apps ON + Stop Audio ON)
+      await tester.tap(find.byKey(const ValueKey('chip_pause_preset_homework')));
+      await tester.pumpAndSettle();
+
+      await expectLater(
+        find.byType(MaterialApp),
+        matchesGoldenFile('../../../docs/screenshots/parent_pause_mode.png'),
+      );
+
+      volRepo.stopPolling();
+      pauseRepo.dispose();
+      healthRepo.dispose();
+      backupService.dispose();
+    });
+
+    // 13. Protection Health Diagnostics Screen (ProtectionHealthScreen)
+    testWidgets('parent_protection_health', (tester) async {
+      await tester.runAsync(() async => await loadRealFonts());
+      await tester.binding.setSurfaceSize(const Size(412, 892));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final mockClient = MockClient((request) async {
+        return http.Response('{"status":"ok"}', 200);
+      });
+
+      final healthRepo = ProtectionHealthRepository(httpClient: mockClient);
+      healthRepo.setReportForTesting(
+        testDevice.token,
+        ProtectionHealthReport(
+          overallStatus: 'warning',
+          criticalIssuesCount: 0,
+          warningIssuesCount: 1,
+          totalIssuesCount: 1,
+          androidSdkInt: 34,
+          appVersion: '1.2.8',
+          checks: const ProtectionHealthChecks(
+            accessibilityConnected: true,
+            accessibilityConfigured: true,
+            accessibilityMalfunctioning: false,
+            overlayGranted: true,
+            usageAccessGranted: true,
+            batteryOptimizationIgnored: true,
+            exactAlarmsGranted: false,
+            fullScreenIntentGranted: true,
+            postNotificationsGranted: true,
+            notificationListenerGranted: true,
+            dndAccessGranted: true,
+            cameraGranted: true,
+            callLogGranted: true,
+            hasParentPin: true,
+            widgetServiceRunning: true,
+          ),
+          fetchedAt: DateTime(2026, 12, 25, 10, 15),
+        ),
+      );
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<ProtectionHealthRepository>.value(
+          value: healthRepo,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            locale: const Locale('en'),
+            theme: appDarkTheme,
+            home: ProtectionHealthScreen(
+              device: testDevice,
+              localIpAddress: testDevice.localIpAddress,
+              repository: healthRepo,
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+
+      await expectLater(
+        find.byType(MaterialApp),
+        matchesGoldenFile(
+          '../../../docs/screenshots/parent_protection_health.png',
+        ),
+      );
+
+      healthRepo.dispose();
+    });
+
+    // 14. Settings Backup & Restore Screen (BackupSettingsScreen)
+    testWidgets('parent_backup_settings', (tester) async {
+      await tester.runAsync(() async => await loadRealFonts());
+      await tester.binding.setSurfaceSize(const Size(412, 892));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final lastBackupTime = DateTime(2026, 12, 25, 8, 30);
+      SharedPreferences.setMockInitialValues({
+        SettingsBackupService.keyAutoDailyEnabled: true,
+        SettingsBackupService.keyFolderUri:
+            'content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FFamilyLinkBuddy',
+        SettingsBackupService.keyFolderLabel: 'Documents/FamilyLinkBuddy',
+        SettingsBackupService.keyLastDate: '2026-12-25',
+        SettingsBackupService.keyLastTimestampMs:
+            lastBackupTime.millisecondsSinceEpoch,
+        SettingsBackupService.keyLastFileName:
+            'familylink-backup-2026-12-25.json',
+      });
+
+      final backupService = SettingsBackupService(
+        platformAdapter: NoOpBackupPlatformAdapter(),
+        useNativeStorage: true,
+        clock: () => lastBackupTime,
+      );
+      await backupService.loadPreferences();
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<SettingsBackupService>.value(
+          value: backupService,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            locale: const Locale('en'),
+            theme: appDarkTheme,
+            home: BackupSettingsScreen(service: backupService),
+          ),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+
+      await expectLater(
+        find.byType(MaterialApp),
+        matchesGoldenFile(
+          '../../../docs/screenshots/parent_backup_settings.png',
+        ),
+      );
+
+      backupService.dispose();
     });
   });
 }
