@@ -29,6 +29,7 @@ class MainActivity: FlutterActivity() {
     private var pendingPickerResult: MethodChannel.Result? = null
     private var audioHelper: WalkieTalkieAudioHelper? = null
     private var chatNotificationHelper: ChatNotificationHelper? = null
+    private var backupStorageHelper: BackupStorageHelper? = null
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -38,6 +39,13 @@ class MainActivity: FlutterActivity() {
             WalkieTalkieAudioHelper.CHANNEL_NAME
         ).setMethodCallHandler { call, result ->
             audioHelper?.handleMethodCall(call, result)
+        }
+        backupStorageHelper = BackupStorageHelper(this)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            BackupStorageHelper.CHANNEL_NAME
+        ).setMethodCallHandler { call, result ->
+            backupStorageHelper?.handleMethodCall(call, result)
         }
         val notificationChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -204,11 +212,16 @@ class MainActivity: FlutterActivity() {
         audioHelper = null
         chatNotificationHelper?.destroy()
         chatNotificationHelper = null
+        backupStorageHelper?.destroy()
+        backupStorageHelper = null
         super.onDestroy()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (backupStorageHelper?.onActivityResult(requestCode, resultCode, data) == true) {
+            return
+        }
         if (requestCode == REQUEST_CODE_PICK_APK) {
             val pickerResult = pendingPickerResult
             pendingPickerResult = null

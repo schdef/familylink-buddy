@@ -7,6 +7,7 @@ import '../l10n/app_strings.dart';
 import '../pairing/device_rediscovery_coordinator.dart';
 import '../pairing/lan_discovery_service.dart';
 import '../pairing/pairing_repository.dart';
+import '../pause_mode/pause_mode_model.dart';
 
 class VolumeState {
   final int mediaVolume;
@@ -35,6 +36,15 @@ class VolumeState {
   final int? sharedPoolTotalMinutes;
   final String? sharedPoolTimeWindow;
   final bool sharedPoolOutsideWindow;
+  final String healthStatus;
+  final int healthIssueCount;
+  final int healthCriticalCount;
+  final bool pauseActive;
+  final String pauseLabel;
+  final String pausePreset;
+  final int pauseEndsAtMillis;
+  final int pauseRemainingSeconds;
+  final bool pauseAllowLearning;
   final DateTime? timestamp;
 
   const VolumeState({
@@ -64,8 +74,26 @@ class VolumeState {
     this.sharedPoolTotalMinutes,
     this.sharedPoolTimeWindow,
     this.sharedPoolOutsideWindow = false,
+    this.healthStatus = 'healthy',
+    this.healthIssueCount = 0,
+    this.healthCriticalCount = 0,
+    this.pauseActive = false,
+    this.pauseLabel = '',
+    this.pausePreset = PauseModeState.presetCustom,
+    this.pauseEndsAtMillis = 0,
+    this.pauseRemainingSeconds = 0,
+    this.pauseAllowLearning = false,
     this.timestamp,
   });
+
+  PauseModeState get pauseModeState => PauseModeState(
+        isActive: pauseActive,
+        label: pauseLabel,
+        preset: pausePreset,
+        endsAtMillis: pauseEndsAtMillis,
+        remainingSeconds: pauseRemainingSeconds,
+        allowLearningApps: pauseAllowLearning,
+      );
 
   static String? _normalizeString(dynamic value) {
     if (value == null) return null;
@@ -90,6 +118,9 @@ class VolumeState {
   }
 
   factory VolumeState.fromJson(Map<String, dynamic> json) {
+    final pauseParsed = PauseModeState.hasPauseFields(json)
+        ? PauseModeState.fromJson(json)
+        : PauseModeState.inactive;
     return VolumeState(
       mediaVolume: json['mediaVolume'] as int? ?? -1,
       ringtoneVolume: json['ringtoneVolume'] as int? ?? -1,
@@ -118,6 +149,15 @@ class VolumeState {
       sharedPoolTotalMinutes: _parseNullableInt(json['sharedPoolTotalMinutes']),
       sharedPoolTimeWindow: _normalizeString(json['sharedPoolTimeWindow']),
       sharedPoolOutsideWindow: json['sharedPoolOutsideWindow'] == true,
+      healthStatus: _normalizeString(json['healthStatus']) ?? 'healthy',
+      healthIssueCount: _parseInt(json['healthIssueCount']).clamp(0, 999),
+      healthCriticalCount: _parseInt(json['healthCriticalCount']).clamp(0, 999),
+      pauseActive: pauseParsed.isActive,
+      pauseLabel: pauseParsed.label,
+      pausePreset: pauseParsed.preset,
+      pauseEndsAtMillis: pauseParsed.endsAtMillis,
+      pauseRemainingSeconds: pauseParsed.remainingSeconds,
+      pauseAllowLearning: pauseParsed.allowLearningApps,
       timestamp: json['timestamp'] != null
           ? DateTime.fromMillisecondsSinceEpoch(_parseInt(json['timestamp']))
           : null,
@@ -151,6 +191,15 @@ class VolumeState {
     int? sharedPoolTotalMinutes,
     String? sharedPoolTimeWindow,
     bool? sharedPoolOutsideWindow,
+    String? healthStatus,
+    int? healthIssueCount,
+    int? healthCriticalCount,
+    bool? pauseActive,
+    String? pauseLabel,
+    String? pausePreset,
+    int? pauseEndsAtMillis,
+    int? pauseRemainingSeconds,
+    bool? pauseAllowLearning,
     DateTime? timestamp,
   }) {
     return VolumeState(
@@ -187,6 +236,16 @@ class VolumeState {
           sharedPoolTimeWindow ?? this.sharedPoolTimeWindow,
       sharedPoolOutsideWindow:
           sharedPoolOutsideWindow ?? this.sharedPoolOutsideWindow,
+      healthStatus: healthStatus ?? this.healthStatus,
+      healthIssueCount: healthIssueCount ?? this.healthIssueCount,
+      healthCriticalCount: healthCriticalCount ?? this.healthCriticalCount,
+      pauseActive: pauseActive ?? this.pauseActive,
+      pauseLabel: pauseLabel ?? this.pauseLabel,
+      pausePreset: pausePreset ?? this.pausePreset,
+      pauseEndsAtMillis: pauseEndsAtMillis ?? this.pauseEndsAtMillis,
+      pauseRemainingSeconds:
+          pauseRemainingSeconds ?? this.pauseRemainingSeconds,
+      pauseAllowLearning: pauseAllowLearning ?? this.pauseAllowLearning,
       timestamp: timestamp ?? this.timestamp,
     );
   }
@@ -222,7 +281,16 @@ class VolumeState {
         other.sharedPoolRemainingMinutes == sharedPoolRemainingMinutes &&
         other.sharedPoolTotalMinutes == sharedPoolTotalMinutes &&
         other.sharedPoolTimeWindow == sharedPoolTimeWindow &&
-        other.sharedPoolOutsideWindow == sharedPoolOutsideWindow;
+        other.sharedPoolOutsideWindow == sharedPoolOutsideWindow &&
+        other.healthStatus == healthStatus &&
+        other.healthIssueCount == healthIssueCount &&
+        other.healthCriticalCount == healthCriticalCount &&
+        other.pauseActive == pauseActive &&
+        other.pauseLabel == pauseLabel &&
+        other.pausePreset == pausePreset &&
+        other.pauseEndsAtMillis == pauseEndsAtMillis &&
+        other.pauseRemainingSeconds == pauseRemainingSeconds &&
+        other.pauseAllowLearning == pauseAllowLearning;
   }
 
   @override
@@ -253,6 +321,15 @@ class VolumeState {
         sharedPoolTotalMinutes,
         sharedPoolTimeWindow,
         sharedPoolOutsideWindow,
+        healthStatus,
+        healthIssueCount,
+        healthCriticalCount,
+        pauseActive,
+        pauseLabel,
+        pausePreset,
+        pauseEndsAtMillis,
+        pauseRemainingSeconds,
+        pauseAllowLearning,
       ]);
 }
 

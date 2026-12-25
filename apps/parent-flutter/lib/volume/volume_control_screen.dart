@@ -19,6 +19,11 @@ import '../comms/chats_screen.dart';
 import '../comms/comms_screen.dart';
 import '../alarm_clock/alarm_clock_repository.dart';
 import '../alarm_clock/alarm_clock_screen.dart';
+import '../backup/backup_settings_screen.dart';
+import '../health/protection_health_screen.dart';
+import '../pause_mode/pause_mode_model.dart';
+import '../pause_mode/pause_mode_repository.dart';
+import '../pause_mode/pause_mode_sheet.dart';
 import '../updater/p2p_updater_service.dart';
 import '../updater/updater_service.dart';
 import '../l10n/app_strings.dart';
@@ -58,6 +63,8 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
   bool _otherVolumesExpanded = false;
   bool _bgNotificationsEnabled = true;
   bool _isOpeningChat = false;
+  PauseModeRepository? _fallbackPauseRepo;
+  bool _isPauseActionRunning = false;
 
   @override
   void initState() {
@@ -284,8 +291,196 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     DeviceRediscoveryCoordinator.instance.removeOnIpUpdatedListener(_onCoordinatorIpUpdated);
     _volumeRepository.removeListener(_onRepositoryUpdate);
     _volumeRepository.stopPolling();
+    _fallbackPauseRepo?.dispose();
     _animController.dispose();
     super.dispose();
+  }
+
+  PauseModeRepository _resolvePauseRepo(
+    BuildContext context, {
+    bool listen = true,
+  }) {
+    try {
+      return Provider.of<PauseModeRepository>(context, listen: listen);
+    } catch (_) {
+      _fallbackPauseRepo ??= PauseModeRepository();
+      return _fallbackPauseRepo!;
+    }
+  }
+
+  PauseModeState _resolveActivePauseState(
+    VolumeRepository repo,
+    PauseModeRepository pauseRepo,
+  ) {
+    final token = _currentDevice.token;
+    final repoPause = pauseRepo.stateForDevice(token);
+    final repoUpdatedAt = pauseRepo.lastUpdatedAtFor(token);
+    final volState = repo.volumeState;
+    final volPause = volState.pauseModeState;
+
+    if (repoPause != null) {
+      if (volState.timestamp == null ||
+          (repoUpdatedAt != null && repoUpdatedAt.isAfter(volState.timestamp!))) {
+        return repoPause;
+      }
+      if (repoUpdatedAt != null && !repoUpdatedAt.isAfter(volState.timestamp!)) {
+        return volPause.isCurrentlyActive() ? volPause : PauseModeState.inactive;
+      }
+    }
+    if (volPause.isCurrentlyActive()) {
+      return volPause;
+    }
+    if (repoPause != null && repoPause.isCurrentlyActive()) {
+      return repoPause;
+    }
+    return PauseModeState.inactive;
+  }
+
+  String _resolvePauseDisplayLabel(PauseModeState state, AppStrings strings) {
+    if (state.label.isNotEmpty) return state.label;
+    if (state.preset == PauseModeState.presetDinner) {
+      return strings.pausePresetDinner;
+    }
+    if (state.preset == PauseModeState.presetHomework) {
+      return strings.pausePresetHomework;
+    }
+    return '';
+  }
+
+  PairedDevice _currentDeviceWithEffectiveIp(VolumeRepository repo) {
+    final ip = _effectiveIp(repo);
+    return (ip != null && ip.isNotEmpty)
+        ? _currentDevice.copyWith(localIpAddress: ip)
+        : _currentDevice;
+  }
+
+  Future<void> _executePauseAction({
+    required VolumeRepository repo,
+    required List<PairedDevice> devices,
+    required int durationMinutes,
+    required String preset,
+    required String label,
+    required bool allowLearningApps,
+    required bool stopAudio,
+  }) async {
+    if (_isPauseActionRunning || devices.isEmpty) return;
+    final pauseRepo = _resolvePauseRepo(context, listen: false);
+    setState(() => _isPauseActionRunning = true);
+    try {
+      final result = await pauseRepo.activatePause(
+        devices: devices,
+        durationMinutes: durationMinutes,
+        preset: preset,
+        label: label,
+        allowLearningApps: allowLearningApps,
+        stopAudio: stopAudio,
+      );
+      if (!mounted) return;
+      _showPauseActionSnackBar(result, isResume: false);
+      if (result.anySucceeded) {
+        unawaited(repo.requestVolumeReport(_currentDevice.fcmToken));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isPauseActionRunning = false);
+      }
+    }
+  }
+
+  Future<void> _executeResumeCurrentDevice(VolumeRepository repo) async {
+    if (_isPauseActionRunning) return;
+    final pauseRepo = _resolvePauseRepo(context, listen: false);
+    final target = _currentDeviceWithEffectiveIp(repo);
+    setState(() => _isPauseActionRunning = true);
+    try {
+      final result = await pauseRepo.resumeDevices(devices: [target]);
+      if (!mounted) return;
+      _showPauseActionSnackBar(result, isResume: true);
+      if (result.anySucceeded) {
+        unawaited(repo.requestVolumeReport(_currentDevice.fcmToken));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isPauseActionRunning = false);
+      }
+    }
+  }
+
+  Future<void> _openPauseModeSheet(VolumeRepository repo) async {
+    final current = _currentDeviceWithEffectiveIp(repo);
+    final devices = _allDevices.isNotEmpty
+        ? _allDevices
+            .map((d) => d.id == current.id ? current : d)
+            .toList()
+        : <PairedDevice>[current];
+    final selection = await showPauseModeSheet(
+      context: context,
+      allDevices: devices,
+      currentDevice: current,
+      initialScopeAll: false,
+    );
+    if (!mounted || selection == null) return;
+    await _executePauseAction(
+      repo: repo,
+      devices: selection.targetDevices,
+      durationMinutes: selection.durationMinutes,
+      preset: selection.preset,
+      label: selection.label,
+      allowLearningApps: selection.allowLearningApps,
+      stopAudio: selection.stopAudio,
+    );
+  }
+
+  void _showPauseActionSnackBar(
+    HouseholdPauseResult result, {
+    required bool isResume,
+  }) {
+    final strings = context.strings;
+    final colorScheme = Theme.of(context).colorScheme;
+    final String message;
+    final Color bgColor;
+    final Color fgColor;
+
+    if (result.allSucceeded) {
+      message = isResume
+          ? strings.resumeResultAllSuccess(
+              result.successCount,
+              result.totalCount,
+            )
+          : strings.pauseResultAllSuccess(
+              result.successCount,
+              result.totalCount,
+            );
+      bgColor = colorScheme.primaryContainer;
+      fgColor = colorScheme.onPrimaryContainer;
+    } else if (result.anySucceeded) {
+      message = isResume
+          ? strings.resumeResultPartial(
+              result.successCount,
+              result.totalCount,
+              result.failureCount,
+            )
+          : strings.pauseResultPartial(
+              result.successCount,
+              result.totalCount,
+              result.failureCount,
+            );
+      bgColor = colorScheme.tertiaryContainer;
+      fgColor = colorScheme.onTertiaryContainer;
+    } else {
+      message = isResume
+          ? strings.resumeResultAllFailed
+          : strings.pauseResultAllFailed(result.totalCount);
+      bgColor = colorScheme.errorContainer;
+      fgColor = colorScheme.onErrorContainer;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message, style: TextStyle(color: fgColor)),
+        backgroundColor: bgColor,
+      ),
+    );
   }
 
   Future<void> _triggerRefresh() async {
@@ -602,6 +797,111 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     );
   }
 
+  void _openProtectionHealthScreen(VolumeRepository repo) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ProtectionHealthScreen(
+          device: _currentDevice,
+          localIpAddress: _effectiveIp(repo),
+        ),
+      ),
+    );
+  }
+
+  void _openBackupSettingsScreen() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const BackupSettingsScreen(),
+      ),
+    ).then((_) => _loadAllDevices());
+  }
+
+  Widget _buildProtectionHealthBanner(
+    BuildContext context,
+    VolumeRepository repo,
+    AppStrings strings,
+  ) {
+    final state = repo.volumeState;
+    final isCritical = state.healthStatus.toLowerCase() == 'critical' ||
+        state.healthCriticalCount > 0;
+    final accent = isCritical
+        ? const Color(0xFFEF4444)
+        : const Color(0xFFF59E0B);
+    final title = isCritical
+        ? strings.healthBannerCriticalTitle(
+            state.healthCriticalCount > 0
+                ? state.healthCriticalCount
+                : state.healthIssueCount,
+          )
+        : strings.healthBannerWarningTitle(state.healthIssueCount);
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Container(
+      key: const ValueKey('banner_protection_health'),
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: accent.withValues(alpha: 0.55), width: 1.2),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => _openProtectionHealthScreen(repo),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.2),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    isCritical
+                        ? Icons.gpp_bad_rounded
+                        : Icons.gpp_maybe_rounded,
+                    color: accent,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: colorScheme.onSurface,
+                              fontWeight: FontWeight.bold,
+                            ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        strings.healthBannerTapToInspect,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(
+                  Icons.arrow_forward_ios_rounded,
+                  size: 14,
+                  color: accent,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   String _resolveAlarmSummary(
     BuildContext context,
     VolumeState state,
@@ -796,17 +1096,283 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     );
   }
 
-  Widget _buildFocusTab(
+  Widget _buildActivePauseBanner(
+    BuildContext context,
+    VolumeRepository repo,
+    PauseModeState pauseState,
+    AppStrings strings,
+  ) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final displayLabel = _resolvePauseDisplayLabel(pauseState, strings);
+    final remainingMinutes = pauseState.computedRemainingMinutes();
+    final isBusy = _isPauseActionRunning;
+
+    return Container(
+      key: const ValueKey('banner_pause_mode_active'),
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: colorScheme.primaryContainer.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: colorScheme.primary.withValues(alpha: 0.7),
+          width: 1.2,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: colorScheme.primaryContainer,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  pauseState.preset == PauseModeState.presetDinner
+                      ? Icons.restaurant_rounded
+                      : (pauseState.preset == PauseModeState.presetHomework
+                          ? Icons.menu_book_rounded
+                          : Icons.pause_circle_filled_rounded),
+                  color: colorScheme.onPrimaryContainer,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      strings.pauseBannerTitle(displayLabel),
+                      style: textTheme.titleSmall?.copyWith(
+                        color: colorScheme.onSurface,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      strings.pauseRemainingMinutes(remainingMinutes),
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (pauseState.allowLearningApps) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                key: const ValueKey('badge_pause_learning_allowed'),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: colorScheme.secondaryContainer,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.school_rounded,
+                      size: 14,
+                      color: colorScheme.onSecondaryContainer,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      strings.pauseLearningAllowedBadge,
+                      style: textTheme.labelSmall?.copyWith(
+                        color: colorScheme.onSecondaryContainer,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            key: const ValueKey('btn_resume_pause_mode'),
+            onPressed: isBusy ? null : () => _executeResumeCurrentDevice(repo),
+            icon: const Icon(Icons.play_arrow_rounded, size: 18),
+            label: Text(
+              strings.pauseResumeNowButton,
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            style: FilledButton.styleFrom(
+              backgroundColor: colorScheme.primary,
+              foregroundColor: colorScheme.onPrimary,
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQuickPauseCard(
     BuildContext context,
     VolumeRepository repo,
     AppStrings strings,
   ) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final target = _currentDeviceWithEffectiveIp(repo);
+    final isBusy = _isPauseActionRunning;
+
+    return Container(
+      key: const ValueKey('card_quick_pause_mode'),
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colorScheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.pause_circle_outline_rounded,
+                color: colorScheme.primary,
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      strings.pauseQuickCardTitle,
+                      style: textTheme.titleSmall?.copyWith(
+                        color: colorScheme.onSurface,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(
+                      strings.pauseQuickCardSubtitle,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.tonalIcon(
+                key: const ValueKey('btn_quick_pause_dinner'),
+                onPressed: isBusy
+                    ? null
+                    : () => _executePauseAction(
+                          repo: repo,
+                          devices: [target],
+                          durationMinutes: 30,
+                          preset: PauseModeState.presetDinner,
+                          label: strings.pausePresetDinner,
+                          allowLearningApps: false,
+                          stopAudio: true,
+                        ),
+                icon: const Icon(Icons.restaurant_rounded, size: 16),
+                label: Text(strings.pausePresetDinnerChip),
+                style: FilledButton.styleFrom(
+                  backgroundColor: colorScheme.primaryContainer,
+                  foregroundColor: colorScheme.onPrimaryContainer,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+              FilledButton.tonalIcon(
+                key: const ValueKey('btn_quick_pause_homework'),
+                onPressed: isBusy
+                    ? null
+                    : () => _executePauseAction(
+                          repo: repo,
+                          devices: [target],
+                          durationMinutes: 60,
+                          preset: PauseModeState.presetHomework,
+                          label: strings.pausePresetHomework,
+                          allowLearningApps: true,
+                          stopAudio: true,
+                        ),
+                icon: const Icon(Icons.menu_book_rounded, size: 16),
+                label: Text(strings.pausePresetHomeworkChip),
+                style: FilledButton.styleFrom(
+                  backgroundColor: colorScheme.secondaryContainer,
+                  foregroundColor: colorScheme.onSecondaryContainer,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+              OutlinedButton.icon(
+                key: const ValueKey('btn_quick_pause_custom'),
+                onPressed: isBusy ? null : () => _openPauseModeSheet(repo),
+                icon: const Icon(Icons.tune_rounded, size: 16),
+                label: Text(strings.pausePresetCustom),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: colorScheme.onSurface,
+                  side: BorderSide(color: colorScheme.outlineVariant),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFocusTab(
+    BuildContext context,
+    VolumeRepository repo,
+    PauseModeRepository pauseRepo,
+    AppStrings strings,
+  ) {
     final alarmSummary = _resolveAlarmSummary(context, repo.volumeState, strings);
     final sharedPoolSummary = _resolveSharedPoolSummary(repo.volumeState, strings);
+    final activePauseState = _resolveActivePauseState(repo, pauseRepo);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (activePauseState.isCurrentlyActive())
+          _buildActivePauseBanner(context, repo, activePauseState, strings),
+        if (repo.volumeState.healthIssueCount > 0)
+          _buildProtectionHealthBanner(context, repo, strings),
         if (repo.volumeState.isMusicActive) _buildActiveAudioCard(context, repo),
 
         // 1. Live-Screenshot Hero Card
@@ -857,7 +1423,11 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
             ],
           ),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 14),
+
+        // 4. Quick Pause Card (1-tap Dinner / Homework / Custom)
+        _buildQuickPauseCard(context, repo, strings),
+        const SizedBox(height: 6),
 
         // Media Volume Slider directly in Focus
         _buildVolumeSlider(
@@ -1408,6 +1978,22 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
             ),
           ],
         ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: _buildQuickActionCard(
+                key: const ValueKey('action_pause_mode_button'),
+                icon: Icons.pause_circle_filled_rounded,
+                label: strings.quickActionPauseMode,
+                accentColor: Theme.of(context).colorScheme.primary,
+                onTap: () => _openPauseModeSheet(repo),
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(child: SizedBox.shrink()),
+          ],
+        ),
 
         const SizedBox(height: 22),
 
@@ -1443,6 +2029,44 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
                     onOpenManualP2p: () => _showP2PUpdateDialog(context, effectiveIp),
                   );
                 },
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: _buildQuickActionCard(
+                key: const ValueKey('action_protection_health_button'),
+                icon: repo.volumeState.healthCriticalCount > 0 ||
+                        repo.volumeState.healthStatus.toLowerCase() ==
+                            'critical'
+                    ? Icons.gpp_bad_rounded
+                    : (repo.volumeState.healthIssueCount > 0
+                        ? Icons.gpp_maybe_rounded
+                        : Icons.verified_user_rounded),
+                label: strings.quickActionProtectionHealth,
+                accentColor: repo.volumeState.healthCriticalCount > 0 ||
+                        repo.volumeState.healthStatus.toLowerCase() ==
+                            'critical'
+                    ? const Color(0xFFEF4444)
+                    : (repo.volumeState.healthIssueCount > 0
+                        ? const Color(0xFFF59E0B)
+                        : const Color(0xFF10B981)),
+                badgeCount: repo.volumeState.healthIssueCount,
+                badgeKey: const ValueKey('overview_health_issue_badge'),
+                onTap: () => _openProtectionHealthScreen(repo),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _buildQuickActionCard(
+                key: const ValueKey('action_backup_settings_button'),
+                icon: Icons.backup_rounded,
+                label: strings.quickActionBackup,
+                accentColor: const Color(0xFF38BDF8),
+                onTap: _openBackupSettingsScreen,
               ),
             ),
           ],
@@ -1758,6 +2382,7 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
       ),
       body: Consumer<VolumeRepository>(
         builder: (context, repo, child) {
+          final pauseRepo = _resolvePauseRepo(context, listen: true);
           final isOnline = repo.isConnected &&
               repo.lastSeen != null &&
               DateTime.now().difference(repo.lastSeen!).inMinutes < 2;
@@ -1945,7 +2570,7 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
                     const SizedBox(height: 20),
 
                     if (_selectedTabIndex == 0)
-                      _buildFocusTab(context, repo, strings)
+                      _buildFocusTab(context, repo, pauseRepo, strings)
                     else
                       _buildOverviewTab(context, repo, strings),
                   ],

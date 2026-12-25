@@ -4,6 +4,9 @@ import com.familylink.buddy.child.data.AppInterceptionResult
 import com.familylink.buddy.child.data.AppLimitsManager
 import com.familylink.buddy.child.data.AppRules
 import com.familylink.buddy.child.data.CategoryConfig
+import com.familylink.buddy.child.data.PauseModeState
+import com.familylink.buddy.child.service.WifiAccessibilityHelperService
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -1513,6 +1516,231 @@ class AppLimitsLogicTest {
         assertTrue(manager.checkMidnightReset())
         assertEquals(60, manager.getBaseDailyLimitMinutes(games))
         assertTrue(manager.onPackageChanged("com.example.game", "Game") is AppInterceptionResult.Allowed)
+    }
+
+    @Test
+    fun testPauseModeStateJsonSummaryAndCountdownFormatting() {
+        val start = 1735123456000L
+        val end = start + 30 * 60_000L // 30 min = 1800s
+        val state = PauseModeState(
+            isActive = true,
+            label = "  Dinner  ",
+            preset = "DINNER",
+            startsAtMillis = start,
+            endsAtMillis = end,
+            allowLearningApps = false
+        )
+
+        assertTrue(state.isCurrentlyActive(start))
+        assertEquals(1800L, state.remainingSeconds(start))
+        assertEquals(1800L, state.remainingSeconds(start + 1L)) // ceil rounding: 1799.999s -> 1800s
+        assertEquals(1799L, state.remainingSeconds(start + 1000L))
+        assertEquals("30:00", PauseModeState.formatCountdown(1800L))
+        assertEquals("1:05:09", PauseModeState.formatCountdown(3909L))
+
+        val json = state.toJsonObject(start)
+        assertTrue(json.getBoolean("isActive"))
+        assertEquals("Dinner", json.getString("label"))
+        assertEquals("dinner", json.getString("preset"))
+        assertEquals(start, json.getLong("startsAtMillis"))
+        assertEquals(end, json.getLong("endsAtMillis"))
+        assertEquals(1800L, json.getLong("remainingSeconds"))
+        assertFalse(json.getBoolean("allowLearningApps"))
+
+        val summary = JSONObject()
+        state.appendSummaryTo(summary, start + 60_000L)
+        assertTrue(summary.getBoolean("pauseActive"))
+        assertEquals("Dinner", summary.getString("pauseLabel"))
+        assertEquals("dinner", summary.getString("pausePreset"))
+        assertEquals(end, summary.getLong("pauseEndsAtMillis"))
+        assertEquals(1740L, summary.getLong("pauseRemainingSeconds"))
+        assertFalse(summary.getBoolean("pauseAllowLearning"))
+
+        // Once clock reaches endsAtMillis, both JSON and summary report inactive
+        assertFalse(state.isCurrentlyActive(end))
+        assertEquals(0L, state.remainingSeconds(end))
+        val expiredJson = state.toJsonObject(end)
+        assertFalse(expiredJson.getBoolean("isActive"))
+        assertEquals("", expiredJson.getString("label"))
+        assertEquals("custom", expiredJson.getString("preset"))
+        assertEquals(0L, expiredJson.getLong("remainingSeconds"))
+
+        val expiredSummary = JSONObject()
+        state.appendSummaryTo(expiredSummary, end + 5000L)
+        assertFalse(expiredSummary.getBoolean("pauseActive"))
+        assertEquals("", expiredSummary.getString("pauseLabel"))
+        assertEquals("custom", expiredSummary.getString("pausePreset"))
+        assertEquals(0L, expiredSummary.getLong("pauseEndsAtMillis"))
+        assertEquals(0L, expiredSummary.getLong("pauseRemainingSeconds"))
+        assertFalse(expiredSummary.getBoolean("pauseAllowLearning"))
+    }
+
+    @Test
+    fun testPauseModeActivationPersistenceExpiryAndClear() {
+        var now = 1_735_123_456_000L
+        val prefs = FakeSharedPreferences()
+        val manager = AppLimitsManager(currentDateProvider = { "2026-12-25" })
+        manager.setTimeMillisProvider { now }
+
+        val longLabel = "A".repeat(80)
+        val activated = manager.activatePauseMode(
+            durationMinutes = 999, // clamped to 720
+            label = "  $longLabel  ",
+            preset = "dinner",
+            allowLearningApps = false,
+            prefs = prefs
+        )
+        assertTrue(activated.isActive)
+        assertEquals(60, activated.label.length)
+        assertEquals("dinner", activated.preset)
+        assertEquals(now, activated.startsAtMillis)
+        assertEquals(now + 720 * 60_000L, activated.endsAtMillis)
+        assertFalse(activated.allowLearningApps)
+
+        // Restore into a fresh manager from SharedPreferences
+        val restored = AppLimitsManager(currentDateProvider = { "2026-12-25" })
+        restored.setTimeMillisProvider { now + 60_000L }
+        restored.loadFromPreferences(prefs)
+        val restoredState = restored.getPauseModeState()
+        assertTrue(restoredState.isCurrentlyActive(now + 60_000L))
+        assertEquals("dinner", restoredState.preset)
+        assertEquals(activated.endsAtMillis, restoredState.endsAtMillis)
+
+        // Advance clock past endsAtMillis -> auto-clears!
+        now = activated.endsAtMillis
+        restored.setTimeMillisProvider { now }
+        val expiredState = restored.getPauseModeState(prefs)
+        assertFalse(expiredState.isActive)
+        assertEquals(0L, expiredState.remainingSeconds(now))
+        assertFalse(prefs.getBoolean("key_pause_active", true))
+
+        // Re-activate and manually clear via clearPauseMode()
+        now = 1_735_200_000_000L
+        restored.setTimeMillisProvider { now }
+        restored.activatePauseMode(30, "Homework", "homework", true, prefs)
+        assertTrue(restored.getPauseModeState().isCurrentlyActive(now))
+        val cleared = restored.clearPauseMode(prefs)
+        assertFalse(cleared.isActive)
+        assertFalse(restored.getPauseModeState().isActive)
+        assertFalse(prefs.getBoolean("key_pause_active", true))
+    }
+
+    @Test
+    fun testPauseModeEnforcementBlocksGamesAndRespectsLearningAppsFlag() {
+        var now = 1_735_123_456_000L
+        val manager = AppLimitsManager(currentDateProvider = { "2026-12-25" })
+        manager.setTimeMillisProvider { now }
+
+        val gamesCat = CategoryConfig(
+            id = "cat-games",
+            name = "Games",
+            dailyMinutes = 30,
+            packages = setOf("com.roblox.client")
+        )
+        val learningCat = CategoryConfig(
+            id = "cat-learning",
+            name = "Learning",
+            dailyMinutes = 60,
+            packages = setOf("com.duolingo"),
+            icon = "school"
+        )
+        val studyCat = CategoryConfig(
+            id = "cat-custom-study",
+            name = "Hausaufgaben & Schule",
+            dailyMinutes = 45,
+            packages = setOf("com.anton.app")
+        )
+        manager.updateRules(AppRules(categories = listOf(gamesCat, learningCat, studyCat)))
+
+        // Start playing Roblox before pause mode is activated
+        assertTrue(manager.onPackageChanged("com.roblox.client", "Roblox") is AppInterceptionResult.Allowed)
+        assertEquals(AppInterceptionResult.None, manager.onTick(isScreenInteractive = true))
+        assertEquals(1L, manager.getCategoryUsageSeconds("cat-games"))
+
+        // Activate Homework Pause Mode with allowLearningApps = true
+        manager.activatePauseMode(
+            durationMinutes = 45,
+            label = "Homework",
+            preset = PauseModeState.PRESET_HOMEWORK,
+            allowLearningApps = true
+        )
+
+        // Next tick while Roblox is still foreground immediately returns BlockedPauseMode WITHOUT accumulating usage!
+        val tickBlocked = manager.onTick(isScreenInteractive = true)
+        assertTrue(tickBlocked is AppInterceptionResult.BlockedPauseMode)
+        val blockedInfo = tickBlocked as AppInterceptionResult.BlockedPauseMode
+        assertEquals("Homework", blockedInfo.label)
+        assertEquals("homework", blockedInfo.preset)
+        assertEquals(45, blockedInfo.remainingMinutes)
+        assertTrue(blockedInfo.allowLearningApps)
+        assertEquals(1L, manager.getCategoryUsageSeconds("cat-games"))
+        assertNull(manager.activeCategoryId)
+
+        // Switching to Spotify or uncategorized entertainment app is also blocked
+        val spotifyBlocked = manager.onPackageChanged("com.spotify.music", "Spotify")
+        assertTrue(spotifyBlocked is AppInterceptionResult.BlockedPauseMode)
+
+        // Learning apps in cat-learning AND keyword-matched learning category are ALLOWED
+        assertTrue(manager.isPackageAllowedInLearningMode("com.duolingo"))
+        assertTrue(manager.isPackageAllowedInLearningMode("com.anton.app"))
+        assertFalse(manager.isPackageAllowedInLearningMode("com.roblox.client"))
+
+        val duoAllowed = manager.onPackageChanged("com.duolingo", "Duolingo")
+        assertTrue(duoAllowed is AppInterceptionResult.Allowed)
+        assertEquals("cat-learning", (duoAllowed as AppInterceptionResult.Allowed).activeCategoryId)
+        assertEquals(AppInterceptionResult.None, manager.onTick(isScreenInteractive = true))
+        assertEquals(1L, manager.getCategoryUsageSeconds("cat-learning"))
+
+        val antonAllowed = manager.onPackageChanged("com.anton.app", "Anton")
+        assertTrue(antonAllowed is AppInterceptionResult.Allowed)
+
+        // Switch to Dinner Pause Mode with allowLearningApps = false -> learning apps are NOW blocked!
+        manager.activatePauseMode(
+            durationMinutes = 30,
+            label = "Dinner",
+            preset = PauseModeState.PRESET_DINNER,
+            allowLearningApps = false
+        )
+        val duoBlockedAtDinner = manager.onPackageChanged("com.duolingo", "Duolingo")
+        assertTrue(duoBlockedAtDinner is AppInterceptionResult.BlockedPauseMode)
+        assertEquals("Dinner", (duoBlockedAtDinner as AppInterceptionResult.BlockedPauseMode).label)
+        assertFalse(duoBlockedAtDinner.allowLearningApps)
+
+        // Expire pause mode -> Roblox is allowed again!
+        now += 30 * 60_000L
+        val robloxAfterExpiry = manager.onPackageChanged("com.roblox.client", "Roblox")
+        assertTrue(robloxAfterExpiry is AppInterceptionResult.Allowed)
+    }
+
+    @Test
+    fun testEssentialPauseExemptPackagesBlocksSpotifyAndAllowsSystemEssentials() {
+        val ownPkg = "com.familylink.buddy.child"
+
+        // Strictly essential packages ARE exempt during Pause Mode
+        assertTrue(WifiAccessibilityHelperService.isEssentialPauseExemptPackage(ownPkg, ownPkg))
+        assertTrue(WifiAccessibilityHelperService.isEssentialPauseExemptPackage("com.sec.android.app.launcher", ownPkg))
+        assertTrue(WifiAccessibilityHelperService.isEssentialPauseExemptPackage("com.google.android.apps.nexuslauncher", ownPkg))
+        assertTrue(WifiAccessibilityHelperService.isEssentialPauseExemptPackage("com.android.systemui", ownPkg))
+        assertTrue(WifiAccessibilityHelperService.isEssentialPauseExemptPackage("com.android.settings", ownPkg))
+        assertTrue(WifiAccessibilityHelperService.isEssentialPauseExemptPackage("com.google.android.dialer", ownPkg))
+        assertTrue(WifiAccessibilityHelperService.isEssentialPauseExemptPackage("com.android.phone", ownPkg))
+        assertTrue(WifiAccessibilityHelperService.isEssentialPauseExemptPackage("com.android.server.telecom", ownPkg))
+        assertTrue(WifiAccessibilityHelperService.isEssentialPauseExemptPackage("com.android.emergency", ownPkg))
+        assertTrue(WifiAccessibilityHelperService.isEssentialPauseExemptPackage("com.samsung.android.incallui", ownPkg))
+        assertTrue(WifiAccessibilityHelperService.isEssentialPauseExemptPackage("com.google.android.contacts", ownPkg))
+        assertTrue(
+            WifiAccessibilityHelperService.isEssentialPauseExemptPackage(
+                packageName = "org.custom.phoneapp",
+                ownPackageName = ownPkg,
+                defaultDialerPackage = "org.custom.phoneapp"
+            )
+        )
+
+        // Spotify and entertainment/game apps are explicitly NOT exempt during Pause Mode!
+        assertFalse(WifiAccessibilityHelperService.isEssentialPauseExemptPackage("com.spotify.music", ownPkg))
+        assertFalse(WifiAccessibilityHelperService.isEssentialPauseExemptPackage("com.google.android.youtube", ownPkg))
+        assertFalse(WifiAccessibilityHelperService.isEssentialPauseExemptPackage("com.roblox.client", ownPkg))
+        assertFalse(WifiAccessibilityHelperService.isEssentialPauseExemptPackage("com.duolingo", ownPkg))
     }
 
     private class FakeSharedPreferences : android.content.SharedPreferences {

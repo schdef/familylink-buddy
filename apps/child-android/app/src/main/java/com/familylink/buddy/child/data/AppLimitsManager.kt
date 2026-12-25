@@ -20,6 +20,7 @@ class AppLimitsManager(
         val cal = Calendar.getInstance()
         cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
     }
+    private var currentTimeMillisProvider: () -> Long = { System.currentTimeMillis() }
 
     constructor(
         currentDateProvider: () -> String,
@@ -48,6 +49,7 @@ class AppLimitsManager(
     private val packageUsageTodaySeconds = mutableMapOf<String, Long>()
     private val bonusMinutes = mutableMapOf<String, Int>()
     private var globalTimeBankDeltaMinutes: Int = 0
+    private var pauseModeState: PauseModeState = PauseModeState.INACTIVE
     private var lastEvaluationDate = currentDateProvider()
 
     var activePackageName: String? = null
@@ -145,6 +147,96 @@ class AppLimitsManager(
     @Synchronized
     fun setMinutesOfDayProvider(provider: () -> Int) {
         this.currentMinutesOfDayProvider = provider
+    }
+
+    @Synchronized
+    fun setTimeMillisProvider(provider: () -> Long) {
+        this.currentTimeMillisProvider = provider
+    }
+
+    @Synchronized
+    fun currentTimeMillis(): Long = currentTimeMillisProvider()
+
+    @Synchronized
+    fun getPauseModeState(prefs: SharedPreferences? = null): PauseModeState {
+        val now = currentTimeMillisProvider()
+        if (pauseModeState.isActive && now >= pauseModeState.endsAtMillis) {
+            pauseModeState = PauseModeState.INACTIVE
+            persistPreferences(prefs, "getPauseModeState_expired")
+        }
+        return pauseModeState
+    }
+
+    @Synchronized
+    fun activatePauseMode(
+        durationMinutes: Int,
+        label: String,
+        preset: String,
+        allowLearningApps: Boolean,
+        prefs: SharedPreferences? = null
+    ): PauseModeState {
+        if (durationMinutes <= 0) {
+            return clearPauseMode(prefs)
+        }
+        val clampedMinutes = durationMinutes.coerceIn(
+            PauseModeState.MIN_DURATION_MINUTES,
+            PauseModeState.MAX_DURATION_MINUTES
+        )
+        val now = currentTimeMillisProvider()
+        pauseModeState = PauseModeState(
+            isActive = true,
+            label = PauseModeState.sanitizeLabel(label),
+            preset = PauseModeState.normalizePreset(preset),
+            startsAtMillis = now,
+            endsAtMillis = now + clampedMinutes * 60_000L,
+            allowLearningApps = allowLearningApps
+        )
+        persistPreferences(prefs, "activatePauseMode")
+        return pauseModeState
+    }
+
+    @Synchronized
+    fun clearPauseMode(prefs: SharedPreferences? = null): PauseModeState {
+        pauseModeState = PauseModeState.INACTIVE
+        persistPreferences(prefs, "clearPauseMode")
+        return pauseModeState
+    }
+
+    @Synchronized
+    fun isPackageAllowedInLearningMode(packageName: String): Boolean {
+        if (packageName.isBlank()) return false
+        return rules.categories.any { category ->
+            category.packages.contains(packageName) && isLearningCategory(category)
+        }
+    }
+
+    private fun resolvePauseDisplayLabel(state: PauseModeState): String {
+        if (state.label.isNotBlank()) return state.label
+        return when (state.preset) {
+            PauseModeState.PRESET_DINNER -> appContext?.getString(R.string.pause_mode_preset_dinner) ?: "Abendessen"
+            PauseModeState.PRESET_HOMEWORK -> appContext?.getString(R.string.pause_mode_preset_homework) ?: "Hausaufgaben"
+            else -> appContext?.getString(R.string.pause_mode_preset_custom) ?: "Pause"
+        }
+    }
+
+    private fun buildPauseModeBlock(
+        state: PauseModeState,
+        nowMillis: Long
+    ): AppInterceptionResult.BlockedPauseMode {
+        val displayLabel = resolvePauseDisplayLabel(state)
+        val remainingMin = state.remainingMinutesCeil(nowMillis).coerceAtLeast(1)
+        val message = appContext?.getString(
+            R.string.pause_mode_blocked_toast,
+            displayLabel,
+            remainingMin
+        ) ?: AppInterceptionResult.formatPauseModeMessage(displayLabel, remainingMin)
+        return AppInterceptionResult.BlockedPauseMode(
+            label = displayLabel,
+            preset = state.preset,
+            remainingMinutes = remainingMin,
+            allowLearningApps = state.allowLearningApps,
+            message = message
+        )
     }
 
     /**
@@ -294,6 +386,16 @@ class AppLimitsManager(
         val displayName = if (!appName.isNullOrBlank()) appName else packageName
         activeAppName = displayName
 
+        // 0. Pause Mode takes highest priority (unless learning apps are allowed and package is a learning app)
+        val nowMillis = currentTimeMillisProvider()
+        val activePause = getPauseModeState()
+        if (activePause.isCurrentlyActive(nowMillis)) {
+            if (!(activePause.allowLearningApps && isPackageAllowedInLearningMode(packageName))) {
+                activeCategoryId = null
+                return buildPauseModeBlock(activePause, nowMillis)
+            }
+        }
+
         // 1. Blacklist check
         if (rules.blacklistedPackages.contains(packageName)) {
             activeCategoryId = null
@@ -370,8 +472,19 @@ class AppLimitsManager(
         if (!isScreenInteractive) {
             return AppInterceptionResult.None
         }
-        val catId = activeCategoryId ?: return AppInterceptionResult.None
         val pkg = activePackageName ?: return AppInterceptionResult.None
+
+        // Re-check active Pause Mode first so foreground apps are immediately evicted without accumulating usage
+        val nowMillis = currentTimeMillisProvider()
+        val activePause = getPauseModeState()
+        if (activePause.isCurrentlyActive(nowMillis)) {
+            if (!(activePause.allowLearningApps && isPackageAllowedInLearningMode(pkg))) {
+                activeCategoryId = null
+                return buildPauseModeBlock(activePause, nowMillis)
+            }
+        }
+
+        val catId = activeCategoryId ?: return AppInterceptionResult.None
         val cat = rules.categories.firstOrNull { it.id == catId } ?: return AppInterceptionResult.None
 
         // Check allowed time window before consuming any usage seconds
@@ -430,6 +543,12 @@ class AppLimitsManager(
         bonusMinutes.forEach { (k, v) -> bonusObjPut(bonusJson, k, v) }
         editor.putString(KEY_BONUS_MINUTES, bonusJson.toString())
         editor.putInt(KEY_GLOBAL_TIME_BANK_DELTA, globalTimeBankDeltaMinutes)
+        editor.putBoolean(KEY_PAUSE_ACTIVE, pauseModeState.isActive)
+        editor.putString(KEY_PAUSE_LABEL, pauseModeState.label)
+        editor.putString(KEY_PAUSE_PRESET, pauseModeState.preset)
+        editor.putLong(KEY_PAUSE_STARTS_AT_MS, pauseModeState.startsAtMillis)
+        editor.putLong(KEY_PAUSE_ENDS_AT_MS, pauseModeState.endsAtMillis)
+        editor.putBoolean(KEY_PAUSE_ALLOW_LEARNING, pauseModeState.allowLearningApps)
 
         editor.apply()
     }
@@ -468,6 +587,17 @@ class AppLimitsManager(
         if (!rulesStr.isNullOrBlank()) {
             rules = AppRules.fromJson(rulesStr)
         }
+
+        val loadedPause = PauseModeState(
+            isActive = prefs.getBoolean(KEY_PAUSE_ACTIVE, false),
+            label = PauseModeState.sanitizeLabel(prefs.getString(KEY_PAUSE_LABEL, "")),
+            preset = PauseModeState.normalizePreset(prefs.getString(KEY_PAUSE_PRESET, PauseModeState.PRESET_CUSTOM)),
+            startsAtMillis = prefs.getLong(KEY_PAUSE_STARTS_AT_MS, 0L),
+            endsAtMillis = prefs.getLong(KEY_PAUSE_ENDS_AT_MS, 0L),
+            allowLearningApps = prefs.getBoolean(KEY_PAUSE_ALLOW_LEARNING, false)
+        )
+        val nowMillis = currentTimeMillisProvider()
+        pauseModeState = if (loadedPause.isCurrentlyActive(nowMillis)) loadedPause else PauseModeState.INACTIVE
 
         val today = currentDateProvider()
         val savedDate = prefs.getString(KEY_LAST_DATE, null)
@@ -509,7 +639,29 @@ class AppLimitsManager(
         private const val KEY_PACKAGE_USAGE = "key_package_usage"
         private const val KEY_BONUS_MINUTES = "key_bonus_minutes"
         private const val KEY_GLOBAL_TIME_BANK_DELTA = "key_global_time_bank_delta"
+        private const val KEY_PAUSE_ACTIVE = "key_pause_active"
+        private const val KEY_PAUSE_LABEL = "key_pause_label"
+        private const val KEY_PAUSE_PRESET = "key_pause_preset"
+        private const val KEY_PAUSE_STARTS_AT_MS = "key_pause_starts_at_ms"
+        private const val KEY_PAUSE_ENDS_AT_MS = "key_pause_ends_at_ms"
+        private const val KEY_PAUSE_ALLOW_LEARNING = "key_pause_allow_learning"
+        private val LEARNING_NAME_KEYWORDS = listOf(
+            "learn",
+            "lernen",
+            "schule",
+            "school",
+            "homework",
+            "hausaufgaben",
+            "study"
+        )
         private val STRICT_ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+
+        fun isLearningCategory(category: CategoryConfig): Boolean {
+            if (category.id.equals("cat-learning", ignoreCase = true)) return true
+            if (category.icon?.equals("school", ignoreCase = true) == true) return true
+            val lowerName = category.name.lowercase(Locale.ROOT)
+            return LEARNING_NAME_KEYWORDS.any { lowerName.contains(it) }
+        }
 
         /**
          * Parses a strict `yyyy-MM-dd` date string into an ISO-8601 weekday (`1` = Monday .. `7` = Sunday),

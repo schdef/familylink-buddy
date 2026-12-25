@@ -762,6 +762,142 @@ abstract class AppStrings {
   String downloadUpdateHttpFailed(int statusCode);
   String get allDownloadCandidatesFailed;
   String get p2pApkOnlyAndroidDesktop;
+
+  // ===========================================================================
+  // 13. SETTINGS BACKUP & PROTECTION HEALTH CHECK
+  // ===========================================================================
+  String get backupSettingsTitle;
+  String get backupSettingsButton;
+  String get quickActionBackup;
+  String get backupStatusTitle;
+  String backupLastRunLabel(String dateTime);
+  String get backupNeverRun;
+  String backupLastFileLabel(String fileName);
+  String backupFolderLocationLabel(String folder);
+  String get backupDefaultFolderName;
+  String get backupAutoDailyTitle;
+  String get backupAutoDailySubtitle;
+  String get backupFolderSectionTitle;
+  String get backupPickFolderButton;
+  String get backupResetFolderButton;
+  String backupFolderUpdated(String folder);
+  String get backupFolderReset;
+  String get backupNowButton;
+  String get backupExportButton;
+  String get backupRestoreButton;
+  String get backupInProgress;
+  String backupSuccessToast(String fileName);
+  String backupFailedToast(String error);
+  String get backupExportSuccess;
+  String get backupExportCancelled;
+  String backupExportFailed(String error);
+  String get backupRestoreDialogTitle;
+  String get backupRestoreDialogDesc;
+  String backupPreviewFile(String fileName);
+  String backupPreviewCreatedAt(String dateTime);
+  String backupPreviewAppVersion(String version);
+  String backupPreviewDevices(int count);
+  String backupPreviewCategories(int count);
+  String get backupRestoreConfirmButton;
+  String backupRestoreSuccess(int devices, int synced);
+  String get backupRestoreInvalidFile;
+  String backupRestoreFailed(String error);
+  String get backupOsAutoBackupTitle;
+  String get backupOsAutoBackupDesc;
+  String get backupWebFallbackHint;
+  String backupLastErrorLabel(String error);
+
+  String get protectionHealthTitle;
+  String get quickActionProtectionHealth;
+  String get healthStatusHealthy;
+  String get healthStatusWarning;
+  String get healthStatusCritical;
+  String healthIssuesSummary(int count);
+  String healthCriticalBadge(int count);
+  String healthWarningBadge(int count);
+  String get healthAllGoodSubtitle;
+  String healthBannerCriticalTitle(int count);
+  String healthBannerWarningTitle(int count);
+  String get healthBannerTapToInspect;
+  String get healthSectionCritical;
+  String get healthSectionFeatures;
+  String get healthStatusOkBadge;
+  String get healthStatusMissingBadge;
+  String get healthStatusCriticalBadge;
+  String get healthStatusZombieBadge;
+  String get healthLoadFailed;
+  String healthMetaSummary(int sdkInt, String version);
+  String get healthCheckAccessibilityTitle;
+  String get healthCheckAccessibilityZombieHint;
+  String get healthCheckAccessibilityOffHint;
+  String get healthCheckUsageAccessTitle;
+  String get healthCheckUsageAccessHint;
+  String get healthCheckBatteryOptTitle;
+  String get healthCheckBatteryOptHint;
+  String get healthCheckBgServiceTitle;
+  String get healthCheckBgServiceHint;
+  String get healthCheckOverlayTitle;
+  String get healthCheckOverlayHint;
+  String get healthCheckExactAlarmsTitle;
+  String get healthCheckExactAlarmsHint;
+  String get healthCheckFullScreenIntentTitle;
+  String get healthCheckFullScreenIntentHint;
+  String get healthCheckNotificationsTitle;
+  String get healthCheckNotificationsHint;
+  String get healthCheckChatListenerTitle;
+  String get healthCheckChatListenerHint;
+  String get healthCheckDndTitle;
+  String get healthCheckDndHint;
+  String get healthCheckCameraTitle;
+  String get healthCheckCameraHint;
+  String get healthCheckCallLogTitle;
+  String get healthCheckCallLogHint;
+  String get healthCheckParentPinTitle;
+  String get healthCheckParentPinHint;
+
+  // ===========================================================================
+  // 14. HOUSEHOLD PAUSE / HOMEWORK & DINNER MODE
+  // ===========================================================================
+  String get householdPauseTitle;
+  String get householdPauseSubtitle;
+  String householdPauseActiveSummary(int active, int total);
+  String get pauseModeTitle;
+  String get pauseModeSheetTitle;
+  String get pauseModeSheetSubtitle;
+  String get pausePresetLabel;
+  String get pausePresetDinner;
+  String get pausePresetDinnerChip;
+  String get pausePresetHomework;
+  String get pausePresetHomeworkChip;
+  String get pausePresetCustom;
+  String get pauseDurationLabel;
+  String get pauseDurationHint;
+  String get pauseDurationRangeError;
+  String get pauseCustomLabelField;
+  String get pauseCustomLabelHint;
+  String get pauseAllowLearningTitle;
+  String get pauseAllowLearningSubtitle;
+  String get pauseStopAudioTitle;
+  String get pauseStopAudioSubtitle;
+  String get pauseTargetScopeLabel;
+  String get pauseScopeThisChild;
+  String pauseScopeAllChildren(int count);
+  String get pauseStartButton;
+  String get pauseResumeNowButton;
+  String get pauseResumeAllButton;
+  String get pauseQuickCardTitle;
+  String get pauseQuickCardSubtitle;
+  String get quickActionPauseMode;
+  String pauseBannerTitle(String label);
+  String pauseRemainingMinutes(int minutes);
+  String get pauseLearningAllowedBadge;
+  String pauseBadgeLabel(String label, int minutes);
+  String pauseResultAllSuccess(int succeeded, int total);
+  String pauseResultPartial(int succeeded, int total, int failed);
+  String pauseResultAllFailed(int total);
+  String resumeResultAllSuccess(int succeeded, int total);
+  String resumeResultPartial(int succeeded, int total, int failed);
+  String get resumeResultAllFailed;
 }
 
 /// English localization implementation.
@@ -1958,6 +2094,313 @@ class AppStringsEn extends AppStrings {
   String get allDownloadCandidatesFailed => 'All download candidates failed';
   @override
   String get p2pApkOnlyAndroidDesktop => 'P2P APK update is only supported on Android / desktop app.';
+
+  // 13. Settings Backup & Protection Health Check
+  @override
+  String get backupSettingsTitle => 'Settings Backup';
+  @override
+  String get backupSettingsButton => 'Settings Backup & Restore';
+  @override
+  String get quickActionBackup => 'Settings Backup';
+  @override
+  String get backupStatusTitle => 'Backup Status';
+  @override
+  String backupLastRunLabel(String dateTime) => 'Last backup: $dateTime';
+  @override
+  String get backupNeverRun => 'No backup created yet';
+  @override
+  String backupLastFileLabel(String fileName) => 'File: $fileName';
+  @override
+  String backupFolderLocationLabel(String folder) => 'Folder: $folder';
+  @override
+  String get backupDefaultFolderName => 'App Backup Folder (Default)';
+  @override
+  String get backupAutoDailyTitle => 'Daily Automatic Backup';
+  @override
+  String get backupAutoDailySubtitle =>
+      'Automatically backs up paired devices, app limits, bedtime, alarm & Time Bank once per day (keeps last 7 days).';
+  @override
+  String get backupFolderSectionTitle => 'Backup Folder';
+  @override
+  String get backupPickFolderButton => 'Choose Folder';
+  @override
+  String get backupResetFolderButton => 'Use Default';
+  @override
+  String backupFolderUpdated(String folder) => 'Backup folder set to: $folder';
+  @override
+  String get backupFolderReset => 'Reset to default app backup folder.';
+  @override
+  String get backupNowButton => 'Back Up Now';
+  @override
+  String get backupExportButton => 'Export Copy';
+  @override
+  String get backupRestoreButton => 'Restore from Backup';
+  @override
+  String get backupInProgress => 'Creating backup...';
+  @override
+  String backupSuccessToast(String fileName) => 'Backup saved: $fileName';
+  @override
+  String backupFailedToast(String error) => 'Backup failed: $error';
+  @override
+  String get backupExportSuccess => 'Backup copy exported successfully.';
+  @override
+  String get backupExportCancelled => 'Export cancelled.';
+  @override
+  String backupExportFailed(String error) => 'Export failed: $error';
+  @override
+  String get backupRestoreDialogTitle => 'Restore Settings?';
+  @override
+  String get backupRestoreDialogDesc =>
+      'This will replace your local paired devices and saved rules with the contents of this backup.';
+  @override
+  String backupPreviewFile(String fileName) => 'File: $fileName';
+  @override
+  String backupPreviewCreatedAt(String dateTime) => 'Created: $dateTime';
+  @override
+  String backupPreviewAppVersion(String version) => 'App version: v$version';
+  @override
+  String backupPreviewDevices(int count) =>
+      count == 1 ? '1 child device' : '$count child devices';
+  @override
+  String backupPreviewCategories(int count) =>
+      count == 1 ? '1 time category' : '$count time categories';
+  @override
+  String get backupRestoreConfirmButton => 'Restore Now';
+  @override
+  String backupRestoreSuccess(int devices, int synced) =>
+      'Restored $devices device(s) ($synced synced online).';
+  @override
+  String get backupRestoreInvalidFile => 'Invalid or unsupported backup file.';
+  @override
+  String backupRestoreFailed(String error) => 'Restore failed: $error';
+  @override
+  String get backupOsAutoBackupTitle => 'Android OS Auto Backup Enabled';
+  @override
+  String get backupOsAutoBackupDesc =>
+      'Your app settings are also included in Android\'s built-in device backup when switching phones — with zero external FamilyLink Buddy servers.';
+  @override
+  String get backupWebFallbackHint =>
+      'On this platform, backups are stored locally in app preferences.';
+  @override
+  String backupLastErrorLabel(String error) => 'Last error: $error';
+
+  @override
+  String get protectionHealthTitle => 'Protection Health';
+  @override
+  String get quickActionProtectionHealth => 'Protection Health';
+  @override
+  String get healthStatusHealthy => 'All Protections Active';
+  @override
+  String get healthStatusWarning => 'Recommended Permissions Missing';
+  @override
+  String get healthStatusCritical => 'Critical Protection Issues';
+  @override
+  String healthIssuesSummary(int count) =>
+      count == 1 ? '1 issue found' : '$count issues found';
+  @override
+  String healthCriticalBadge(int count) => '$count critical';
+  @override
+  String healthWarningBadge(int count) =>
+      count == 1 ? '1 warning' : '$count warnings';
+  @override
+  String get healthAllGoodSubtitle =>
+      'All core protections and feature permissions on the child tablet are active.';
+  @override
+  String healthBannerCriticalTitle(int count) => count == 1
+      ? 'Protection Alert: 1 critical issue'
+      : 'Protection Alert: $count critical issues';
+  @override
+  String healthBannerWarningTitle(int count) => count == 1
+      ? 'Protection Check: 1 item needs attention'
+      : 'Protection Check: $count items need attention';
+  @override
+  String get healthBannerTapToInspect =>
+      'Tap to inspect permissions and fix steps';
+  @override
+  String get healthSectionCritical => 'Critical Protection Checks';
+  @override
+  String get healthSectionFeatures => 'Feature Permissions & Security';
+  @override
+  String get healthStatusOkBadge => 'OK';
+  @override
+  String get healthStatusMissingBadge => 'Missing';
+  @override
+  String get healthStatusCriticalBadge => 'Critical';
+  @override
+  String get healthStatusZombieBadge => 'Malfunction';
+  @override
+  String get healthLoadFailed =>
+      'Could not load protection health from the child tablet. Make sure it is online and on the same Wi-Fi.';
+  @override
+  String healthMetaSummary(int sdkInt, String version) =>
+      'Android API $sdkInt • Child app v$version';
+  @override
+  String get healthCheckAccessibilityTitle => 'Accessibility Protection Service';
+  @override
+  String get healthCheckAccessibilityZombieHint =>
+      'The service is enabled in Android Settings but not responding (zombie state). On the tablet, open Settings → Accessibility → FamilyLink Buddy, turn it OFF and back ON.';
+  @override
+  String get healthCheckAccessibilityOffHint =>
+      'Required for app blocking, time limits, screenshots, and anti-tamper protection. Open the Setup Wizard on the child tablet and enable FamilyLink Buddy in Accessibility.';
+  @override
+  String get healthCheckUsageAccessTitle => 'Usage Access';
+  @override
+  String get healthCheckUsageAccessHint =>
+      'Required to accurately track active apps and daily screen-time pools. Enable Usage Access for FamilyLink Buddy in the tablet Setup Wizard.';
+  @override
+  String get healthCheckBatteryOptTitle => 'Battery Optimization Exemption';
+  @override
+  String get healthCheckBatteryOptHint =>
+      'Android may stop protection in the background. Set battery usage to Unrestricted for FamilyLink Buddy on the child tablet.';
+  @override
+  String get healthCheckBgServiceTitle => 'Background Protection Service';
+  @override
+  String get healthCheckBgServiceHint =>
+      'The local LAN server and protection watcher are not running. Open the FamilyLink Buddy app on the child tablet to restart it.';
+  @override
+  String get healthCheckOverlayTitle => 'Floating Overlay Permission';
+  @override
+  String get healthCheckOverlayHint =>
+      'Allows displaying the remaining time bubble and lock/pause banners on the tablet.';
+  @override
+  String get healthCheckExactAlarmsTitle => 'Exact Alarms';
+  @override
+  String get healthCheckExactAlarmsHint =>
+      'Needed so Kid Alarm Clock and Bedtime schedules fire reliably on time.';
+  @override
+  String get healthCheckFullScreenIntentTitle => 'Full-Screen Alarm Intent';
+  @override
+  String get healthCheckFullScreenIntentHint =>
+      'Allows the Kid Alarm Clock to wake the lock screen when ringing.';
+  @override
+  String get healthCheckNotificationsTitle => 'Notifications Permission';
+  @override
+  String get healthCheckNotificationsHint =>
+      'Allows foreground service notifications, chat alerts, and limit warnings on the child tablet.';
+  @override
+  String get healthCheckChatListenerTitle => 'Chat Notification Access';
+  @override
+  String get healthCheckChatListenerHint =>
+      'Needed only if you want to monitor incoming WhatsApp/Telegram/SMS messages.';
+  @override
+  String get healthCheckDndTitle => 'Do Not Disturb Access';
+  @override
+  String get healthCheckDndHint =>
+      'Allows remote volume and mute controls even when Do Not Disturb is active.';
+  @override
+  String get healthCheckCameraTitle => 'Camera Permission';
+  @override
+  String get healthCheckCameraHint =>
+      'Needed for remote camera snapshots from the Live Screen tab.';
+  @override
+  String get healthCheckCallLogTitle => 'Call Logs Permission';
+  @override
+  String get healthCheckCallLogHint =>
+      'Needed only if you want to inspect call history on the child device.';
+  @override
+  String get healthCheckParentPinTitle => '4-Digit Parent PIN';
+  @override
+  String get healthCheckParentPinHint =>
+      'No Parent PIN is configured yet. Set a 4-digit PIN on the child tablet to prevent tampering with settings.';
+
+  // 14. Household Pause / Homework & Dinner Mode
+  @override
+  String get householdPauseTitle => 'Household Pause';
+  @override
+  String get householdPauseSubtitle =>
+      'Pause all kids at once for dinner or homework';
+  @override
+  String householdPauseActiveSummary(int active, int total) =>
+      '$active of $total paused';
+  @override
+  String get pauseModeTitle => 'Pause Mode';
+  @override
+  String get pauseModeSheetTitle => 'Start Pause / Focus Mode';
+  @override
+  String get pauseModeSheetSubtitle =>
+      'Temporarily pause entertainment apps across selected devices';
+  @override
+  String get pausePresetLabel => 'Preset';
+  @override
+  String get pausePresetDinner => 'Dinner';
+  @override
+  String get pausePresetDinnerChip => 'Dinner (30m)';
+  @override
+  String get pausePresetHomework => 'Homework';
+  @override
+  String get pausePresetHomeworkChip => 'Homework (60m)';
+  @override
+  String get pausePresetCustom => 'Custom';
+  @override
+  String get pauseDurationLabel => 'Duration (minutes)';
+  @override
+  String get pauseDurationHint => 'e.g. 30';
+  @override
+  String get pauseDurationRangeError => 'Enter a duration between 1 and 720 min';
+  @override
+  String get pauseCustomLabelField => 'Custom Label (optional)';
+  @override
+  String get pauseCustomLabelHint => 'e.g. Family dinner, Reading time';
+  @override
+  String get pauseAllowLearningTitle => 'Allow Learning Apps';
+  @override
+  String get pauseAllowLearningSubtitle =>
+      'Keep apps in the Learning category accessible during pause';
+  @override
+  String get pauseStopAudioTitle => 'Stop Active Audio';
+  @override
+  String get pauseStopAudioSubtitle =>
+      'Pause music, podcasts, and videos immediately';
+  @override
+  String get pauseTargetScopeLabel => 'Apply To';
+  @override
+  String get pauseScopeThisChild => 'This child only';
+  @override
+  String pauseScopeAllChildren(int count) => 'All children ($count)';
+  @override
+  String get pauseStartButton => 'Start Pause';
+  @override
+  String get pauseResumeNowButton => 'Resume Now';
+  @override
+  String get pauseResumeAllButton => 'Resume All';
+  @override
+  String get pauseQuickCardTitle => 'Quick Pause';
+  @override
+  String get pauseQuickCardSubtitle =>
+      '1-tap Dinner or Homework mode for this tablet';
+  @override
+  String get quickActionPauseMode => 'Pause / Focus';
+  @override
+  String pauseBannerTitle(String label) =>
+      label.isEmpty ? 'Pause Mode Active' : '$label Pause Active';
+  @override
+  String pauseRemainingMinutes(int minutes) => '$minutes min remaining';
+  @override
+  String get pauseLearningAllowedBadge => 'Learning apps allowed';
+  @override
+  String pauseBadgeLabel(String label, int minutes) =>
+      label.isEmpty ? 'Paused · ${minutes}m' : 'Paused ($label) · ${minutes}m';
+  @override
+  String pauseResultAllSuccess(int succeeded, int total) => total == 1
+      ? 'Pause mode activated'
+      : 'Paused $succeeded of $total devices';
+  @override
+  String pauseResultPartial(int succeeded, int total, int failed) =>
+      'Paused $succeeded of $total devices ($failed unreachable)';
+  @override
+  String pauseResultAllFailed(int total) => total == 1
+      ? 'Could not pause device (unreachable)'
+      : 'Could not pause any devices ($total unreachable)';
+  @override
+  String resumeResultAllSuccess(int succeeded, int total) => total == 1
+      ? 'Device resumed'
+      : 'Resumed $succeeded of $total devices';
+  @override
+  String resumeResultPartial(int succeeded, int total, int failed) =>
+      'Resumed $succeeded of $total devices ($failed unreachable)';
+  @override
+  String get resumeResultAllFailed =>
+      'Could not resume device (unreachable)';
 }
 
 /// German localization implementation (Default).
@@ -3157,4 +3600,313 @@ class AppStringsDe extends AppStrings {
   String get allDownloadCandidatesFailed => 'Alle Download-Quellen sind fehlgeschlagen';
   @override
   String get p2pApkOnlyAndroidDesktop => 'Das P2P-APK-Update wird nur in der Android- oder Desktop-App unterstützt.';
+
+  // 13. Settings Backup & Protection Health Check
+  @override
+  String get backupSettingsTitle => 'Einstellungs-Backup';
+  @override
+  String get backupSettingsButton => 'Backup & Wiederherstellen';
+  @override
+  String get quickActionBackup => 'Einstellungs-Backup';
+  @override
+  String get backupStatusTitle => 'Backup-Status';
+  @override
+  String backupLastRunLabel(String dateTime) => 'Letztes Backup: $dateTime';
+  @override
+  String get backupNeverRun => 'Noch kein Backup erstellt';
+  @override
+  String backupLastFileLabel(String fileName) => 'Datei: $fileName';
+  @override
+  String backupFolderLocationLabel(String folder) => 'Ordner: $folder';
+  @override
+  String get backupDefaultFolderName => 'App-Backup-Ordner (Standard)';
+  @override
+  String get backupAutoDailyTitle => 'Tägliches automatisches Backup';
+  @override
+  String get backupAutoDailySubtitle =>
+      'Sichert gekoppelte Geräte, App-Limits, Nachtruhe, Wecker & Zeitkonto einmal täglich automatisch (behält die letzten 7 Tage).';
+  @override
+  String get backupFolderSectionTitle => 'Backup-Ordner';
+  @override
+  String get backupPickFolderButton => 'Ordner wählen';
+  @override
+  String get backupResetFolderButton => 'Standard';
+  @override
+  String backupFolderUpdated(String folder) => 'Backup-Ordner geändert zu: $folder';
+  @override
+  String get backupFolderReset => 'Auf Standard-Backup-Ordner zurückgesetzt.';
+  @override
+  String get backupNowButton => 'Jetzt sichern';
+  @override
+  String get backupExportButton => 'Kopie exportieren';
+  @override
+  String get backupRestoreButton => 'Aus Backup wiederherstellen';
+  @override
+  String get backupInProgress => 'Erstelle Backup...';
+  @override
+  String backupSuccessToast(String fileName) => 'Backup gespeichert: $fileName';
+  @override
+  String backupFailedToast(String error) => 'Backup fehlgeschlagen: $error';
+  @override
+  String get backupExportSuccess => 'Backup-Kopie erfolgreich exportiert.';
+  @override
+  String get backupExportCancelled => 'Export abgebrochen.';
+  @override
+  String backupExportFailed(String error) => 'Export fehlgeschlagen: $error';
+  @override
+  String get backupRestoreDialogTitle => 'Einstellungen wiederherstellen?';
+  @override
+  String get backupRestoreDialogDesc =>
+      'Dadurch werden deine lokal gekoppelten Geräte und gespeicherten Regeln durch dieses Backup ersetzt.';
+  @override
+  String backupPreviewFile(String fileName) => 'Datei: $fileName';
+  @override
+  String backupPreviewCreatedAt(String dateTime) => 'Erstellt: $dateTime';
+  @override
+  String backupPreviewAppVersion(String version) => 'App-Version: v$version';
+  @override
+  String backupPreviewDevices(int count) =>
+      count == 1 ? '1 Kinder-Gerät' : '$count Kinder-Geräte';
+  @override
+  String backupPreviewCategories(int count) =>
+      count == 1 ? '1 Zeit-Kategorie' : '$count Zeit-Kategorien';
+  @override
+  String get backupRestoreConfirmButton => 'Jetzt wiederherstellen';
+  @override
+  String backupRestoreSuccess(int devices, int synced) =>
+      '$devices Gerät(e) wiederhergestellt ($synced online synchronisiert).';
+  @override
+  String get backupRestoreInvalidFile =>
+      'Ungültige oder nicht unterstützte Backup-Datei.';
+  @override
+  String backupRestoreFailed(String error) =>
+      'Wiederherstellung fehlgeschlagen: $error';
+  @override
+  String get backupOsAutoBackupTitle => 'Android OS Auto-Backup aktiv';
+  @override
+  String get backupOsAutoBackupDesc =>
+      'Deine App-Einstellungen werden bei einem Handywechsel auch automatisch über das integrierte Android-System-Backup gesichert – ganz ohne externe FamilyLink-Buddy-Server.';
+  @override
+  String get backupWebFallbackHint =>
+      'Auf dieser Plattform werden Backups lokal in den App-Einstellungen gespeichert.';
+  @override
+  String backupLastErrorLabel(String error) => 'Letzter Fehler: $error';
+
+  @override
+  String get protectionHealthTitle => 'Schutz-Status';
+  @override
+  String get quickActionProtectionHealth => 'Schutz-Status';
+  @override
+  String get healthStatusHealthy => 'Alle Schutzfunktionen aktiv';
+  @override
+  String get healthStatusWarning => 'Empfohlene Berechtigungen fehlen';
+  @override
+  String get healthStatusCritical => 'Kritische Schutzprobleme';
+  @override
+  String healthIssuesSummary(int count) =>
+      count == 1 ? '1 Problem gefunden' : '$count Probleme gefunden';
+  @override
+  String healthCriticalBadge(int count) => '$count kritisch';
+  @override
+  String healthWarningBadge(int count) =>
+      count == 1 ? '1 Hinweis' : '$count Hinweise';
+  @override
+  String get healthAllGoodSubtitle =>
+      'Alle Kernschutz-Funktionen und Berechtigungen auf dem Kinder-Tablet sind aktiv.';
+  @override
+  String healthBannerCriticalTitle(int count) => count == 1
+      ? 'Schutz-Warnung: 1 kritisches Problem'
+      : 'Schutz-Warnung: $count kritische Probleme';
+  @override
+  String healthBannerWarningTitle(int count) => count == 1
+      ? 'Schutz-Check: 1 Punkt prüfen'
+      : 'Schutz-Check: $count Punkte prüfen';
+  @override
+  String get healthBannerTapToInspect =>
+      'Tippen für Details und Lösungsschritte';
+  @override
+  String get healthSectionCritical => 'Kritische Schutzfunktionen';
+  @override
+  String get healthSectionFeatures => 'Funktions-Berechtigungen & Sicherheit';
+  @override
+  String get healthStatusOkBadge => 'OK';
+  @override
+  String get healthStatusMissingBadge => 'Fehlt';
+  @override
+  String get healthStatusCriticalBadge => 'Kritisch';
+  @override
+  String get healthStatusZombieBadge => 'Störung';
+  @override
+  String get healthLoadFailed =>
+      'Schutz-Status konnte nicht vom Kinder-Tablet geladen werden. Stelle sicher, dass es online und im selben WLAN ist.';
+  @override
+  String healthMetaSummary(int sdkInt, String version) =>
+      'Android API $sdkInt • Kinder-App v$version';
+  @override
+  String get healthCheckAccessibilityTitle => 'Bedienungshilfen-Schutzdienst';
+  @override
+  String get healthCheckAccessibilityZombieHint =>
+      'Der Dienst ist in den Android-Einstellungen aktiviert, reagiert aber nicht (Zombie-Zustand). Öffne auf dem Tablet Einstellungen → Bedienungshilfen → FamilyLink Buddy, schalte ihn AUS und wieder EIN.';
+  @override
+  String get healthCheckAccessibilityOffHint =>
+      'Erforderlich für App-Sperren, Zeitlimits, Screenshots und Manipulationsschutz. Öffne den Einrichtungsassistenten auf dem Kinder-Tablet und aktiviere FamilyLink Buddy in den Bedienungshilfen.';
+  @override
+  String get healthCheckUsageAccessTitle => 'Nutzungsdatenzugriff';
+  @override
+  String get healthCheckUsageAccessHint =>
+      'Erforderlich für genaue App-Erkennung und tägliche Zeitlimits. Aktiviere den Nutzungsdatenzugriff für FamilyLink Buddy im Einrichtungsassistenten.';
+  @override
+  String get healthCheckBatteryOptTitle => 'Akku-Optimierung deaktiviert';
+  @override
+  String get healthCheckBatteryOptHint =>
+      'Android kann den Schutz im Hintergrund beenden. Stelle die Akku-Nutzung für FamilyLink Buddy auf dem Tablet auf „Nicht eingeschränkt“.';
+  @override
+  String get healthCheckBgServiceTitle => 'Hintergrund-Schutzdienst';
+  @override
+  String get healthCheckBgServiceHint =>
+      'Der lokale WLAN-Server und Schutz-Dienst laufen nicht. Öffne die FamilyLink-Buddy-App auf dem Kinder-Tablet, um ihn neu zu starten.';
+  @override
+  String get healthCheckOverlayTitle => 'Über anderen Apps einblenden';
+  @override
+  String get healthCheckOverlayHint =>
+      'Ermöglicht die Anzeige des Zeitkonto-Widgets und von Pausen-/Sperr-Hinweisen auf dem Tablet.';
+  @override
+  String get healthCheckExactAlarmsTitle => 'Exakte Wecker';
+  @override
+  String get healthCheckExactAlarmsHint =>
+      'Erforderlich, damit Kinder-Wecker und Nachtruhe pünktlich auslösen.';
+  @override
+  String get healthCheckFullScreenIntentTitle => 'Vollbild-Weckeranzeige';
+  @override
+  String get healthCheckFullScreenIntentHint =>
+      'Ermöglicht dem Kinder-Wecker, den Sperrbildschirm beim Klingeln aufzuwecken.';
+  @override
+  String get healthCheckNotificationsTitle => 'Benachrichtigungen';
+  @override
+  String get healthCheckNotificationsHint =>
+      'Ermöglicht Statusmeldungen, Chat-Hinweise und Zeitlimit-Warnungen auf dem Kinder-Tablet.';
+  @override
+  String get healthCheckChatListenerTitle => 'Benachrichtigungszugriff (Chats)';
+  @override
+  String get healthCheckChatListenerHint =>
+      'Wird nur benötigt, wenn eingehende WhatsApp-/Telegram-/SMS-Nachrichten erfasst werden sollen.';
+  @override
+  String get healthCheckDndTitle => 'Bitte-nicht-stören-Zugriff';
+  @override
+  String get healthCheckDndHint =>
+      'Ermöglicht Lautstärke- und Stummschaltungs-Steuerung auch bei aktivem „Bitte nicht stören“.';
+  @override
+  String get healthCheckCameraTitle => 'Kamera-Berechtigung';
+  @override
+  String get healthCheckCameraHint =>
+      'Erforderlich für Kamera-Aufnahmen im Live-Bildschirm.';
+  @override
+  String get healthCheckCallLogTitle => 'Anrufprotokoll-Berechtigung';
+  @override
+  String get healthCheckCallLogHint =>
+      'Wird nur benötigt, wenn du das Anrufprotokoll auf dem Kinder-Gerät einsehen möchtest.';
+  @override
+  String get healthCheckParentPinTitle => '4-stellige Eltern-PIN';
+  @override
+  String get healthCheckParentPinHint =>
+      'Es ist noch keine Eltern-PIN eingerichtet. Lege auf dem Kinder-Tablet eine 4-stellige PIN fest, um Änderungen zu verhindern.';
+
+  // 14. Household Pause / Homework & Dinner Mode
+  @override
+  String get householdPauseTitle => 'Haushalts-Pause';
+  @override
+  String get householdPauseSubtitle =>
+      'Alle Kinder gleichzeitig fürs Essen oder Hausaufgaben pausieren';
+  @override
+  String householdPauseActiveSummary(int active, int total) =>
+      '$active von $total pausiert';
+  @override
+  String get pauseModeTitle => 'Pausen-Modus';
+  @override
+  String get pauseModeSheetTitle => 'Pause / Fokus-Modus starten';
+  @override
+  String get pauseModeSheetSubtitle =>
+      'Unterhaltungs-Apps auf den gewählten Geräten vorübergehend pausieren';
+  @override
+  String get pausePresetLabel => 'Vorlage';
+  @override
+  String get pausePresetDinner => 'Abendessen';
+  @override
+  String get pausePresetDinnerChip => 'Essen (30 Min.)';
+  @override
+  String get pausePresetHomework => 'Hausaufgaben';
+  @override
+  String get pausePresetHomeworkChip => 'Hausaufgaben (60 Min.)';
+  @override
+  String get pausePresetCustom => 'Eigene';
+  @override
+  String get pauseDurationLabel => 'Dauer (Minuten)';
+  @override
+  String get pauseDurationHint => 'z. B. 30';
+  @override
+  String get pauseDurationRangeError => 'Bitte 1 bis 720 Minuten eingeben';
+  @override
+  String get pauseCustomLabelField => 'Eigene Bezeichnung (optional)';
+  @override
+  String get pauseCustomLabelHint => 'z. B. Familienessen, Lesezeit';
+  @override
+  String get pauseAllowLearningTitle => 'Lern-Apps erlauben';
+  @override
+  String get pauseAllowLearningSubtitle =>
+      'Apps der Kategorie Lernen bleiben während der Pause nutzbar';
+  @override
+  String get pauseStopAudioTitle => 'Aktives Audio stoppen';
+  @override
+  String get pauseStopAudioSubtitle =>
+      'Musik, Hörspiele und Videos sofort anhalten';
+  @override
+  String get pauseTargetScopeLabel => 'Anwenden auf';
+  @override
+  String get pauseScopeThisChild => 'Nur dieses Kind';
+  @override
+  String pauseScopeAllChildren(int count) => 'Alle Kinder ($count)';
+  @override
+  String get pauseStartButton => 'Pause starten';
+  @override
+  String get pauseResumeNowButton => 'Jetzt fortsetzen';
+  @override
+  String get pauseResumeAllButton => 'Alle fortsetzen';
+  @override
+  String get pauseQuickCardTitle => 'Schnell-Pause';
+  @override
+  String get pauseQuickCardSubtitle =>
+      '1-Tippen Essen- oder Hausaufgaben-Modus für dieses Tablet';
+  @override
+  String get quickActionPauseMode => 'Pause / Fokus';
+  @override
+  String pauseBannerTitle(String label) =>
+      label.isEmpty ? 'Pausen-Modus aktiv' : 'Pause „$label“ aktiv';
+  @override
+  String pauseRemainingMinutes(int minutes) => 'Noch $minutes Min.';
+  @override
+  String get pauseLearningAllowedBadge => 'Lern-Apps erlaubt';
+  @override
+  String pauseBadgeLabel(String label, int minutes) =>
+      label.isEmpty ? 'Pausiert · $minutes Min.' : 'Pausiert ($label) · $minutes Min.';
+  @override
+  String pauseResultAllSuccess(int succeeded, int total) => total == 1
+      ? 'Pausen-Modus aktiviert'
+      : '$succeeded von $total Geräten pausiert';
+  @override
+  String pauseResultPartial(int succeeded, int total, int failed) =>
+      '$succeeded von $total Geräten pausiert ($failed nicht erreichbar)';
+  @override
+  String pauseResultAllFailed(int total) => total == 1
+      ? 'Gerät konnte nicht pausiert werden (nicht erreichbar)'
+      : 'Kein Gerät konnte pausiert werden ($total nicht erreichbar)';
+  @override
+  String resumeResultAllSuccess(int succeeded, int total) => total == 1
+      ? 'Pause beendet'
+      : '$succeeded von $total Geräten fortgesetzt';
+  @override
+  String resumeResultPartial(int succeeded, int total, int failed) =>
+      '$succeeded von $total Geräten fortgesetzt ($failed nicht erreichbar)';
+  @override
+  String get resumeResultAllFailed =>
+      'Gerät konnte nicht fortgesetzt werden (nicht erreichbar)';
 }

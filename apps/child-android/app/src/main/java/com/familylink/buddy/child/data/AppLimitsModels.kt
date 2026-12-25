@@ -431,9 +431,91 @@ data class AppRules(
     }
 }
 
+data class PauseModeState(
+    val isActive: Boolean = false,
+    val label: String = "",
+    val preset: String = PRESET_CUSTOM,
+    val startsAtMillis: Long = 0L,
+    val endsAtMillis: Long = 0L,
+    val allowLearningApps: Boolean = false
+) {
+    fun isCurrentlyActive(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        isActive && endsAtMillis > nowMillis
+
+    fun remainingSeconds(nowMillis: Long = System.currentTimeMillis()): Long =
+        if (isCurrentlyActive(nowMillis)) ((endsAtMillis - nowMillis) + 999L) / 1000L else 0L
+
+    fun remainingMinutesCeil(nowMillis: Long = System.currentTimeMillis()): Int {
+        val secs = remainingSeconds(nowMillis)
+        return if (secs <= 0L) 0 else ((secs + 59L) / 60L).toInt()
+    }
+
+    fun toJsonObject(nowMillis: Long = System.currentTimeMillis()): JSONObject {
+        val active = isCurrentlyActive(nowMillis)
+        return JSONObject().apply {
+            put("isActive", active)
+            put("label", if (active) sanitizeLabel(label) else "")
+            put("preset", if (active) normalizePreset(preset) else PRESET_CUSTOM)
+            put("startsAtMillis", if (active) startsAtMillis else 0L)
+            put("endsAtMillis", if (active) endsAtMillis else 0L)
+            put("remainingSeconds", remainingSeconds(nowMillis))
+            put("allowLearningApps", if (active) allowLearningApps else false)
+        }
+    }
+
+    fun appendSummaryTo(target: JSONObject, nowMillis: Long = System.currentTimeMillis()) {
+        val active = isCurrentlyActive(nowMillis)
+        target.put("pauseActive", active)
+        target.put("pauseLabel", if (active) sanitizeLabel(label) else "")
+        target.put("pausePreset", if (active) normalizePreset(preset) else PRESET_CUSTOM)
+        target.put("pauseEndsAtMillis", if (active) endsAtMillis else 0L)
+        target.put("pauseRemainingSeconds", remainingSeconds(nowMillis))
+        target.put("pauseAllowLearning", if (active) allowLearningApps else false)
+    }
+
+    companion object {
+        const val PRESET_DINNER = "dinner"
+        const val PRESET_HOMEWORK = "homework"
+        const val PRESET_CUSTOM = "custom"
+        const val MIN_DURATION_MINUTES = 1
+        const val MAX_DURATION_MINUTES = 720
+        const val MAX_LABEL_LENGTH = 60
+
+        val INACTIVE = PauseModeState()
+
+        fun normalizePreset(raw: String?): String = when (raw?.trim()?.lowercase(Locale.US)) {
+            PRESET_DINNER -> PRESET_DINNER
+            PRESET_HOMEWORK -> PRESET_HOMEWORK
+            else -> PRESET_CUSTOM
+        }
+
+        fun sanitizeLabel(raw: String?): String =
+            raw?.trim()?.take(MAX_LABEL_LENGTH).orEmpty()
+
+        fun formatCountdown(remainingSeconds: Long): String {
+            val safeSec = remainingSeconds.coerceAtLeast(0L)
+            val hours = safeSec / 3600L
+            val minutes = (safeSec % 3600L) / 60L
+            val seconds = safeSec % 60L
+            return if (hours > 0L) {
+                String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+            } else {
+                String.format(Locale.US, "%02d:%02d", minutes, seconds)
+            }
+        }
+    }
+}
+
 sealed class AppInterceptionResult {
     object None : AppInterceptionResult()
     data class Allowed(val activeCategoryId: String?) : AppInterceptionResult()
+    data class BlockedPauseMode(
+        val label: String,
+        val preset: String,
+        val remainingMinutes: Int,
+        val allowLearningApps: Boolean,
+        val message: String = formatPauseModeMessage(label, remainingMinutes)
+    ) : AppInterceptionResult()
     data class BlockedBlacklist(
         val packageName: String,
         val appName: String,
@@ -460,6 +542,20 @@ sealed class AppInterceptionResult {
     ) : AppInterceptionResult()
 
     companion object {
+        fun formatPauseModeMessage(
+            label: String,
+            remainingMinutes: Int,
+            template: String? = null
+        ): String {
+            val safeLabel = label.ifBlank { "Pause" }
+            val safeMin = remainingMinutes.coerceAtLeast(1)
+            return if (template != null) {
+                String.format(template, safeLabel, safeMin)
+            } else {
+                "⏸️ $safeLabel aktiv — noch $safeMin Min."
+            }
+        }
+
         fun formatBlacklistMessage(
             appName: String,
             template: String? = null

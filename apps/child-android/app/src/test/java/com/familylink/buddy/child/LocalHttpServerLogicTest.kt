@@ -7,6 +7,9 @@ import com.familylink.buddy.child.data.AudioPlaybackManager
 import com.familylink.buddy.child.data.BedtimeSchedule
 import com.familylink.buddy.child.data.CategoryConfig
 import com.familylink.buddy.child.data.FamilyChatMessage
+import com.familylink.buddy.child.data.PauseModeState
+import com.familylink.buddy.child.data.ProtectionHealthChecker
+import com.familylink.buddy.child.data.ProtectionHealthSnapshot
 import com.familylink.buddy.child.data.TimeBankState
 import com.familylink.buddy.child.data.UpdateManager
 import com.familylink.buddy.child.service.LocalHttpServer
@@ -1102,5 +1105,188 @@ class LocalHttpServerLogicTest {
         assertEquals(50, volumeSummary.getInt("sharedPoolRemainingMinutes"))
         assertEquals("15:00 \u2013 19:30", volumeSummary.getString("sharedPoolTimeWindow"))
         assertFalse(volumeSummary.getBoolean("sharedPoolOutsideWindow"))
+    }
+
+    @Test
+    fun testHealthStatusEndpointAuthAndSummaryJsonContract() {
+        val token = "sec_health_token_88"
+        assertFalse(
+            "/health_status must reject missing token",
+            LocalHttpServer.isAuthorizedRequest("/health_status", token, null)
+        )
+        assertFalse(
+            "/health_status must reject invalid token",
+            LocalHttpServer.isAuthorizedRequest("/health_status", token, "wrong_token")
+        )
+        assertTrue(
+            "/health_status must allow valid X-Buddy-Token",
+            LocalHttpServer.isAuthorizedRequest("/health_status", token, token)
+        )
+
+        val report = ProtectionHealthChecker.evaluate(
+            ProtectionHealthSnapshot(
+                accessibilityConnected = true,
+                accessibilityConfigured = true,
+                accessibilityMalfunctioning = false,
+                overlayGranted = true,
+                usageAccessGranted = true,
+                batteryOptimizationIgnored = true,
+                exactAlarmsGranted = true,
+                fullScreenIntentGranted = true,
+                postNotificationsGranted = true,
+                notificationListenerGranted = true,
+                dndAccessGranted = true,
+                cameraGranted = false,
+                callLogGranted = true,
+                hasParentPin = false,
+                widgetServiceRunning = true,
+                androidSdkInt = 34,
+                appVersion = "1.2.7"
+            )
+        )
+
+        val volumeJson = JSONObject()
+        LocalHttpServer.appendFocusSummaryToVolumeReport(
+            volumeJson,
+            AlarmClockConfig(isEnabled = false, hour = 7, minute = 0, activeDays = listOf(1, 2, 3, 4, 5)),
+            AppLimitsManager { "2026-12-25" },
+            report
+        )
+        assertEquals("warning", volumeJson.getString("healthStatus"))
+        assertEquals(2, volumeJson.getInt("healthIssueCount"))
+        assertEquals(0, volumeJson.getInt("healthCriticalCount"))
+
+        val statusJson = JSONObject().put("status", "online")
+        report.appendSummaryTo(statusJson)
+        assertEquals("warning", statusJson.getString("healthStatus"))
+        assertEquals(2, statusJson.getInt("healthIssueCount"))
+        assertEquals(0, statusJson.getInt("healthCriticalCount"))
+    }
+
+    @Test
+    fun testPauseModeEndpointsAuthParsingAndSummaryContract() {
+        val token = "sec_pause_token_42"
+        // Auth required on /pause_mode and /resume_mode
+        assertFalse(LocalHttpServer.isAuthorizedRequest("/pause_mode", token, null))
+        assertFalse(LocalHttpServer.isAuthorizedRequest("/pause_mode", token, "bad_token"))
+        assertTrue(LocalHttpServer.isAuthorizedRequest("/pause_mode", token, token))
+        assertFalse(LocalHttpServer.isAuthorizedRequest("/resume_mode", token, null))
+        assertFalse(LocalHttpServer.isAuthorizedRequest("/resume_mode", token, "bad_token"))
+        assertTrue(LocalHttpServer.isAuthorizedRequest("/resume_mode", token, token))
+
+        // Dinner preset JSON body parsing
+        val dinnerBody = JSONObject().apply {
+            put("durationMinutes", 30)
+            put("label", "  Dinner  ")
+            put("preset", "dinner")
+        }
+        val dinnerParams = LocalHttpServer.parsePauseModeRequest(dinnerBody, emptyMap())
+        assertFalse(dinnerParams.shouldClear)
+        assertEquals(30, dinnerParams.durationMinutes)
+        assertEquals("Dinner", dinnerParams.label)
+        assertEquals("dinner", dinnerParams.preset)
+        assertFalse(dinnerParams.allowLearningApps)
+        assertTrue(dinnerParams.stopAudio)
+
+        // Homework preset defaults allowLearningApps = true when omitted
+        val homeworkBody = JSONObject().apply {
+            put("durationMinutes", 45)
+            put("preset", "homework")
+            put("stopAudio", false)
+        }
+        val homeworkParams = LocalHttpServer.parsePauseModeRequest(homeworkBody, emptyMap())
+        assertFalse(homeworkParams.shouldClear)
+        assertEquals(45, homeworkParams.durationMinutes)
+        assertEquals("homework", homeworkParams.preset)
+        assertTrue(homeworkParams.allowLearningApps)
+        assertFalse(homeworkParams.stopAudio)
+
+        // Homework preset with explicit allowLearningApps = false honors explicit value
+        val homeworkStrict = LocalHttpServer.parsePauseModeRequest(
+            JSONObject().apply {
+                put("durationMinutes", 45)
+                put("preset", "homework")
+                put("allowLearningApps", false)
+            },
+            emptyMap()
+        )
+        assertFalse(homeworkStrict.allowLearningApps)
+
+        // Query param clamping (max 720) and label truncation (max 60)
+        val clampedParams = LocalHttpServer.parsePauseModeRequest(
+            null,
+            mapOf(
+                "durationMinutes" to "9999",
+                "label" to "X".repeat(80),
+                "preset" to "unknown"
+            )
+        )
+        assertFalse(clampedParams.shouldClear)
+        assertEquals(720, clampedParams.durationMinutes)
+        assertEquals(60, clampedParams.label.length)
+        assertEquals("custom", clampedParams.preset)
+        assertFalse(clampedParams.allowLearningApps)
+
+        // durationMinutes <= 0 or active == false clears pause mode
+        assertTrue(
+            LocalHttpServer.parsePauseModeRequest(
+                JSONObject().put("durationMinutes", 0),
+                emptyMap()
+            ).shouldClear
+        )
+        assertTrue(
+            LocalHttpServer.parsePauseModeRequest(
+                JSONObject().put("durationMinutes", 30).put("active", false),
+                emptyMap()
+            ).shouldClear
+        )
+
+        // Summary fields on /volume_report and /status match shared contract
+        var now = 1_735_123_456_000L
+        val manager = AppLimitsManager(currentDateProvider = { "2026-12-25" })
+        manager.setTimeMillisProvider { now }
+        manager.activatePauseMode(
+            durationMinutes = 30,
+            label = "Dinner",
+            preset = PauseModeState.PRESET_DINNER,
+            allowLearningApps = false
+        )
+
+        val volumeJson = JSONObject()
+        LocalHttpServer.appendFocusSummaryToVolumeReport(
+            volumeJson,
+            AlarmClockConfig(isEnabled = false, hour = 7, minute = 0, activeDays = listOf(1, 2, 3, 4, 5)),
+            manager
+        )
+        assertTrue(volumeJson.getBoolean("pauseActive"))
+        assertEquals("Dinner", volumeJson.getString("pauseLabel"))
+        assertEquals("dinner", volumeJson.getString("pausePreset"))
+        assertEquals(now + 1_800_000L, volumeJson.getLong("pauseEndsAtMillis"))
+        assertEquals(1800L, volumeJson.getLong("pauseRemainingSeconds"))
+        assertFalse(volumeJson.getBoolean("pauseAllowLearning"))
+
+        val statusJson2 = JSONObject().put("status", "online")
+        manager.getPauseModeState().appendSummaryTo(statusJson2, manager.currentTimeMillis())
+        assertTrue(statusJson2.getBoolean("pauseActive"))
+        assertEquals("Dinner", statusJson2.getString("pauseLabel"))
+        assertEquals("dinner", statusJson2.getString("pausePreset"))
+        assertEquals(now + 1_800_000L, statusJson2.getLong("pauseEndsAtMillis"))
+        assertEquals(1800L, statusJson2.getLong("pauseRemainingSeconds"))
+        assertFalse(statusJson2.getBoolean("pauseAllowLearning"))
+
+        // Auto-expiry reflected in summary & GET /pause_mode payload
+        now += 1_800_000L
+        val expiredPayload = manager.getPauseModeState().toJsonObject(manager.currentTimeMillis())
+        assertFalse(expiredPayload.getBoolean("isActive"))
+        assertEquals(0L, expiredPayload.getLong("remainingSeconds"))
+
+        val volumeJsonAfterExpiry = JSONObject()
+        LocalHttpServer.appendFocusSummaryToVolumeReport(
+            volumeJsonAfterExpiry,
+            AlarmClockConfig(isEnabled = false, hour = 7, minute = 0, activeDays = listOf(1, 2, 3, 4, 5)),
+            manager
+        )
+        assertFalse(volumeJsonAfterExpiry.getBoolean("pauseActive"))
+        assertEquals(0L, volumeJsonAfterExpiry.getLong("pauseRemainingSeconds"))
     }
 }

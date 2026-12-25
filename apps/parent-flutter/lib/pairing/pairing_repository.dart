@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../comms/chat_notification_service.dart';
 import '../l10n/app_strings.dart';
+import '../pause_mode/pause_mode_model.dart';
 
 class PairedDevice {
   final String id;
@@ -220,6 +221,44 @@ class PairingRepository {
     final raw = status['unreadChatCount'];
     if (raw is num) return raw.toInt().clamp(0, 9999);
     return (int.tryParse(raw?.toString() ?? '') ?? 0).clamp(0, 9999);
+  }
+
+  ({String status, int issueCount, int criticalCount}) getCachedHealthSummary(
+    String ip,
+    int port,
+  ) {
+    final status = _lastStatusCache['$ip:$port'];
+    if (status == null) {
+      return (status: 'healthy', issueCount: 0, criticalCount: 0);
+    }
+    int parseInt(dynamic raw) {
+      if (raw is num) return raw.toInt().clamp(0, 999);
+      return (int.tryParse(raw?.toString() ?? '') ?? 0).clamp(0, 999);
+    }
+
+    final rawStatus = status['healthStatus']?.toString().trim().toLowerCase();
+    final issueCount = parseInt(status['healthIssueCount']);
+    final criticalCount = parseInt(status['healthCriticalCount']);
+    final resolvedStatus = (rawStatus == 'healthy' ||
+            rawStatus == 'warning' ||
+            rawStatus == 'critical')
+        ? rawStatus!
+        : (criticalCount > 0
+            ? 'critical'
+            : (issueCount > 0 ? 'warning' : 'healthy'));
+    return (
+      status: resolvedStatus,
+      issueCount: issueCount,
+      criticalCount: criticalCount,
+    );
+  }
+
+  PauseModeState getCachedPauseSummary(String ip, int port) {
+    final status = _lastStatusCache['$ip:$port'];
+    if (status == null || !PauseModeState.hasPauseFields(status)) {
+      return PauseModeState.inactive;
+    }
+    return PauseModeState.fromJson(status);
   }
 
   Future<PairedDevice?> loadPairedDevice() async {

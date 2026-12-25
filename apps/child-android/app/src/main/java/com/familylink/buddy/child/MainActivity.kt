@@ -52,6 +52,7 @@ import com.familylink.buddy.child.service.WifiAccessibilityHelperService
 import com.familylink.buddy.child.service.BedtimeScheduleReceiver
 import com.familylink.buddy.child.service.AlarmClockReceiver
 import com.familylink.buddy.child.data.AlarmClockConfig
+import com.familylink.buddy.child.data.PauseModeState
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 
@@ -241,6 +242,22 @@ class MainActivity : ComponentActivity() {
                     val isAccessibilityMalfunctioning by isAccessibilityMalfunctioningState
                     val unreadChatCount by unreadChatCountState
                     val isServiceConnected by WifiAccessibilityHelperService.isConnectedFlow.collectAsState()
+
+                    var pauseModeState by remember {
+                        mutableStateOf(AppLimitsManager.getInstance(applicationContext).getPauseModeState())
+                    }
+                    var pauseNowMillis by remember {
+                        mutableStateOf(AppLimitsManager.getInstance(applicationContext).currentTimeMillis())
+                    }
+
+                    LaunchedEffect(Unit) {
+                        val limitsManager = AppLimitsManager.getInstance(applicationContext)
+                        while (true) {
+                            pauseModeState = limitsManager.getPauseModeState()
+                            pauseNowMillis = limitsManager.currentTimeMillis()
+                            delay(1000L)
+                        }
+                    }
 
                     LaunchedEffect(Unit) {
                         val dbHelper = CommunicationDatabaseHelper.getInstance(applicationContext)
@@ -519,6 +536,15 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     }
+                                }
+
+                                // Calm Pause Mode Banner/Card at the top of the child dashboard when active
+                                if (pauseModeState.isCurrentlyActive(pauseNowMillis)) {
+                                    PauseModeBannerCard(
+                                        pauseModeState = pauseModeState,
+                                        nowMillis = pauseNowMillis
+                                    )
+                                    Spacer(modifier = Modifier.height(14.dp))
                                 }
 
                                 // Kid-Friendly Shared Pool Pie/Donut Chart + Per-App Progress
@@ -1029,6 +1055,108 @@ private fun KidAlarmStatusCard(alarmConfig: AlarmClockConfig) {
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.primary
             )
+        }
+    }
+}
+
+@Composable
+private fun PauseModeBannerCard(
+    pauseModeState: PauseModeState,
+    nowMillis: Long
+) {
+    val presetIcon = when (pauseModeState.preset) {
+        PauseModeState.PRESET_DINNER -> "🍽️"
+        PauseModeState.PRESET_HOMEWORK -> "📚"
+        else -> "⏸️"
+    }
+    val displayTitle = pauseModeState.label.ifBlank {
+        when (pauseModeState.preset) {
+            PauseModeState.PRESET_DINNER -> stringResource(R.string.pause_mode_preset_dinner)
+            PauseModeState.PRESET_HOMEWORK -> stringResource(R.string.pause_mode_preset_homework)
+            else -> stringResource(R.string.pause_mode_preset_custom)
+        }
+    }
+    val remainingSeconds = pauseModeState.remainingSeconds(nowMillis)
+    val countdownText = PauseModeState.formatCountdown(remainingSeconds)
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.5.dp,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = presetIcon,
+                        fontSize = 26.sp
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = displayTitle,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = stringResource(R.string.pause_mode_banner_subtitle),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = countdownText,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = stringResource(R.string.pause_mode_remaining_label),
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+            }
+
+            if (pauseModeState.allowLearningApps) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f),
+                    border = androidx.compose.foundation.BorderStroke(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
+                    )
+                ) {
+                    Text(
+                        text = stringResource(R.string.pause_mode_learning_allowed_pill),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
         }
     }
 }

@@ -1,9 +1,16 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'device_rediscovery_coordinator.dart';
 import 'lan_discovery_service.dart';
 import 'pairing_screen.dart';
 import 'pairing_repository.dart';
+import '../backup/backup_settings_screen.dart';
+import '../backup/settings_backup_service.dart';
+import '../health/protection_health_screen.dart';
+import '../pause_mode/pause_mode_model.dart';
+import '../pause_mode/pause_mode_repository.dart';
+import '../pause_mode/pause_mode_sheet.dart';
 import '../volume/volume_control_screen.dart';
 import '../time_bank/time_bank_screen.dart';
 import '../comms/chat_notification_service.dart';
@@ -37,9 +44,16 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
   final Map<String, bool?> _deviceOnlineState = {};
   final Map<String, bool> _deviceSearchingState = {};
   final Map<String, int> _deviceUnreadChatCounts = {};
+  final Map<String, String> _deviceHealthStatus = {};
+  final Map<String, int> _deviceHealthIssueCounts = {};
+  final Map<String, int> _deviceHealthCriticalCounts = {};
+  final Map<String, PauseModeState> _devicePauseStates = {};
+  PauseModeRepository? _fallbackPauseRepo;
+  bool _isPauseActionRunning = false;
   StreamSubscription<String>? _openChatSub;
   bool _handledPendingNotification = false;
   bool _isOpeningChat = false;
+  bool _triggeredDailyBackup = false;
 
   @override
   void initState() {
@@ -57,14 +71,184 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
         .listen(_openChatForDeviceId);
     _loadDevices();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       UpdaterService.checkForUpdates(context);
+      if (!_triggeredDailyBackup) {
+        _triggeredDailyBackup = true;
+        try {
+          unawaited(
+            Provider.of<SettingsBackupService>(context, listen: false)
+                .maybeRunDailyBackup(),
+          );
+        } catch (_) {}
+      }
     });
   }
 
   @override
   void dispose() {
     _openChatSub?.cancel();
+    _fallbackPauseRepo?.dispose();
     super.dispose();
+  }
+
+  PauseModeRepository _resolvePauseRepo(
+    BuildContext context, {
+    bool listen = true,
+  }) {
+    try {
+      return Provider.of<PauseModeRepository>(context, listen: listen);
+    } catch (_) {
+      _fallbackPauseRepo ??= PauseModeRepository();
+      return _fallbackPauseRepo!;
+    }
+  }
+
+  PauseModeState _effectivePauseState(
+    PairedDevice device,
+    PauseModeRepository pauseRepo,
+  ) {
+    final repoState = pauseRepo.stateForDevice(device.token);
+    if (repoState != null) return repoState;
+    return _devicePauseStates[device.id] ?? PauseModeState.inactive;
+  }
+
+  String _resolvePauseDisplayLabel(PauseModeState state, AppStrings strings) {
+    if (state.label.isNotEmpty) return state.label;
+    if (state.preset == PauseModeState.presetDinner) {
+      return strings.pausePresetDinner;
+    }
+    if (state.preset == PauseModeState.presetHomework) {
+      return strings.pausePresetHomework;
+    }
+    return '';
+  }
+
+  Future<void> _executeHouseholdPause({
+    required List<PairedDevice> devices,
+    required int durationMinutes,
+    required String preset,
+    required String label,
+    required bool allowLearningApps,
+    required bool stopAudio,
+  }) async {
+    if (_isPauseActionRunning || devices.isEmpty) return;
+    final pauseRepo = _resolvePauseRepo(context, listen: false);
+    setState(() => _isPauseActionRunning = true);
+    try {
+      final result = await pauseRepo.activatePause(
+        devices: devices,
+        durationMinutes: durationMinutes,
+        preset: preset,
+        label: label,
+        allowLearningApps: allowLearningApps,
+        stopAudio: stopAudio,
+      );
+      if (!mounted) return;
+      for (final outcome in result.outcomes) {
+        if (outcome.success && outcome.state != null) {
+          _devicePauseStates[outcome.device.id] = outcome.state!;
+        }
+      }
+      setState(() {});
+      _showPauseFeedbackSnackBar(result, isResume: false);
+    } finally {
+      if (mounted) {
+        setState(() => _isPauseActionRunning = false);
+      }
+    }
+  }
+
+  Future<void> _executeHouseholdResume(List<PairedDevice> devices) async {
+    if (_isPauseActionRunning || devices.isEmpty) return;
+    final pauseRepo = _resolvePauseRepo(context, listen: false);
+    setState(() => _isPauseActionRunning = true);
+    try {
+      final result = await pauseRepo.resumeDevices(devices: devices);
+      if (!mounted) return;
+      for (final outcome in result.outcomes) {
+        if (outcome.success) {
+          _devicePauseStates[outcome.device.id] = PauseModeState.inactive;
+        }
+      }
+      setState(() {});
+      _showPauseFeedbackSnackBar(result, isResume: true);
+    } finally {
+      if (mounted) {
+        setState(() => _isPauseActionRunning = false);
+      }
+    }
+  }
+
+  Future<void> _openCustomHouseholdPauseSheet() async {
+    if (_devices.isEmpty) return;
+    final selection = await showPauseModeSheet(
+      context: context,
+      allDevices: _devices,
+      currentDevice: _devices.first,
+      initialScopeAll: _devices.length > 1,
+    );
+    if (!mounted || selection == null) return;
+    await _executeHouseholdPause(
+      devices: selection.targetDevices,
+      durationMinutes: selection.durationMinutes,
+      preset: selection.preset,
+      label: selection.label,
+      allowLearningApps: selection.allowLearningApps,
+      stopAudio: selection.stopAudio,
+    );
+  }
+
+  void _showPauseFeedbackSnackBar(
+    HouseholdPauseResult result, {
+    required bool isResume,
+  }) {
+    final strings = context.strings;
+    final colorScheme = Theme.of(context).colorScheme;
+    final String message;
+    final Color bgColor;
+    final Color fgColor;
+
+    if (result.allSucceeded) {
+      message = isResume
+          ? strings.resumeResultAllSuccess(
+              result.successCount,
+              result.totalCount,
+            )
+          : strings.pauseResultAllSuccess(
+              result.successCount,
+              result.totalCount,
+            );
+      bgColor = colorScheme.primaryContainer;
+      fgColor = colorScheme.onPrimaryContainer;
+    } else if (result.anySucceeded) {
+      message = isResume
+          ? strings.resumeResultPartial(
+              result.successCount,
+              result.totalCount,
+              result.failureCount,
+            )
+          : strings.pauseResultPartial(
+              result.successCount,
+              result.totalCount,
+              result.failureCount,
+            );
+      bgColor = colorScheme.tertiaryContainer;
+      fgColor = colorScheme.onTertiaryContainer;
+    } else {
+      message = isResume
+          ? strings.resumeResultAllFailed
+          : strings.pauseResultAllFailed(result.totalCount);
+      bgColor = colorScheme.errorContainer;
+      fgColor = colorScheme.onErrorContainer;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message, style: TextStyle(color: fgColor)),
+        backgroundColor: bgColor,
+      ),
+    );
   }
 
   void _openChatForDeviceId(String deviceId) {
@@ -131,10 +315,22 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
             if (!mounted) return;
             if (isOnline) {
               final unread = _repository.getCachedUnreadChatCount(ip, device.port);
+              final health = _repository.getCachedHealthSummary(ip, device.port);
+              final pauseSummary =
+                  _repository.getCachedPauseSummary(ip, device.port);
+              final cachedStatus = _repository.getCachedStatus(ip, device.port);
+              if (cachedStatus != null) {
+                _resolvePauseRepo(context, listen: false)
+                    .syncFromStatusMap(device.token, cachedStatus);
+              }
               setState(() {
                 _deviceOnlineState[device.id] = true;
                 _deviceSearchingState[device.id] = false;
                 _deviceUnreadChatCounts[device.id] = unread;
+                _deviceHealthStatus[device.id] = health.status;
+                _deviceHealthIssueCounts[device.id] = health.issueCount;
+                _deviceHealthCriticalCounts[device.id] = health.criticalCount;
+                _devicePauseStates[device.id] = pauseSummary;
               });
             } else if (_shouldAutoRediscover) {
               _triggerRediscovery(device);
@@ -199,6 +395,13 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
       );
       if (!mounted) return;
       final unread = _repository.getCachedUnreadChatCount(newIp, device.port);
+      final health = _repository.getCachedHealthSummary(newIp, device.port);
+      final pauseSummary = _repository.getCachedPauseSummary(newIp, device.port);
+      final cachedStatus = _repository.getCachedStatus(newIp, device.port);
+      if (cachedStatus != null) {
+        _resolvePauseRepo(context, listen: false)
+            .syncFromStatusMap(device.token, cachedStatus);
+      }
       setState(() {
         _devices = _devices
             .map((d) => d.id == device.id
@@ -208,6 +411,10 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
         _deviceSearchingState[device.id] = false;
         _deviceOnlineState[device.id] = true;
         _deviceUnreadChatCounts[device.id] = unread;
+        _deviceHealthStatus[device.id] = health.status;
+        _deviceHealthIssueCounts[device.id] = health.issueCount;
+        _deviceHealthCriticalCounts[device.id] = health.criticalCount;
+        _devicePauseStates[device.id] = pauseSummary;
       });
       if (force) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -319,6 +526,30 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                       UpdaterService.showUpdateDialog(context);
                     },
                   ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    key: const ValueKey('btn_open_backup_settings'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Theme.of(dialogCtx).colorScheme.onSurface,
+                      side: BorderSide(
+                        color: Theme.of(dialogCtx)
+                            .colorScheme
+                            .primary
+                            .withValues(alpha: 0.6),
+                      ),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    icon: const Icon(Icons.backup_rounded, size: 16),
+                    label: Text(strings.backupSettingsButton),
+                    onPressed: () {
+                      Navigator.of(dialogCtx).pop();
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const BackupSettingsScreen(),
+                        ),
+                      ).then((_) => _loadDevices());
+                    },
+                  ),
                   const SizedBox(height: 16),
                   const Divider(color: Color(0xFF334155)),
                   const SizedBox(height: 8),
@@ -379,6 +610,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
   @override
   Widget build(BuildContext context) {
     final strings = context.strings;
+    final pauseRepo = _resolvePauseRepo(context, listen: true);
 
     return Scaffold(
       backgroundColor: const Color(0xFF0F172A),
@@ -486,9 +718,18 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                     16,
                     88 + MediaQuery.paddingOf(context).bottom,
                   ),
-                  itemCount: _devices.length,
+                  itemCount: _devices.length + 1,
                   itemBuilder: (context, index) {
-                    final device = _devices[index];
+                    if (index == 0) {
+                      return _buildHouseholdPauseCard(
+                        context,
+                        pauseRepo,
+                        strings,
+                      );
+                    }
+                    final device = _devices[index - 1];
+                    final pauseState = _effectivePauseState(device, pauseRepo);
+                    final isDevicePaused = pauseState.isCurrentlyActive();
                     return Card(
                       color: const Color(0xFF1E293B),
                       shape: RoundedRectangleBorder(
@@ -539,6 +780,19 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                                     ),
                                     const SizedBox(height: 6),
                                     _buildDeviceStatus(device, strings),
+                                    if (isDevicePaused) ...[
+                                      const SizedBox(height: 6),
+                                      _buildDevicePausedBadge(
+                                        context,
+                                        device,
+                                        pauseState,
+                                        strings,
+                                      ),
+                                    ],
+                                    if ((_deviceHealthIssueCounts[device.id] ?? 0) > 0) ...[
+                                      const SizedBox(height: 6),
+                                      _buildDeviceHealthChip(device, strings),
+                                    ],
                                     const SizedBox(height: 8),
                                     Wrap(
                                       spacing: 8,
@@ -700,6 +954,331 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
               backgroundColor: const Color(0xFF6366F1),
               foregroundColor: Colors.white,
             ),
+    );
+  }
+
+  Widget _buildHouseholdPauseCard(
+    BuildContext context,
+    PauseModeRepository pauseRepo,
+    AppStrings strings,
+  ) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final pausedDevices = _devices
+        .where((d) => _effectivePauseState(d, pauseRepo).isCurrentlyActive())
+        .toList();
+    final activeCount = pausedDevices.length;
+    final hasActive = activeCount > 0;
+    final isBusy = _isPauseActionRunning || pauseRepo.isBusy;
+
+    return Card(
+      key: const ValueKey('card_household_pause'),
+      color: hasActive
+          ? colorScheme.secondaryContainer.withValues(alpha: 0.35)
+          : colorScheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: hasActive
+              ? colorScheme.primary.withValues(alpha: 0.6)
+              : colorScheme.outlineVariant,
+        ),
+      ),
+      margin: const EdgeInsets.only(bottom: 16),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: hasActive
+                        ? colorScheme.primaryContainer
+                        : colorScheme.surfaceContainerHighest,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    hasActive
+                        ? Icons.pause_circle_filled_rounded
+                        : Icons.family_restroom_rounded,
+                    color: hasActive
+                        ? colorScheme.onPrimaryContainer
+                        : colorScheme.primary,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              strings.householdPauseTitle,
+                              style: textTheme.titleMedium?.copyWith(
+                                color: colorScheme.onSurface,
+                                fontWeight: FontWeight.bold,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (hasActive) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              key: const ValueKey(
+                                'badge_household_pause_active_count',
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colorScheme.primaryContainer,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                strings.householdPauseActiveSummary(
+                                  activeCount,
+                                  _devices.length,
+                                ),
+                                style: textTheme.labelSmall?.copyWith(
+                                  color: colorScheme.onPrimaryContainer,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        strings.householdPauseSubtitle,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (isBusy)
+                  SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: colorScheme.primary,
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.tonalIcon(
+                  key: const ValueKey('btn_household_pause_dinner'),
+                  onPressed: isBusy
+                      ? null
+                      : () => _executeHouseholdPause(
+                            devices: _devices,
+                            durationMinutes: 30,
+                            preset: PauseModeState.presetDinner,
+                            label: strings.pausePresetDinner,
+                            allowLearningApps: false,
+                            stopAudio: true,
+                          ),
+                  icon: const Icon(Icons.restaurant_rounded, size: 16),
+                  label: Text(strings.pausePresetDinnerChip),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: colorScheme.primaryContainer,
+                    foregroundColor: colorScheme.onPrimaryContainer,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+                FilledButton.tonalIcon(
+                  key: const ValueKey('btn_household_pause_homework'),
+                  onPressed: isBusy
+                      ? null
+                      : () => _executeHouseholdPause(
+                            devices: _devices,
+                            durationMinutes: 60,
+                            preset: PauseModeState.presetHomework,
+                            label: strings.pausePresetHomework,
+                            allowLearningApps: true,
+                            stopAudio: true,
+                          ),
+                  icon: const Icon(Icons.menu_book_rounded, size: 16),
+                  label: Text(strings.pausePresetHomeworkChip),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: colorScheme.secondaryContainer,
+                    foregroundColor: colorScheme.onSecondaryContainer,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('btn_household_pause_custom'),
+                  onPressed: isBusy ? null : _openCustomHouseholdPauseSheet,
+                  icon: const Icon(Icons.tune_rounded, size: 16),
+                  label: Text(strings.pausePresetCustom),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: colorScheme.onSurface,
+                    side: BorderSide(color: colorScheme.outlineVariant),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+                if (hasActive)
+                  FilledButton.icon(
+                    key: const ValueKey('btn_household_resume_all'),
+                    onPressed: isBusy
+                        ? null
+                        : () => _executeHouseholdResume(pausedDevices),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                    label: Text(strings.pauseResumeAllButton),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: colorScheme.tertiaryContainer,
+                      foregroundColor: colorScheme.onTertiaryContainer,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDevicePausedBadge(
+    BuildContext context,
+    PairedDevice device,
+    PauseModeState pauseState,
+    AppStrings strings,
+  ) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final displayLabel = _resolvePauseDisplayLabel(pauseState, strings);
+    final minutes = pauseState.computedRemainingMinutes();
+
+    return Container(
+      key: ValueKey('badge_device_paused_${device.id}'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: colorScheme.primaryContainer,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: colorScheme.primary.withValues(alpha: 0.5),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            pauseState.allowLearningApps
+                ? Icons.menu_book_rounded
+                : Icons.pause_circle_filled_rounded,
+            size: 14,
+            color: colorScheme.onPrimaryContainer,
+          ),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              strings.pauseBadgeLabel(displayLabel, minutes),
+              style: textTheme.labelSmall?.copyWith(
+                color: colorScheme.onPrimaryContainer,
+                fontWeight: FontWeight.w700,
+              ),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDeviceHealthChip(PairedDevice device, AppStrings strings) {
+    final issueCount = _deviceHealthIssueCounts[device.id] ?? 0;
+    final criticalCount = _deviceHealthCriticalCounts[device.id] ?? 0;
+    final status = _deviceHealthStatus[device.id] ?? 'warning';
+    final isCritical = status == 'critical' || criticalCount > 0;
+    final accent = isCritical
+        ? const Color(0xFFEF4444)
+        : const Color(0xFFF59E0B);
+    final label = isCritical
+        ? strings.healthCriticalBadge(
+            criticalCount > 0 ? criticalCount : issueCount,
+          )
+        : strings.healthIssuesSummary(issueCount);
+
+    return InkWell(
+      key: ValueKey('badge_device_health_${device.id}'),
+      borderRadius: BorderRadius.circular(8),
+      onTap: () {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ProtectionHealthScreen(
+              device: device,
+              localIpAddress: device.localIpAddress,
+            ),
+          ),
+        ).then((_) => _loadDevices());
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: accent.withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: accent.withValues(alpha: 0.5)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              isCritical ? Icons.gpp_bad_rounded : Icons.gpp_maybe_rounded,
+              size: 14,
+              color: accent,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              '${strings.protectionHealthTitle}: $label',
+              style: TextStyle(
+                color: accent,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

@@ -47,6 +47,9 @@ import com.familylink.buddy.child.data.PackageInstallerHelper
 import com.familylink.buddy.child.data.FamilyTimeRepository
 import com.familylink.buddy.child.data.InstalledAppsManager
 import com.familylink.buddy.child.data.ParentPinManager
+import com.familylink.buddy.child.data.PauseModeState
+import com.familylink.buddy.child.data.ProtectionHealthChecker
+import com.familylink.buddy.child.data.ProtectionHealthReport
 import com.familylink.buddy.child.data.SilentCameraManager
 import com.familylink.buddy.child.data.TimeBankHelper
 import com.familylink.buddy.child.data.TimeBankState
@@ -669,7 +672,8 @@ class LocalHttpServer(
         fun appendFocusSummaryToVolumeReport(
             json: JSONObject,
             alarmConfig: AlarmClockConfig,
-            appLimitsManager: AppLimitsManager
+            appLimitsManager: AppLimitsManager,
+            healthReport: ProtectionHealthReport? = null
         ) {
             val safeAlarm = alarmConfig.sanitized()
             json.put("alarmEnabled", safeAlarm.isEnabled)
@@ -703,6 +707,16 @@ class LocalHttpServer(
                         !appLimitsManager.isCategoryWithinAllowedTimeWindow(primary)
                     )
                 }
+            }
+            if (healthReport != null) {
+                try {
+                    healthReport.appendSummaryTo(json)
+                } catch (_: Throwable) {
+                }
+            }
+            try {
+                appLimitsManager.getPauseModeState().appendSummaryTo(json, appLimitsManager.currentTimeMillis())
+            } catch (_: Throwable) {
             }
         }
 
@@ -1054,6 +1068,66 @@ class LocalHttpServer(
             val emoji: String,
             val categoryId: String?
         )
+
+        data class PauseModeRequestParams(
+            val shouldClear: Boolean,
+            val durationMinutes: Int,
+            val label: String,
+            val preset: String,
+            val allowLearningApps: Boolean,
+            val stopAudio: Boolean
+        )
+
+        /**
+         * Parses `POST /pause_mode` parameters from JSON body or query params.
+         * - Clamps `durationMinutes` to `1..720`; if `<= 0` or `active == false`, marks [PauseModeRequestParams.shouldClear] = `true`.
+         * - Trims `label` to max 60 chars.
+         * - Normalizes `preset` to `"dinner" | "homework" | "custom"` (default `"custom"`).
+         * - Defaults `allowLearningApps` to `true` when `preset == "homework"` and field omitted, otherwise `false`.
+         * - Defaults `stopAudio` to `true`.
+         */
+        fun parsePauseModeRequest(
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String>
+        ): PauseModeRequestParams {
+            val activeExplicitFalse = (bodyJson != null && bodyJson.has("active") && !bodyJson.isNull("active") && !bodyJson.optBoolean("active", true)) ||
+                (bodyJson != null && bodyJson.has("isActive") && !bodyJson.isNull("isActive") && !bodyJson.optBoolean("isActive", true)) ||
+                (queryParams.containsKey("active") && !(queryParams["active"].equals("true", ignoreCase = true) || queryParams["active"] == "1")) ||
+                (queryParams.containsKey("isActive") && !(queryParams["isActive"].equals("true", ignoreCase = true) || queryParams["isActive"] == "1"))
+
+            val rawDuration = parseIntParam(bodyJson, queryParams, "durationMinutes", 0)
+            val shouldClear = activeExplicitFalse || rawDuration <= 0
+            val clampedDuration = if (shouldClear) {
+                0
+            } else {
+                rawDuration.coerceIn(PauseModeState.MIN_DURATION_MINUTES, PauseModeState.MAX_DURATION_MINUTES)
+            }
+
+            val preset = PauseModeState.normalizePreset(
+                parseStringParam(bodyJson, queryParams, "preset", PauseModeState.PRESET_CUSTOM)
+            )
+            val label = PauseModeState.sanitizeLabel(
+                parseStringParam(bodyJson, queryParams, "label", "")
+            )
+            val hasExplicitAllowLearning = (bodyJson != null && bodyJson.has("allowLearningApps") && !bodyJson.isNull("allowLearningApps")) ||
+                queryParams.containsKey("allowLearningApps")
+            val defaultAllowLearning = preset == PauseModeState.PRESET_HOMEWORK
+            val allowLearningApps = if (hasExplicitAllowLearning) {
+                parseBooleanParam(bodyJson, queryParams, listOf("allowLearningApps"), defaultAllowLearning)
+            } else {
+                defaultAllowLearning
+            }
+            val stopAudio = parseBooleanParam(bodyJson, queryParams, listOf("stopAudio"), true)
+
+            return PauseModeRequestParams(
+                shouldClear = shouldClear,
+                durationMinutes = clampedDuration,
+                label = label,
+                preset = preset,
+                allowLearningApps = allowLearningApps,
+                stopAudio = stopAudio
+            )
+        }
 
         /**
          * Parses URL-encoded query or form strings (`a=1&b=2`) into decoded key/value pairs.
@@ -1455,6 +1529,8 @@ class LocalHttpServer(
 
             if (path == "/status") {
                 handleStatus(writer)
+            } else if (path == "/health_status") {
+                handleHealthStatus(writer)
             } else if (path == "/set_pin") {
                 val bodyString = readBodyString(rawInput, contentLength)
                 val bodyJson = try {
@@ -1559,10 +1635,17 @@ class LocalHttpServer(
                     }
                     put("timestamp", System.currentTimeMillis())
                     appendChatSummaryToStatusJson(this, CommunicationDatabaseHelper.getInstance(context))
+                    val healthReport = try {
+                        ProtectionHealthChecker.collect(context, repository)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed collecting protection health for /volume_report", e)
+                        null
+                    }
                     appendFocusSummaryToVolumeReport(
                         this,
                         repository.getAlarmClockConfigSync(),
-                        AppLimitsManager.getInstance(context)
+                        AppLimitsManager.getInstance(context),
+                        healthReport
                     )
                 }
 
@@ -1627,6 +1710,18 @@ class LocalHttpServer(
                     null
                 }
                 handleAddBonusMinutes(writer, queryParams, bodyJson)
+            } else if (path == "/pause_mode" && method.equals("GET", ignoreCase = true)) {
+                handleGetPauseMode(writer)
+            } else if (path == "/pause_mode") {
+                val bodyString = readBodyString(rawInput, contentLength)
+                val bodyJson = try {
+                    if (bodyString.isNotBlank()) JSONObject(bodyString) else null
+                } catch (e: Exception) {
+                    null
+                }
+                handleSetPauseMode(writer, queryParams, bodyJson)
+            } else if (path == "/resume_mode") {
+                handleResumeMode(writer)
             } else if (path == "/time_bank/state") {
                 handleGetTimeBankState(writer)
             } else if (path == "/time_bank/adjust") {
@@ -2413,6 +2508,67 @@ class LocalHttpServer(
         }
     }
 
+    private fun handleGetPauseMode(writer: PrintWriter) {
+        try {
+            val manager = AppLimitsManager.getInstance(context)
+            val state = manager.getPauseModeState()
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("pauseMode", state.toJsonObject(manager.currentTimeMillis()))
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error reading pause mode state over LAN", e)
+            sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
+        }
+    }
+
+    private fun handleSetPauseMode(
+        writer: PrintWriter,
+        queryParams: Map<String, String>,
+        bodyJson: JSONObject?
+    ) {
+        try {
+            val params = parsePauseModeRequest(bodyJson, queryParams)
+            val state = if (params.shouldClear) {
+                WifiAccessibilityHelperService.resumePauseMode(context)
+            } else {
+                WifiAccessibilityHelperService.activatePauseMode(
+                    context = context,
+                    durationMinutes = params.durationMinutes,
+                    label = params.label,
+                    preset = params.preset,
+                    allowLearningApps = params.allowLearningApps,
+                    stopAudio = params.stopAudio
+                )
+            }
+            val manager = AppLimitsManager.getInstance(context)
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("pauseMode", state.toJsonObject(manager.currentTimeMillis()))
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error setting pause mode over LAN", e)
+            sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
+        }
+    }
+
+    private fun handleResumeMode(writer: PrintWriter) {
+        try {
+            val state = WifiAccessibilityHelperService.resumePauseMode(context)
+            val manager = AppLimitsManager.getInstance(context)
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("pauseMode", state.toJsonObject(manager.currentTimeMillis()))
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error resuming pause mode over LAN", e)
+            sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
+        }
+    }
+
     private fun handleGetTimeBankState(writer: PrintWriter) {
         try {
             val today = TimeBankHelper.currentDateString()
@@ -2627,8 +2783,33 @@ class LocalHttpServer(
             put("accessibilityConnected", WifiAccessibilityHelperService.instance != null)
             put("accessibilityConfigured", SetupGuideHelper.isAccessibilityServiceConfiguredInSettings(context))
             appendChatSummaryToStatusJson(this, CommunicationDatabaseHelper.getInstance(context))
+            try {
+                ProtectionHealthChecker.collect(context, repository).appendSummaryTo(this)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed collecting protection health for /status", e)
+            }
+            try {
+                val limitsManager = AppLimitsManager.getInstance(context)
+                limitsManager.getPauseModeState().appendSummaryTo(this, limitsManager.currentTimeMillis())
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed collecting pause mode summary for /status", e)
+            }
         }
         sendHttpResponse(writer, 200, "OK", responseJson.toString())
+    }
+
+    private fun handleHealthStatus(writer: PrintWriter) {
+        try {
+            val report = ProtectionHealthChecker.collect(context, repository)
+            sendHttpResponse(writer, 200, "OK", report.toJsonObject().toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error collecting protection health status", e)
+            val errJson = JSONObject().apply {
+                put("status", "error")
+                put("message", e.message ?: "Failed to collect health status")
+            }
+            sendHttpResponse(writer, 500, "Internal Server Error", errJson.toString())
+        }
     }
 
     private fun handleSetPin(

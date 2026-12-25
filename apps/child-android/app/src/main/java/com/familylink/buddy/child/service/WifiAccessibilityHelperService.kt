@@ -30,6 +30,7 @@ import com.familylink.buddy.child.data.AccessibilityNodeSnapshot
 import com.familylink.buddy.child.data.AppInterceptionResult
 import com.familylink.buddy.child.data.AppLimitsManager
 import com.familylink.buddy.child.data.AppRules
+import com.familylink.buddy.child.data.AudioPlaybackManager
 import com.familylink.buddy.child.data.AntiTamperDetector
 import com.familylink.buddy.child.data.BedtimeEnforcementStore
 import com.familylink.buddy.child.data.BedtimeWifiPolicy
@@ -38,6 +39,7 @@ import com.familylink.buddy.child.data.CommunicationDatabaseHelper
 import com.familylink.buddy.child.data.FamilyTimeRepository
 import com.familylink.buddy.child.data.ForegroundAppTracker
 import com.familylink.buddy.child.data.ForegroundWindowCandidate
+import com.familylink.buddy.child.data.PauseModeState
 import com.familylink.buddy.child.data.SwitchClickDecision
 import com.familylink.buddy.child.data.UsageEventSnapshot
 import com.familylink.buddy.child.data.WifiAction
@@ -442,6 +444,25 @@ class WifiAccessibilityHelperService : AccessibilityService() {
         if (pkg.isBlank()) return AppInterceptionResult.None
 
         val manager = AppLimitsManager.getInstance(this)
+        val pauseState = manager.getPauseModeState()
+        val isPauseActive = pauseState.isCurrentlyActive(manager.currentTimeMillis())
+
+        // Check active Pause Mode BEFORE any InstalledAppsManager.isAllowedExcludedApp() exemption:
+        // only strictly essential packages (own app, launcher, transient overlays, Settings [PIN-protected],
+        // and dialer/phone/emergency/contacts) are exempt during Pause Mode. Spotify is NOT exempt.
+        if (isPauseActive) {
+            if (ForegroundAppTracker.isTransientOverlayPackage(pkg)) {
+                return AppInterceptionResult.None
+            }
+            if (isEssentialPauseExemptPackage(this, pkg)) {
+                manager.onSystemOrLauncherActive(null)
+                return AppInterceptionResult.None
+            }
+            val appLabel = getAppLabel(pkg)
+            val result = manager.onPackageChanged(pkg, appLabel)
+            handleInterceptionResult(pkg, appLabel, result)
+            return result
+        }
 
         // Always check blacklist first! Ensure com.google.android.googlequicksearchbox
         // or any blacklisted package is intercepted immediately.
@@ -470,8 +491,19 @@ class WifiAccessibilityHelperService : AccessibilityService() {
 
         val appLabel = getAppLabel(pkg)
         val result = manager.onPackageChanged(pkg, appLabel)
+        handleInterceptionResult(pkg, appLabel, result)
+        return result
+    }
 
+    private fun handleInterceptionResult(pkg: String, appLabel: String, result: AppInterceptionResult) {
         when (result) {
+            is AppInterceptionResult.BlockedPauseMode -> {
+                Log.w(TAG, "Blocking app during Pause Mode (${result.label}): $pkg ($appLabel)")
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                showInterceptionToast(
+                    getString(R.string.pause_mode_blocked_toast, result.label, result.remainingMinutes)
+                )
+            }
             is AppInterceptionResult.BlockedBlacklist -> {
                 Log.w(TAG, "Blocking blacklisted app: $pkg ($appLabel)")
                 performGlobalAction(GLOBAL_ACTION_HOME)
@@ -499,11 +531,11 @@ class WifiAccessibilityHelperService : AccessibilityService() {
             }
             AppInterceptionResult.None -> {}
         }
-        return result
     }
 
     private fun isBlockedResult(result: AppInterceptionResult): Boolean =
-        result is AppInterceptionResult.BlockedBlacklist ||
+        result is AppInterceptionResult.BlockedPauseMode ||
+            result is AppInterceptionResult.BlockedBlacklist ||
             result is AppInterceptionResult.BlockedCategoryLimit ||
             result is AppInterceptionResult.BlockedAppLimit ||
             result is AppInterceptionResult.BlockedOutsideTimeWindow
@@ -709,11 +741,19 @@ class WifiAccessibilityHelperService : AccessibilityService() {
 
             val activeCatBeforeTick = manager.activeCategoryId
             val result = manager.onTick(decision.shouldTickActive)
-            val hitLimit = result is AppInterceptionResult.BlockedAppLimit ||
+            val hitLimit = result is AppInterceptionResult.BlockedPauseMode ||
+                result is AppInterceptionResult.BlockedAppLimit ||
                 result is AppInterceptionResult.BlockedCategoryLimit ||
                 result is AppInterceptionResult.BlockedOutsideTimeWindow
 
             when (result) {
+                is AppInterceptionResult.BlockedPauseMode -> {
+                    Log.i(TAG, "Pause Mode (${result.label}) active during foreground usage; returning to Home")
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                    showInterceptionToast(
+                        getString(R.string.pause_mode_blocked_toast, result.label, result.remainingMinutes)
+                    )
+                }
                 is AppInterceptionResult.BlockedAppLimit -> {
                     Log.i(TAG, "Per-app limit reached during active foreground usage for ${result.appName} (${result.appLimitMinutes}m)")
                     performGlobalAction(GLOBAL_ACTION_HOME)
@@ -1116,6 +1156,106 @@ class WifiAccessibilityHelperService : AccessibilityService() {
             }
 
             checkAndInterceptForeground(context)
+        }
+
+        /**
+         * Returns `true` ONLY for packages that remain strictly essential during Pause Mode:
+         * own app, launcher, transient system overlays, Settings (still Parent-PIN guarded),
+         * and phone/dialer/emergency/telecom/contacts.
+         * Explicitly does NOT exempt Spotify or entertainment apps!
+         */
+        fun isEssentialPauseExemptPackage(context: Context, packageName: String): Boolean {
+            val defaultDialer = try {
+                val tm = context.getSystemService(Context.TELECOM_SERVICE) as? android.telecom.TelecomManager
+                tm?.defaultDialerPackage
+            } catch (_: Exception) {
+                null
+            }
+            return isEssentialPauseExemptPackage(
+                packageName = packageName,
+                ownPackageName = context.packageName,
+                isLauncher = isLauncherPackage(context, packageName),
+                defaultDialerPackage = defaultDialer
+            )
+        }
+
+        internal fun isEssentialPauseExemptPackage(
+            packageName: String,
+            ownPackageName: String?,
+            isLauncher: Boolean = isLauncherPackageName(packageName),
+            defaultDialerPackage: String? = null
+        ): Boolean {
+            if (packageName.isBlank()) return true
+            if (ownPackageName != null && packageName.equals(ownPackageName, ignoreCase = true)) return true
+            if (isLauncher) return true
+            if (ForegroundAppTracker.isTransientOverlayPackage(packageName)) return true
+            if (AntiTamperDetector.isSettingsApp(packageName)) return true
+            if (!defaultDialerPackage.isNullOrBlank() && packageName.equals(defaultDialerPackage, ignoreCase = true)) {
+                return true
+            }
+            val lower = packageName.lowercase(java.util.Locale.US)
+            if (lower == "com.android.phone") return true
+            if (lower.contains("dialer") ||
+                lower.contains("telecom") ||
+                lower.contains("emergency") ||
+                lower.contains("contacts") ||
+                lower.contains("incallui")
+            ) {
+                return true
+            }
+            return false
+        }
+
+        fun activatePauseMode(
+            context: Context,
+            durationMinutes: Int,
+            label: String,
+            preset: String,
+            allowLearningApps: Boolean,
+            stopAudio: Boolean = true
+        ): PauseModeState {
+            val appContext = context.applicationContext ?: context
+            val manager = AppLimitsManager.getInstance(appContext)
+            val prefs = appContext.getSharedPreferences(AppLimitsManager.PREFS_NAME, Context.MODE_PRIVATE)
+            val state = manager.activatePauseMode(
+                durationMinutes = durationMinutes,
+                label = label,
+                preset = preset,
+                allowLearningApps = allowLearningApps,
+                prefs = prefs
+            )
+            if (stopAudio && state.isCurrentlyActive(manager.currentTimeMillis())) {
+                try {
+                    AudioPlaybackManager.stopPlayback(appContext)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed stopping audio during Pause Mode activation", e)
+                }
+            }
+            checkAndInterceptForeground(appContext)
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    FamilyBuddyWidget().updateAll(appContext)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed updating widget on Pause Mode activation", e)
+                }
+            }
+            return state
+        }
+
+        fun resumePauseMode(context: Context): PauseModeState {
+            val appContext = context.applicationContext ?: context
+            val manager = AppLimitsManager.getInstance(appContext)
+            val prefs = appContext.getSharedPreferences(AppLimitsManager.PREFS_NAME, Context.MODE_PRIVATE)
+            val state = manager.clearPauseMode(prefs)
+            checkAndInterceptForeground(appContext)
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    FamilyBuddyWidget().updateAll(appContext)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed updating widget on Pause Mode resume", e)
+                }
+            }
+            return state
         }
 
         const val TARGET_STATE_NONE = WifiSwitchNodeMatcher.TARGET_STATE_NONE

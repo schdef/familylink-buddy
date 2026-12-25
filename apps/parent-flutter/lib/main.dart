@@ -14,6 +14,9 @@ import 'app_limits/app_limits_repository.dart';
 import 'comms/chat_notification_service.dart';
 import 'comms/comms_repository.dart';
 import 'alarm_clock/alarm_clock_repository.dart';
+import 'backup/settings_backup_service.dart';
+import 'health/protection_health_repository.dart';
+import 'pause_mode/pause_mode_repository.dart';
 import 'l10n/app_strings.dart';
 
 const SystemUiOverlayStyle _systemUiOverlayStyle = SystemUiOverlayStyle(
@@ -38,6 +41,9 @@ void main() async {
         ChangeNotifierProvider(create: (_) => AppLimitsRepository()),
         ChangeNotifierProvider(create: (_) => CommsRepository()),
         ChangeNotifierProvider(create: (_) => AlarmClockRepository()),
+        ChangeNotifierProvider(create: (_) => SettingsBackupService()),
+        ChangeNotifierProvider(create: (_) => ProtectionHealthRepository()),
+        ChangeNotifierProvider(create: (_) => PauseModeRepository()),
       ],
       child: const FamilyLinkBuddyParentApp(),
     ),
@@ -121,6 +127,11 @@ class _InitialRouterState extends State<InitialRouter> {
 
   Future<void> _routeInitialScreen() async {
     try {
+      try {
+        final backupService =
+            Provider.of<SettingsBackupService>(context, listen: false);
+        unawaited(backupService.maybeRunDailyBackup());
+      } catch (_) {}
       await ChatNotificationService.instance.initialize();
       final pairingRepo = PairingRepository();
       final allDevices = await pairingRepo.loadAllPairedDevices();

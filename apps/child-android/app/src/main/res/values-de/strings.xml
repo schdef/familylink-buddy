@@ -481,4 +481,13 @@
     <string name="time_bank_activation_with_category">Eingelöst (%1$s)</string>
     <string name="time_bank_tx_activated_badge">-%1$d 🪙 · +%2$d %3$s</string>
     <string name="time_bank_tx_coin_unit">Coins</string>
+
+    <!-- Pause Mode (Dinner / Homework / Custom) Strings -->
+    <string name="pause_mode_preset_dinner">Abendessen</string>
+    <string name="pause_mode_preset_homework">Hausaufgaben</string>
+    <string name="pause_mode_preset_custom">Pause</string>
+    <string name="pause_mode_blocked_toast">⏸️ %1$s aktiv — noch %2$d Min.</string>
+    <string name="pause_mode_banner_subtitle">Tablet pausiert · bis gleich!</string>
+    <string name="pause_mode_learning_allowed_pill">📚 Lern-Apps erlaubt</string>
+    <string name="pause_mode_remaining_label">Verbleibend</string>
 </resources>

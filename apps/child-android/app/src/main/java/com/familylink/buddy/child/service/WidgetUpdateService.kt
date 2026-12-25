@@ -33,6 +33,7 @@ import com.familylink.buddy.child.data.AppUsage
 import com.familylink.buddy.child.data.AppRules
 import com.familylink.buddy.child.data.BedtimeSchedule
 import com.familylink.buddy.child.data.InstalledAppsManager
+import com.familylink.buddy.child.data.PauseModeState
 import com.familylink.buddy.child.data.VolumeState
 import com.familylink.buddy.child.data.QrCodeGenerator
 import android.media.AudioManager
@@ -253,6 +254,7 @@ class WidgetUpdateService : Service() {
     private var overlayView: View? = null
     private var overlayParams: WindowManager.LayoutParams? = null
     private var isOverlayShown = false
+    private var isPauseOverlayMode = false
     private var isMockRocketRunning = false
     private var overlaySecondsRemaining = 180
     private var overlayStartTimeMs = 0L
@@ -477,9 +479,36 @@ class WidgetUpdateService : Service() {
         return selectForegroundPackage(candidates, packageName, homePkg)
     }
 
+    private fun resolvePauseModeOverlayLabel(state: PauseModeState): String {
+        if (state.label.isNotBlank()) return state.label
+        return when (state.preset) {
+            PauseModeState.PRESET_DINNER -> getString(R.string.pause_mode_preset_dinner)
+            PauseModeState.PRESET_HOMEWORK -> getString(R.string.pause_mode_preset_homework)
+            else -> getString(R.string.pause_mode_preset_custom)
+        }
+    }
+
     private fun checkForegroundAndLockState(data: FamilyTimeData) {
+        val limitsManager = AppLimitsManager.getInstance(applicationContext)
+        val pauseState = limitsManager.getPauseModeState()
+        val nowMs = limitsManager.currentTimeMillis()
+        if (pauseState.isCurrentlyActive(nowMs)) {
+            isPauseOverlayMode = true
+            dismissedOverlayKey = null
+            activeOverlayDismissKey = null
+            foregroundLockedApp = null
+            overlaySecondsRemaining = pauseState.remainingSeconds(nowMs).toInt()
+            if (!isOverlayShown) {
+                showOverlay()
+            }
+            return
+        } else if (isPauseOverlayMode) {
+            isPauseOverlayMode = false
+            overlayView?.findViewById<View>(com.familylink.buddy.child.R.id.closeOverlayButton)?.visibility = View.VISIBLE
+        }
+
         val foregroundPkg = getForegroundPackageName()
-        val hasCategories = AppLimitsManager.getInstance(applicationContext).getRules().categories.isNotEmpty()
+        val hasCategories = limitsManager.getRules().categories.isNotEmpty()
         val previousAppPkg = foregroundLockedApp?.packageName
         val previousRemaining = overlaySecondsRemaining
 
@@ -660,6 +689,7 @@ class WidgetUpdateService : Service() {
         overlayView = null
         overlayParams = null
         isOverlayShown = false
+        isPauseOverlayMode = false
         isMockRocketRunning = false
         activeOverlayDismissKey = null
 
@@ -782,8 +812,32 @@ class WidgetUpdateService : Service() {
             val launchpadImage = overlayView?.findViewById<View>(com.familylink.buddy.child.R.id.launchpadImage)
             val rocketImage = overlayView?.findViewById<View>(com.familylink.buddy.child.R.id.rocketImage)
             val countdownLabel = overlayView?.findViewById<TextView>(com.familylink.buddy.child.R.id.countdownLabel)
+            val closeOverlayButton = overlayView?.findViewById<View>(com.familylink.buddy.child.R.id.closeOverlayButton)
 
             while (isActive && isOverlayShown) {
+                val limitsManager = AppLimitsManager.getInstance(applicationContext)
+                val pauseState = limitsManager.getPauseModeState()
+                val nowMs = limitsManager.currentTimeMillis()
+                if (pauseState.isCurrentlyActive(nowMs)) {
+                    isPauseOverlayMode = true
+                    val pauseRemSec = pauseState.remainingSeconds(nowMs)
+                    overlayView?.findViewById<TextView>(com.familylink.buddy.child.R.id.countdownText)?.text =
+                        PauseModeState.formatCountdown(pauseRemSec)
+                    countdownLabel?.text = resolvePauseModeOverlayLabel(pauseState)
+                    animationContainer?.visibility = View.GONE
+                    closeOverlayButton?.visibility = View.GONE
+                    delay(250)
+                    continue
+                } else if (isPauseOverlayMode) {
+                    isPauseOverlayMode = false
+                    closeOverlayButton?.visibility = View.VISIBLE
+                    val currentDataAfterPause = repository.familyTimeData.first()
+                    checkForegroundAndLockState(currentDataAfterPause)
+                    if (!isOverlayShown) break
+                } else {
+                    closeOverlayButton?.visibility = View.VISIBLE
+                }
+
                 // Fetch current DB details to check for active app locks
                 val currentData = repository.familyTimeData.first()
                 val fgLocked = foregroundLockedApp
