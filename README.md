@@ -1,16 +1,46 @@
 # FamilyLink Buddy 🟢
 
-> **The 100% Local-First, Zero-Cloud Companion for Android Parental Control.**
+> **The 100% Local-First, Zero-Cloud Home Wi-Fi Companion for Android Parental Control.**
 >
-> FamilyLink Buddy gives parents real-time visibility, audio controls, silent camera checks, communication monitoring, bedtime Wi-Fi automation, category app limits, and screen controls for their children's Android tablets — **completely offline on your home Wi-Fi**, without cloud accounts, Firebase, subscriptions, or external servers.
+> Pause tablets for dinner or homework, stop bedtime Spotify/YouTube playback in 1 tap, manage shared daily screen-time pools, run Time Coin chores, wake kids with a reliable alarm clock, and exchange local Family Chat messages & voice notes — **completely offline on your home Wi-Fi**, with no cloud accounts, Firebase, subscriptions, or external servers.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/Version-v1.2.9-informational.svg)]()
+[![Version](https://img.shields.io/badge/Version-v1.2.9-informational.svg)](https://github.com/schdef/familylink-buddy/releases)
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen.svg)]()
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Flutter%20%7C%20Web%20PWA-blue.svg)]()
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local--First-green.svg)]()
 [![Language](https://img.shields.io/badge/Language-English%20%7C%20Deutsch-orange.svg)]()
 [![Architecture](https://img.shields.io/badge/Cloud-Zero--Cloud%20(Local%20REST)-success.svg)]()
+
+<p align="center">
+  <img src="docs/demo-preview.gif" width="820" alt="FamilyLink Buddy 4-step walkthrough: QR pairing, Stop Bedtime Audio, Dinner & Homework Pause, Shared Time Pools" />
+</p>
+
+## ⚡ Quick Start (3 Steps)
+
+1. **Download from [GitHub Releases](https://github.com/schdef/familylink-buddy/releases)** (or track releases directly with [Obtainium](https://github.com/ImranR98/Obtainium) using `https://github.com/schdef/familylink-buddy`):
+   * Child tablet: `child-app-release.apk`
+   * Parent phone: `parent-app-release.apk` *(or desktop/iOS browser: `parent-app-web.zip`)*
+2. **Complete the Child Setup Wizard** — follow the 4 guided steps and set your 4-digit Parent PIN to display the pairing QR code.
+3. **Scan & Control** — open the Parent app, scan the QR code over your home Wi-Fi, and you're connected in ~1 second (no account or login).
+
+> **Responsible Use & Transparency:** FamilyLink Buddy is designed for parents transparently managing their own children's devices on a private home network. Configuration on the child device is protected by a 4-digit Parent PIN, every privileged LAN request requires the paired `X-Buddy-Token`, and all data stays strictly on your devices — nothing is uploaded to any cloud server.
+
+---
+
+## 🆚 FamilyLink Buddy vs. Google Family Link
+
+| Feature | Google Family Link | FamilyLink Buddy |
+| :--- | :---: | :---: |
+| **Account / Cloud required** | Yes (Google cloud) | **No (100% home Wi-Fi)** |
+| **Subscriptions / Tracking** | Free (Google account) | **Free, MIT, zero telemetry** |
+| **Instant Dinner / Homework Pause (multi-kid)** | Manual lock only | **Yes (presets + optional Learning apps)** |
+| **Live audio info & 1-tap Stop Spotify/YouTube** | No | **Yes (title, artist, remote pause)** |
+| **Shared category pools + per-day schedules** | Per-app / basic | **Yes (Mon–Sun pools, windows, bonuses)** |
+| **Bedtime Wi-Fi auto-off & Kid Alarm Clock** | Downtime only | **Yes (automated Wi-Fi + exact alarm)** |
+| **Local Family Chat, voice notes & Time Bank** | No | **Yes (SQLite + `.m4a` waveforms + chores)** |
+| **Desktop / iOS Web PWA** | Limited web portal | **Yes (installable standalone PWA)** |
+| **Out-of-home control** | Built-in cloud | **Optional via your own Tailscale / WireGuard** |
 
 ---
 
@@ -55,22 +85,21 @@
 
 ## 🌟 Why FamilyLink Buddy?
 
-Google Family Link is useful for high-level administration, but it lacks critical real-time tools for parents at home:
+Google Family Link is useful for high-level administration, but it lacks everyday real-time controls for families at home:
+* *How do I pause every kid's tablet for dinner or homework while keeping learning apps open?*
 * *How do I stop Spotify or YouTube from playing in the kid's bedroom after bedtime?*
-* *How can I see what track/artist is currently playing or if my child is still awake?*
-* *How can I check who my child is calling or texting without invading their device physically?*
-* *How can I grant bonus screen time (+15m / +30m) for good behavior with 1 tap?*
-* *How can I check their screen activity or take a silent camera photo when they don't respond?*
+* *How can I grant bonus screen time (+15m / +30m) or Time Coins for completed chores with 1 tap?*
 * *How do I ensure the tablet Wi-Fi is automatically turned off during bedtime so they sleep?*
+* *How can parents and kids exchange quick text or voice notes locally without third-party chat accounts?*
 * *How do I control the tablet from my desktop PC, Mac, Linux laptop, or iPhone without installing an APK?*
 
-Most third-party parental control apps upload private screenshots, camera photos, and activity logs to commercial cloud servers. **FamilyLink Buddy is 100% Local-First:**
+Most third-party parental control apps upload family data, screenshots, and activity logs to commercial cloud servers. **FamilyLink Buddy is 100% Local-First:**
 - 🛡️ **Zero Cloud & Zero Firebase:** No accounts, no passwords, no servers. All data stays strictly inside your home Wi-Fi network.
 - ⚡ **Lightning Fast (50–100ms):** Direct peer-to-peer REST communication over LAN (port 8085).
 - 🌐 **Available as Android APK & Progressive Web App (PWA):** Control from your Android phone, or run directly in any desktop/mobile web browser (Chrome, Edge, Safari, Firefox) as an installable standalone PWA.
 - 👨‍👩‍👧 **Multi-Kid Support:** Seamlessly switch between multiple children's tablets from a single unified dashboard.
 - 🌍 **Full Multi-Language Support (EN & DE):** Automatic system language detection with in-app manual toggle between German (default) and English.
-- 🔓 **F-Droid & Direct APK Ready:** No proprietary Google Play Services dependencies.
+- 🔓 **Direct GitHub Releases APK & Web PWA:** No proprietary Google Play Services dependencies — download signed APKs and `checksums.txt` directly from GitHub Releases.
 
 ---
 
