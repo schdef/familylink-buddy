@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -199,6 +200,8 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
         private const val TAG = "CommsDbHelper"
         const val DATABASE_NAME = "comms_history.db"
         const val DATABASE_VERSION = 4
+        const val FAMILY_CHAT_RETENTION_DAYS = 30
+        const val FAMILY_CHAT_RETENTION_MS = FAMILY_CHAT_RETENTION_DAYS.toLong() * 24L * 60L * 60L * 1000L
 
         const val PREFS_CHAT_READ = "comms_chat_read_prefs"
         const val KEY_PARENT_LAST_READ_TS = "parent_last_read_ts"
@@ -381,6 +384,18 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
                 db.execSQL("ALTER TABLE $TABLE_FAMILY_MESSAGES ADD COLUMN $COLUMN_CHAT_MSG_EDITED_AT INTEGER")
                 db.execSQL("ALTER TABLE $TABLE_FAMILY_MESSAGES ADD COLUMN $COLUMN_CHAT_MSG_REACTIONS TEXT NOT NULL DEFAULT '{}'")
             }
+        }
+    }
+
+    private val appContext: Context? = if (!useInMemory) context?.applicationContext else null
+
+    private val audioDir: File? by lazy {
+        val ctx = appContext ?: return@lazy null
+        try {
+            WalkieTalkieAudioManager.getAudioDir(ctx)
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to resolve walkie-talkie audio directory: ${e.message}")
+            null
         }
     }
 
@@ -1266,6 +1281,155 @@ class CommunicationDatabaseHelper @VisibleForTesting internal constructor(
         synchronized(lock) {
             return getFamilyMessageByIdLocked(id)
         }
+    }
+
+    /**
+     * Prunes family chat messages strictly older than [days] days (`timestamp < cutoffTimestamp`;
+     * messages `<= days` old are preserved) along with their `.m4a` voice files and aged
+     * unreferenced orphaned `.m4a` files inside [audioDirectory].
+     *
+     * Returns the number of pruned database/in-memory message rows (orphan file deletion is not
+     * counted toward the returned row count).
+     */
+    fun pruneOldFamilyMessages(
+        days: Int = FAMILY_CHAT_RETENTION_DAYS,
+        nowMs: Long = System.currentTimeMillis(),
+        audioDirectory: File? = this.audioDir
+    ): Int {
+        val safeDays = days.coerceAtLeast(1)
+        val cutoffTimestamp = nowMs - (safeDays.toLong() * 24L * 60L * 60L * 1000L)
+        val expiredAudioFileNames = LinkedHashSet<String>()
+        val remainingAudioFileNames = LinkedHashSet<String>()
+        var deletedDbRows = 0
+
+        fun collectAudioNames(target: MutableSet<String>, id: String, type: String, audioFileName: String) {
+            val trimmedAudio = audioFileName.trim()
+            if (trimmedAudio.isNotEmpty()) {
+                target.add(trimmedAudio)
+            }
+            if (type == "voice") {
+                target.add("${FamilyChatMessage.sanitizeMessageId(id)}.m4a")
+            }
+        }
+
+        synchronized(lock) {
+            val expiredMemKeys = mutableListOf<String>()
+            memoryFamilyMessages.forEach { (id, msg) ->
+                if (msg.timestamp < cutoffTimestamp) {
+                    expiredMemKeys.add(id)
+                    collectAudioNames(expiredAudioFileNames, msg.id, msg.type, msg.audioFileName)
+                } else {
+                    collectAudioNames(remainingAudioFileNames, msg.id, msg.type, msg.audioFileName)
+                }
+            }
+            expiredMemKeys.forEach { memoryFamilyMessages.remove(it) }
+
+            val helper = openHelper
+            if (helper == null) {
+                deletedDbRows = expiredMemKeys.size
+            } else {
+                try {
+                    val db = helper.writableDatabase
+                    var expiredCursor: Cursor? = null
+                    try {
+                        expiredCursor = db.query(
+                            TABLE_FAMILY_MESSAGES,
+                            arrayOf(COLUMN_FAMILY_ID, COLUMN_FAMILY_TYPE, COLUMN_FAMILY_AUDIO_FILE),
+                            "$COLUMN_FAMILY_TIMESTAMP < ?",
+                            arrayOf(cutoffTimestamp.toString()),
+                            null,
+                            null,
+                            null
+                        )
+                        if (expiredCursor != null && expiredCursor.moveToFirst()) {
+                            do {
+                                collectAudioNames(
+                                    expiredAudioFileNames,
+                                    expiredCursor.getString(0),
+                                    expiredCursor.getString(1),
+                                    expiredCursor.getString(2)
+                                )
+                            } while (expiredCursor.moveToNext())
+                        }
+                    } finally {
+                        expiredCursor?.close()
+                    }
+
+                    deletedDbRows = db.delete(
+                        TABLE_FAMILY_MESSAGES,
+                        "$COLUMN_FAMILY_TIMESTAMP < ?",
+                        arrayOf(cutoffTimestamp.toString())
+                    )
+
+                    var remainingCursor: Cursor? = null
+                    try {
+                        remainingCursor = db.query(
+                            TABLE_FAMILY_MESSAGES,
+                            arrayOf(COLUMN_FAMILY_ID, COLUMN_FAMILY_TYPE, COLUMN_FAMILY_AUDIO_FILE),
+                            null,
+                            null,
+                            null,
+                            null,
+                            null
+                        )
+                        if (remainingCursor != null && remainingCursor.moveToFirst()) {
+                            do {
+                                collectAudioNames(
+                                    remainingAudioFileNames,
+                                    remainingCursor.getString(0),
+                                    remainingCursor.getString(1),
+                                    remainingCursor.getString(2)
+                                )
+                            } while (remainingCursor.moveToNext())
+                        }
+                    } finally {
+                        remainingCursor?.close()
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error pruning family messages older than $safeDays days: ${e.message}", e)
+                    deletedDbRows = expiredMemKeys.size
+                }
+            }
+        }
+
+        if (audioDirectory != null && audioDirectory.exists() && audioDirectory.isDirectory) {
+            try {
+                val dirPrefix = audioDirectory.canonicalPath + File.separator
+                expiredAudioFileNames.forEach { fileName ->
+                    if (!remainingAudioFileNames.contains(fileName)) {
+                        try {
+                            val candidate = File(audioDirectory, fileName)
+                            if (candidate.canonicalPath.startsWith(dirPrefix) && candidate.isFile) {
+                                candidate.delete()
+                            }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Failed deleting expired audio file '$fileName': ${e.message}")
+                        }
+                    }
+                }
+                audioDirectory.listFiles()?.forEach { file ->
+                    try {
+                        if (file.isFile &&
+                            file.name.endsWith(".m4a", ignoreCase = true) &&
+                            !remainingAudioFileNames.contains(file.name) &&
+                            file.lastModified() < cutoffTimestamp &&
+                            file.canonicalPath.startsWith(dirPrefix)
+                        ) {
+                            file.delete()
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed deleting orphan audio file '${file.name}': ${e.message}")
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed cleaning walkie-talkie audio directory: ${e.message}")
+            }
+        }
+
+        if (deletedDbRows > 0) {
+            _familyMessagesUpdatedFlow.tryEmit(Unit)
+        }
+        return deletedDbRows
     }
 
     /**

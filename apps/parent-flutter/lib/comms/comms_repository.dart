@@ -32,8 +32,13 @@ class CommsSession {
 }
 
 class CommsRepository extends ChangeNotifier {
+  static const int familyChatRetentionDays = 30;
+  static const Duration familyChatRetentionWindow =
+      Duration(days: familyChatRetentionDays);
+
   final _uuid = const Uuid();
   final http.Client? _httpClient;
+  final int Function() _nowMs;
   DeviceRediscoveryCoordinator? _rediscoveryCoordinator;
   DeviceRediscoveryCoordinator? _attachedCoordinator;
   DeviceIpUpdatedCallback? _ipUpdatedListener;
@@ -51,10 +56,12 @@ class CommsRepository extends ChangeNotifier {
     DeviceRediscoveryCoordinator? rediscoveryCoordinator,
     PairingRepository? pairingRepository,
     WalkieTalkieAudioService? audioService,
+    int Function()? nowMs,
   })  : _httpClient = httpClient,
         _rediscoveryCoordinator = rediscoveryCoordinator,
         _pairingRepository = pairingRepository,
-        _audioService = audioService;
+        _audioService = audioService,
+        _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
 
   WalkieTalkieAudioService get audioService =>
       _audioService ??= WalkieTalkieAudioService();
@@ -636,6 +643,36 @@ class CommsRepository extends ChangeNotifier {
 
   String? getCachedVoiceAudio(String messageId) => _audioBase64Cache[messageId];
 
+  int _pruneFamilyMessagesLocked({int? nowMs}) {
+    final effectiveNow = nowMs ?? _nowMs();
+    final cutoffMs = effectiveNow - familyChatRetentionWindow.inMilliseconds;
+    final retained = <FamilyMessage>[];
+    final prunedIds = <String>[];
+    for (final msg in _familyMessages) {
+      if (msg.timestamp >= cutoffMs) {
+        retained.add(msg);
+      } else {
+        prunedIds.add(msg.id);
+      }
+    }
+    if (prunedIds.isEmpty) return 0;
+    _familyMessages = retained;
+    for (final id in prunedIds) {
+      _audioBase64Cache.remove(id);
+    }
+    return prunedIds.length;
+  }
+
+  /// Drops family chat messages strictly older than 30 days and evicts their cached audio.
+  /// Returns the number of pruned messages.
+  int pruneFamilyMessagesToRetention({int? nowMs}) {
+    final prunedCount = _pruneFamilyMessagesLocked(nowMs: nowMs);
+    if (prunedCount > 0) {
+      notifyListeners();
+    }
+    return prunedCount;
+  }
+
   String _resolveHost(String childToken, {String? localIpAddress}) {
     _activeChildToken = childToken;
     if (localIpAddress != null &&
@@ -736,6 +773,7 @@ class CommsRepository extends ChangeNotifier {
 
       _familyMessages = [...fetched, ...pendingLocal]
         ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+      _pruneFamilyMessagesLocked();
 
       _isFamilyChatConnected = true;
       _isLoadingMessages = false;
@@ -774,7 +812,7 @@ class CommsRepository extends ChangeNotifier {
 
     final host = _resolveHost(childToken, localIpAddress: localIpAddress);
     final id = 'msg_${_uuid.v4()}';
-    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final timestamp = _nowMs();
 
     final optimistic = FamilyMessage(
       id: id,
@@ -789,6 +827,7 @@ class CommsRepository extends ChangeNotifier {
 
     _familyMessages = [..._familyMessages, optimistic]
       ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    _pruneFamilyMessagesLocked();
     _isSendingMessage = true;
     _messagesError = null;
     notifyListeners();
@@ -839,6 +878,7 @@ class CommsRepository extends ChangeNotifier {
           .map((m) => m.id == id ? confirmed : m)
           .toList()
         ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+      _pruneFamilyMessagesLocked();
       _isFamilyChatConnected = true;
       _isSendingMessage = false;
       notifyListeners();
@@ -869,7 +909,7 @@ class CommsRepository extends ChangeNotifier {
 
     final host = _resolveHost(childToken, localIpAddress: localIpAddress);
     final id = 'voice_${_uuid.v4()}';
-    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final timestamp = _nowMs();
     final cleanWaveform =
         waveform.map((v) => v.clamp(0, 100)).toList(growable: false);
 
@@ -888,6 +928,7 @@ class CommsRepository extends ChangeNotifier {
 
     _familyMessages = [..._familyMessages, optimistic]
       ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    _pruneFamilyMessagesLocked();
     _isSendingMessage = true;
     _messagesError = null;
     notifyListeners();
@@ -940,6 +981,7 @@ class CommsRepository extends ChangeNotifier {
           .map((m) => m.id == id ? confirmed : m)
           .toList()
         ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+      _pruneFamilyMessagesLocked();
       _isFamilyChatConnected = true;
       _isSendingMessage = false;
       notifyListeners();

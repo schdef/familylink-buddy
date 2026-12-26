@@ -480,6 +480,7 @@ void main() {
         httpClient: client,
         rediscoveryCoordinator: coordinator,
         pairingRepository: pairingRepo,
+        nowMs: () => 5000,
       )..setDiscoveryDependencies(deviceId: testDevice.id);
 
       // Empty text & empty voice short-circuit
@@ -832,7 +833,11 @@ void main() {
       });
 
       final audio = _FakeAudioService();
-      final repo = CommsRepository(httpClient: client, audioService: audio);
+      final repo = CommsRepository(
+        httpClient: client,
+        audioService: audio,
+        nowMs: () => 5000,
+      );
 
       await tester.pumpWidget(
         ChangeNotifierProvider<CommsRepository>.value(

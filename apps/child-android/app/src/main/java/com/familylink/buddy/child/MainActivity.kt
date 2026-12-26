@@ -53,8 +53,10 @@ import com.familylink.buddy.child.service.BedtimeScheduleReceiver
 import com.familylink.buddy.child.service.AlarmClockReceiver
 import com.familylink.buddy.child.data.AlarmClockConfig
 import com.familylink.buddy.child.data.PauseModeState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 import android.provider.Settings
 import android.net.Uri
@@ -261,6 +263,9 @@ class MainActivity : ComponentActivity() {
 
                     LaunchedEffect(Unit) {
                         val dbHelper = CommunicationDatabaseHelper.getInstance(applicationContext)
+                        withContext(Dispatchers.IO) {
+                            dbHelper.pruneOldFamilyMessages()
+                        }
                         unreadChatCountState.value = dbHelper.getUnreadCountForViewer("child")
                         dbHelper.familyMessagesUpdatedFlow.collect {
                             unreadChatCountState.value = dbHelper.getUnreadCountForViewer("child")

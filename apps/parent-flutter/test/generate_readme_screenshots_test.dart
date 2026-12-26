@@ -846,6 +846,7 @@ void main() {
       final commsRepo = CommsRepository(
         httpClient: mockClient,
         audioService: audioService,
+        nowMs: () => DateTime(2026, 11, 21, 18, 0).millisecondsSinceEpoch,
       );
 
       await tester.pumpWidget(

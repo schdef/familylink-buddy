@@ -79,6 +79,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,6 +116,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -175,6 +177,28 @@ class CommsActivity : ComponentActivity() {
             } else {
                 0f
             }
+        }
+
+        /**
+         * Returns [messages] ordered newest-first for a `reverseLayout = true` chat `LazyColumn`
+         * so index `0` is always anchored at the exact bottom regardless of variable item heights.
+         */
+        internal fun orderMessagesForReverseChat(messages: List<FamilyChatMessage>): List<FamilyChatMessage> {
+            return messages.asReversed()
+        }
+
+        /**
+         * Determines whether the chat list should animate back to index `0` (newest message) after
+         * an update. Returns `false` for empty lists and initial load (`previousNewestId == null`)
+         * since `reverseLayout = true` already starts anchored at the newest message.
+         */
+        internal fun shouldScrollToNewestOnUpdate(
+            previousNewestId: String?,
+            previousCount: Int,
+            currentMessages: List<FamilyChatMessage>
+        ): Boolean {
+            if (currentMessages.isEmpty() || previousNewestId == null) return false
+            return currentMessages.size > previousCount || currentMessages.last().id != previousNewestId
         }
 
         /**
@@ -334,6 +358,10 @@ fun FamilyChatScreen(
     val playbackDurationMs by audioManager.playbackDurationMs.collectAsState()
 
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val reversedMessages = remember(messages) { CommsActivity.orderMessagesForReverseChat(messages) }
+    var previousNewestId by remember { mutableStateOf<String?>(null) }
+    var previousCount by remember { mutableStateOf(0) }
 
     val startVoiceRecording: () -> Unit = {
         val newId = FamilyChatMessage.sanitizeMessageId(
@@ -362,8 +390,11 @@ fun FamilyChatScreen(
         }
     }
 
-    // Immediate refresh on local DB push events
+    // Immediate refresh on local DB push events (after pruning messages older than 30 days)
     LaunchedEffect(dbHelper) {
+        withContext(Dispatchers.IO) {
+            dbHelper.pruneOldFamilyMessages()
+        }
         messages = dbHelper.getFamilyMessages(200)
         parentLastDeliveredTs = dbHelper.getLastDeliveredTimestamp("parent")
         parentLastReadTs = dbHelper.getLastReadTimestamp("parent")
@@ -389,10 +420,23 @@ fun FamilyChatScreen(
         }
     }
 
-    // Auto-scroll to newest message
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+    // Scroll back to index 0 (newest message) when new messages arrive or are sent;
+    // initial load is already anchored at index 0 by reverseLayout = true.
+    LaunchedEffect(messages) {
+        if (messages.isEmpty()) {
+            previousNewestId = null
+            previousCount = 0
+            return@LaunchedEffect
+        }
+        val shouldScroll = CommsActivity.shouldScrollToNewestOnUpdate(
+            previousNewestId = previousNewestId,
+            previousCount = previousCount,
+            currentMessages = messages
+        )
+        previousNewestId = messages.last().id
+        previousCount = messages.size
+        if (shouldScroll) {
+            listState.animateScrollToItem(0)
         }
     }
 
@@ -432,11 +476,12 @@ fun FamilyChatScreen(
                 } else {
                     LazyColumn(
                         state = listState,
+                        reverseLayout = true,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(items = messages, key = { it.id }) { msg ->
+                        items(items = reversedMessages, key = { it.id }) { msg ->
                             val receiptStatus = if (msg.sender == "child") {
                                 dbHelper.computeReceiptStatus(
                                     msg.timestamp,
@@ -507,6 +552,9 @@ fun FamilyChatScreen(
                         dbHelper.insertFamilyMessageMonotonic(newMsg)
                         messages = dbHelper.getFamilyMessages(200)
                         composerText = ""
+                        scope.launch(Dispatchers.IO) {
+                            dbHelper.pruneOldFamilyMessages()
+                        }
                     }
                 },
                 onStartRecord = {
@@ -542,6 +590,9 @@ fun FamilyChatScreen(
                         )
                         dbHelper.insertFamilyMessageMonotonic(newMsg)
                         messages = dbHelper.getFamilyMessages(200)
+                        scope.launch(Dispatchers.IO) {
+                            dbHelper.pruneOldFamilyMessages()
+                        }
                     } else {
                         Toast.makeText(context, R.string.comms_recording_failed, Toast.LENGTH_SHORT).show()
                     }

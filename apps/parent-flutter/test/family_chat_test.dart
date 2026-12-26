@@ -331,7 +331,7 @@ void main() {
         );
       });
 
-      final repo = CommsRepository(httpClient: mockClient);
+      final repo = CommsRepository(httpClient: mockClient, nowMs: () => 5000);
       await repo.fetchFamilyMessages('tok_123', localIpAddress: '192.168.1.50');
 
       expect(repo.isFamilyChatConnected, isTrue);
@@ -499,7 +499,7 @@ void main() {
         return http.Response('Not Found', 404);
       });
 
-      final repo = CommsRepository(httpClient: mockClient);
+      final repo = CommsRepository(httpClient: mockClient, nowMs: () => 5000);
       await repo.fetchFamilyMessages('tok_123', localIpAddress: '192.168.1.50');
       expect(repo.familyMessages.length, 2);
 
@@ -598,7 +598,7 @@ void main() {
         return http.Response('Not Found', 404);
       });
 
-      final repo = CommsRepository(httpClient: mockClient);
+      final repo = CommsRepository(httpClient: mockClient, nowMs: () => 5000);
       await repo.fetchFamilyMessages('tok_123', localIpAddress: '192.168.1.50');
       expect(repo.unreadCount, 3);
 
@@ -744,7 +744,10 @@ void main() {
         return http.Response('Not Found', 404);
       });
 
-      final repo = CommsRepository(httpClient: mockClient);
+      final repo = CommsRepository(
+        httpClient: mockClient,
+        nowMs: () => 1731664100000,
+      );
       final fakeAudio = FakeWalkieTalkieAudioService();
 
       await tester.pumpWidget(
@@ -842,7 +845,10 @@ void main() {
         return http.Response('Not Found', 404);
       });
 
-      final repo = CommsRepository(httpClient: mockClient);
+      final repo = CommsRepository(
+        httpClient: mockClient,
+        nowMs: () => 1731664100000,
+      );
       final fakeAudio = FakeWalkieTalkieAudioService();
 
       await tester.pumpWidget(
@@ -992,7 +998,10 @@ void main() {
         return http.Response('Not Found', 404);
       });
 
-      final repo = CommsRepository(httpClient: mockClient);
+      final repo = CommsRepository(
+        httpClient: mockClient,
+        nowMs: () => 1731664200000,
+      );
       final fakeAudio = FakeWalkieTalkieAudioService();
 
       await tester.pumpWidget(
@@ -1615,7 +1624,7 @@ void main() {
         return http.Response('Not Found', 404);
       });
 
-      final repo = CommsRepository(httpClient: mockClient);
+      final repo = CommsRepository(httpClient: mockClient, nowMs: () => 5000);
       await repo.fetchFamilyMessages('tok_rcpt', localIpAddress: '192.168.1.121', deviceId: 'tab-rcpt');
 
       expect(repo.parentLastReadTs, 500);
@@ -1676,7 +1685,7 @@ void main() {
             }),
             200,
           ));
-      final legacyRepo = CommsRepository(httpClient: legacyClient);
+      final legacyRepo = CommsRepository(httpClient: legacyClient, nowMs: () => 10000);
       await legacyRepo.fetchFamilyMessages('tok_legacy', localIpAddress: '192.168.1.122');
       expect(legacyRepo.receiptStatusFor(legacyRepo.familyMessages.first), MessageReceiptStatus.delivered);
     });
@@ -1740,7 +1749,7 @@ void main() {
         return http.Response(jsonEncode({'status': 'success'}), 200);
       });
 
-      final repo = CommsRepository(httpClient: mockClient);
+      final repo = CommsRepository(httpClient: mockClient, nowMs: () => 5000);
       await tester.pumpWidget(
         MaterialApp(
           home: CommsScreen(
@@ -1813,7 +1822,7 @@ void main() {
         return http.Response(jsonEncode({'status': 'success'}), 200);
       });
 
-      final repo = CommsRepository(httpClient: mockClient);
+      final repo = CommsRepository(httpClient: mockClient, nowMs: () => 6000);
       await tester.pumpWidget(
         MaterialApp(
           home: CommsScreen(

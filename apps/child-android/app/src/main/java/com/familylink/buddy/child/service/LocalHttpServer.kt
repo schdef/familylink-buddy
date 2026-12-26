@@ -557,8 +557,13 @@ class LocalHttpServer(
         fun buildFamilyMessagesListResponse(
             dbHelper: CommunicationDatabaseHelper,
             limit: Int,
-            viewerParam: String? = null
+            viewerParam: String? = null,
+            pruneBeforeQuery: Boolean = false,
+            nowMs: Long = System.currentTimeMillis()
         ): JSONObject {
+            if (pruneBeforeQuery) {
+                dbHelper.pruneOldFamilyMessages(nowMs = nowMs)
+            }
             val viewer = viewerParam?.trim()?.lowercase()?.takeIf { it == "parent" || it == "child" } ?: "parent"
             if (viewer == "parent") {
                 val latestChildTs = dbHelper.getLatestMessageFromSender("child")?.timestamp ?: 0L
@@ -3017,7 +3022,12 @@ class LocalHttpServer(
         try {
             val limit = clampLogsLimit(queryParams["limit"], defaultVal = 200, maxVal = 500)
             val dbHelper = CommunicationDatabaseHelper.getInstance(context)
-            val responseJson = buildFamilyMessagesListResponse(dbHelper, limit, queryParams["viewer"])
+            val responseJson = buildFamilyMessagesListResponse(
+                dbHelper = dbHelper,
+                limit = limit,
+                viewerParam = queryParams["viewer"],
+                pruneBeforeQuery = true
+            )
             sendHttpResponse(writer, 200, "OK", responseJson.toString())
         } catch (e: Exception) {
             Log.e(TAG, "Error handling GET /comms/messages: ${e.message}", e)
@@ -3049,6 +3059,7 @@ class LocalHttpServer(
 
             val dbHelper = CommunicationDatabaseHelper.getInstance(context)
             val storedMessage = dbHelper.insertFamilyMessageMonotonic(message)
+            dbHelper.pruneOldFamilyMessages()
 
             if (storedMessage.sender == "parent") {
                 // HTTP 200 proves delivery of the parent message to the child tablet.

@@ -58,6 +58,7 @@ class _CommsScreenState extends State<CommsScreen>
   int _playbackDurationMs = 0;
 
   int _lastMessageCount = 0;
+  String? _lastNewestMessageId;
   int _lastMarkedReadTs = 0;
   bool _hasLoadedInitialMessages = false;
   String? _lastChimedChildMessageId;
@@ -120,12 +121,17 @@ class _CommsScreenState extends State<CommsScreen>
     if (!mounted) return;
     final messages = _commsRepository.familyMessages;
     final count = messages.length;
-    if (count > _lastMessageCount) {
-      _lastMessageCount = count;
+    final newestId = messages.isNotEmpty ? messages.last.id : null;
+    final isInitialPopulation =
+        _lastMessageCount == 0 && _lastNewestMessageId == null;
+    final hasNewNewestMessage =
+        newestId != null && newestId != _lastNewestMessageId;
+    if (!isInitialPopulation &&
+        (count > _lastMessageCount || hasNewNewestMessage)) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
-    } else {
-      _lastMessageCount = count;
     }
+    _lastMessageCount = count;
+    _lastNewestMessageId = newestId;
 
     if (_commsRepository.isLoadingMessages) {
       return;
@@ -160,10 +166,9 @@ class _CommsScreenState extends State<CommsScreen>
 
   void _scrollToBottom() {
     if (!_scrollController.hasClients) return;
-    final maxExtent = _scrollController.position.maxScrollExtent;
-    if (maxExtent > 0) {
+    if (_scrollController.offset > 0) {
       _scrollController.animateTo(
-        maxExtent,
+        0.0,
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOut,
       );
@@ -913,10 +918,11 @@ class _CommsScreenState extends State<CommsScreen>
     return ListView.builder(
       key: const ValueKey('family_chat_list'),
       controller: _scrollController,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+      reverse: true,
+      padding: const EdgeInsets.fromLTRB(14, 16, 14, 6),
       itemCount: messages.length,
       itemBuilder: (context, index) {
-        final msg = messages[index];
+        final msg = messages[messages.length - 1 - index];
         return _buildMessageBubble(context, repo, msg, strings);
       },
     );
