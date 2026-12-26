@@ -24,6 +24,7 @@ class ChatNotificationHelper(
 
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingOpenChatDeviceId: String? = null
+    private var pendingOpenTarget: Map<String, String>? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun handleMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -55,6 +56,9 @@ class ChatNotificationHelper(
             "consumePendingOpenChatDeviceId" -> {
                 val pending = consumePendingOpenChatDeviceId()
                 result.success(pending)
+            }
+            "consumePendingOpenScreen" -> {
+                result.success(consumePendingOpenScreen())
             }
             "setBackgroundMonitoringEnabled" -> {
                 val enabled = call.argument<Boolean>("enabled") ?: true
@@ -93,17 +97,49 @@ class ChatNotificationHelper(
 
     fun handleIntent(intent: Intent?, notifyChannel: Boolean) {
         if (intent == null) return
-        val deviceId = intent.getStringExtra(EXTRA_OPEN_CHAT_DEVICE_ID)?.trim()
-        if (deviceId.isNullOrEmpty()) return
-        intent.removeExtra(EXTRA_OPEN_CHAT_DEVICE_ID)
-
-        if (notifyChannel) {
-            mainHandler.post {
-                channel.invokeMethod("onOpenChat", deviceId)
+        val chatDeviceId = intent.getStringExtra(EXTRA_OPEN_CHAT_DEVICE_ID)?.trim()
+        if (!chatDeviceId.isNullOrEmpty()) {
+            intent.removeExtra(EXTRA_OPEN_CHAT_DEVICE_ID)
+            if (notifyChannel) {
+                mainHandler.post {
+                    channel.invokeMethod("onOpenChat", chatDeviceId)
+                }
+            } else {
+                pendingOpenChatDeviceId = chatDeviceId
             }
-        } else {
-            pendingOpenChatDeviceId = deviceId
         }
+
+        val targetDeviceId = intent.getStringExtra(TabletGlanceWidgetHelper.EXTRA_OPEN_DEVICE_ID)?.trim()
+        val targetScreen = intent.getStringExtra(TabletGlanceWidgetHelper.EXTRA_OPEN_SCREEN)?.trim().orEmpty()
+        if (!targetDeviceId.isNullOrEmpty()) {
+            intent.removeExtra(TabletGlanceWidgetHelper.EXTRA_OPEN_DEVICE_ID)
+            intent.removeExtra(TabletGlanceWidgetHelper.EXTRA_OPEN_SCREEN)
+            val payload = mapOf(
+                "deviceId" to targetDeviceId,
+                "screen" to targetScreen
+            )
+            if (notifyChannel) {
+                mainHandler.post {
+                    channel.invokeMethod("onOpenScreen", payload)
+                }
+            } else {
+                pendingOpenTarget = payload
+            }
+        }
+    }
+
+    private fun consumePendingOpenScreen(): Map<String, String>? {
+        val fromLaunchIntentId = activity.intent?.getStringExtra(TabletGlanceWidgetHelper.EXTRA_OPEN_DEVICE_ID)?.trim()
+        if (!fromLaunchIntentId.isNullOrEmpty()) {
+            val screen = activity.intent?.getStringExtra(TabletGlanceWidgetHelper.EXTRA_OPEN_SCREEN)?.trim().orEmpty()
+            activity.intent?.removeExtra(TabletGlanceWidgetHelper.EXTRA_OPEN_DEVICE_ID)
+            activity.intent?.removeExtra(TabletGlanceWidgetHelper.EXTRA_OPEN_SCREEN)
+            pendingOpenTarget = null
+            return mapOf("deviceId" to fromLaunchIntentId, "screen" to screen)
+        }
+        val pending = pendingOpenTarget
+        pendingOpenTarget = null
+        return pending
     }
 
     private fun consumePendingOpenChatDeviceId(): String? {

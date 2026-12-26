@@ -266,15 +266,17 @@ cd apps/parent-flutter && flutter analyze
 
 ---
 
-## 6. Checklist for Adding New Features
+## 6. Ticket-Driven Development & Feature Checklist
 
-When an AI agent or developer adds a new feature:
-1. **Define Upfront Acceptance Criteria:** Document them in a markdown artifact before coding.
-2. **Local-First & Security Compliance:** Implement communication via `LocalHttpServer.kt` with `X-Buddy-Token` authentication and zero cloud dependencies.
-3. **Localization (All 3 Android Files + Flutter):** Add all string keys to `values/strings.xml` (DE default), `values-de/strings.xml`, and `values-en/strings.xml` in Android, and both `AppStringsDe` and `AppStringsEn` in `lib/l10n/app_strings.dart`.
-4. **Theme & Edge-to-Edge Safe-Area Compliance:** Use `Theme.of(context).colorScheme` exclusively and protect all modals and scrollable lists against Android's 48dp 3-button virtual navigation bar + keyboard insets.
-5. **Unit & Widget Tests:** Add corresponding tests in `apps/child-android/app/src/test/` and `apps/parent-flutter/test/` (including `localization_test.dart`).
-6. **Independent QA Review & Verification:** Confirm Android `./gradlew test`, `flutter analyze`, Flutter tests, and `./build_release.sh` (including `:app:lintVitalRelease`) all exit `0`.
+When an AI agent or developer implements a bug fix or new feature:
+1. **Start From a GitHub Ticket:** Inspect the target issue (`gh issue view <n> --comments`), or clarify scope first (e.g., via `/grill-me`) and create/refine the GitHub ticket before coding.
+2. **Analyze & Write a Short PRD with Acceptance Criteria:** Document a concise PRD and strict, testable **Upfront Acceptance Criteria** (`AC-1..AC-n`) in a markdown artifact before writing code, noting cross-platform JSON / `MethodChannel` contracts up front.
+3. **Keep the Ticket Updated:** Update the GitHub issue as work progresses (scope clarifications, target release version when fixed before a bump, commit SHA, verification summary, and remaining open follow-ups if any).
+4. **Local-First & Security Compliance:** Implement communication via `LocalHttpServer.kt` with `X-Buddy-Token` authentication and zero cloud dependencies.
+5. **Localization (All 3 Android Files + Flutter):** Add all string keys to `values/strings.xml` (DE default), `values-de/strings.xml`, and `values-en/strings.xml` in Android, and both `AppStringsDe` and `AppStringsEn` in `lib/l10n/app_strings.dart`.
+6. **Theme & Edge-to-Edge Safe-Area Compliance:** Use `Theme.of(context).colorScheme` exclusively and protect all modals and scrollable lists against Android's 48dp 3-button virtual navigation bar + keyboard insets.
+7. **Unit & Widget Tests:** Add corresponding tests in `apps/child-android/app/src/test/` and `apps/parent-flutter/test/` (including `localization_test.dart` and cross-platform payload contract tests).
+8. **Independent QA Review & Verification:** Verify cross-platform contract parity, security, localization, and acceptance criteria via an independent Reviewer Sub-Agent, and confirm Android `./gradlew test`, `flutter analyze`, Flutter tests, and `./build_release.sh` (including `:app:lintVitalRelease`) all exit `0`.
 
 ---
 
@@ -282,11 +284,14 @@ When an AI agent or developer adds a new feature:
 
 - **Explicit Request Only:** Only create or increment app versions when the user explicitly requests it. Never bump or tag automatically.
 - **Sync First:** Always run `git fetch --all --tags` before bumping to confirm the latest remote `v*` tag on `origin/main`.
-- **Semantic Versioning & Build Number:** Increment patch version (e.g. `1.2.7` → `1.2.8`) and build number / `versionCode` (e.g. `+19` → `+20`) consistently across:
+- **Semantic Versioning & Build Number:** Increment patch version (e.g. `1.2.8` → `1.2.9`) and build number / `versionCode` (e.g. `+20` → `+21`) consistently across:
   1. `apps/child-android/app/build.gradle.kts` (`versionCode`, `versionName`)
   2. `apps/parent-flutter/pubspec.yaml` (`version: X.Y.Z+N`)
   3. `apps/parent-flutter/lib/updater/updater_service.dart` (`currentVersion`, fallback `tagName`, both `User-Agent` headers)
-  4. `README.md` (version badge, `What's New in vX.Y.Z`, release download header)
-  5. Flutter version tests (`updater_test.dart`, `volume_and_updater_coverage_test.dart`, `volume_state_test.dart`, `widget_test.dart`)
-  6. `build/parent-app-web/` (via `./build_release.sh`, checking `build/parent-app-web/version.json`)
-- **Tag & Publish:** Push `origin main` + annotated tag `vX.Y.Z` to trigger `.github/workflows/release.yml` for permanent-keystore signed APKs and GitHub Release publishing.
+  4. `README.md` (version badge, release download header, architecture tree if modules changed, and concise `What's New` release summary against the previous minor/patch baseline)
+  5. Flutter version tests (`updater_test.dart`, `volume_and_updater_coverage_test.dart`, `volume_state_test.dart`, `widget_test.dart`, `generate_readme_screenshots_test.dart`)
+  6. `build/parent-app-web/` (via `./build_release.sh --web-only` or `--all`, checking `build/parent-app-web/version.json`)
+- **Update README Before Tagging:** Ensure `README.md` reflects the new version and concisely summarizes what changed (e.g., `1.2.x` highlights vs. `v1.1`).
+- **Annotated Tag With Brief Summary:** Create an **annotated tag** (`git tag -a vX.Y.Z -m "..."`) summarizing the key changes compared to the previous patch release (bullet list of shipped tickets/features/fixes).
+- **Push & Publish:** Push `origin main` + tag `vX.Y.Z` to trigger `.github/workflows/release.yml` for permanent-keystore signed APKs and GitHub Release publishing.
+- **Close Completed Tickets:** Close the corresponding 1 or more GitHub issues (`gh issue close <n> --comment "..."`) with the release version, commit SHA, brief summary, and verification results (leaving partially implemented tickets open with a note on what remains).

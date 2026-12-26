@@ -16,7 +16,9 @@ import '../volume/volume_control_screen.dart';
 import '../time_bank/time_bank_screen.dart';
 import '../comms/chat_notification_service.dart';
 import '../comms/comms_screen.dart';
+import '../screenshot/screenshot_screen.dart';
 import '../updater/updater_service.dart';
+import '../widget/parent_widget_service.dart';
 import '../l10n/app_strings.dart';
 
 class DeviceListScreen extends StatefulWidget {
@@ -54,8 +56,10 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
   PauseModeRepository? _fallbackPauseRepo;
   bool _isPauseActionRunning = false;
   StreamSubscription<String>? _openChatSub;
+  StreamSubscription<({String deviceId, String screen})>? _openScreenSub;
   bool _handledPendingNotification = false;
   bool _isOpeningChat = false;
+  bool _isOpeningScreen = false;
   bool _triggeredDailyBackup = false;
 
   @override
@@ -72,6 +76,8 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
     unawaited(ChatNotificationService.instance.initialize());
     _openChatSub = ChatNotificationService.instance.onOpenChatDeviceStream
         .listen(_openChatForDeviceId);
+    _openScreenSub = ChatNotificationService.instance.onOpenScreenStream
+        .listen((target) => _openScreenForTarget(target.deviceId, target.screen));
     _loadDevices();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -91,6 +97,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
   @override
   void dispose() {
     _openChatSub?.cancel();
+    _openScreenSub?.cancel();
     _fallbackPauseRepo?.dispose();
     super.dispose();
   }
@@ -285,6 +292,35 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
     });
   }
 
+  void _openScreenForTarget(String deviceId, String screen) {
+    if (!mounted || _devices.isEmpty) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    if (_isOpeningScreen) return;
+    if (screen != 'screenshot') return;
+
+    final match = deviceId.isNotEmpty
+        ? _devices.cast<PairedDevice?>().firstWhere(
+              (d) => d?.id == deviceId || d?.token == deviceId,
+              orElse: () => _devices.first,
+            )
+        : _devices.first;
+    if (match == null) return;
+
+    _isOpeningScreen = true;
+    Navigator.of(context)
+        .push(
+      MaterialPageRoute(
+        builder: (_) => ScreenshotScreen(
+          device: match,
+          localIpAddress: match.localIpAddress,
+        ),
+      ),
+    )
+        .whenComplete(() {
+      _isOpeningScreen = false;
+    });
+  }
+
   bool get _shouldAutoRediscover =>
       widget.autoRediscover ??
       (widget.repository == null ||
@@ -300,6 +336,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
         _isLoading = false;
       });
       unawaited(ChatNotificationService.instance.syncMonitoredDevices(devices));
+      unawaited(ParentWidgetService.instance.syncPairedDevices(devices));
       if (devices.isNotEmpty) {
         unawaited(ChatNotificationService.instance.requestNotificationPermission());
       }
@@ -364,6 +401,14 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
   }
 
   Future<void> _checkPendingOpenChatNotification() async {
+    final pendingScreen =
+        await ChatNotificationService.instance.consumePendingOpenScreen();
+    if (mounted &&
+        pendingScreen != null &&
+        pendingScreen.screen == 'screenshot') {
+      _openScreenForTarget(pendingScreen.deviceId, pendingScreen.screen);
+      return;
+    }
     final pendingDeviceId =
         await ChatNotificationService.instance.consumePendingOpenChatDeviceId();
     if (mounted && pendingDeviceId != null && pendingDeviceId.isNotEmpty) {

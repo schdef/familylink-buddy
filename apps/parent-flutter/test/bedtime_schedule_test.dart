@@ -719,7 +719,7 @@ void main() {
 
       expect(find.text('WLAN ist aktiv'), findsOneWidget);
 
-      await tester.tap(find.byType(Switch));
+      await tester.tap(find.byKey(const ValueKey('bedtime_master_switch')));
       await tester.pumpAndSettle();
 
       expect(repo.schedule.isEnabled, isTrue);

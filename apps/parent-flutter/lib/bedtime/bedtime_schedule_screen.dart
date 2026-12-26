@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../pairing/pairing_repository.dart';
 import '../volume/volume_repository.dart';
+import '../bedtime_alerts/bedtime_alerts_card.dart';
 import 'bedtime_repository.dart';
 import 'bedtime_schedule.dart';
 import '../l10n/app_strings.dart';
@@ -236,6 +237,14 @@ class _BedtimeScheduleScreenState extends State<BedtimeScheduleScreen> {
 
                   // Weekday Selector Card
                   _buildWeekdaySelectorCard(context, schedule),
+                  const SizedBox(height: 16),
+
+                  // Optional Bedtime Activity Alerts (#22)
+                  BedtimeAlertsCard(
+                    device: widget.device,
+                    localIpAddress: effectiveIp,
+                    isBedtimeWifiEnabled: schedule.isEnabled,
+                  ),
                   const SizedBox(height: 32),
                 ],
               ),
@@ -387,6 +396,7 @@ class _BedtimeScheduleScreenState extends State<BedtimeScheduleScreen> {
             ),
           ),
           Switch(
+            key: const ValueKey('bedtime_master_switch'),
             value: schedule.isEnabled,
             activeColor: const Color(0xFF6366F1),
             onChanged: (val) {

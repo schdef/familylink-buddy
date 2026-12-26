@@ -296,6 +296,11 @@ class ChatMonitorForegroundService : Service() {
                             device,
                             json
                         )
+                        BedtimeAlertNotificationManager.maybeNotifyFromPayload(
+                            this@ChatMonitorForegroundService,
+                            device,
+                            json
+                        )
                         maybeAckDeliveredFromSummary(json)
                     }
                 }
@@ -369,6 +374,7 @@ class ChatMonitorForegroundService : Service() {
             if (payload.isEmpty()) return
             try {
                 val json = JSONObject(payload)
+                var handled = false
                 if (json.has("unreadChatCount") && json.has("latestChildChatId")) {
                     ChatNotificationManager.notifyFromSummaryJson(
                         this@ChatMonitorForegroundService,
@@ -376,7 +382,17 @@ class ChatMonitorForegroundService : Service() {
                         json
                     )
                     maybeAckDeliveredFromSummary(json)
-                } else if (eventType == "chat_update" || eventType == "summary") {
+                    handled = true
+                }
+                if (json.has("latestBedtimeAlertTs")) {
+                    BedtimeAlertNotificationManager.maybeNotifyFromPayload(
+                        this@ChatMonitorForegroundService,
+                        device,
+                        json
+                    )
+                    handled = true
+                }
+                if (!handled && (eventType == "chat_update" || eventType == "summary" || eventType == "bedtime_alert" || eventType == "bedtime_alert_update")) {
                     performCatchUpProbe()
                 }
             } catch (e: Exception) {

@@ -32,6 +32,7 @@ import com.familylink.buddy.child.data.AppLimitsManager
 import com.familylink.buddy.child.data.AppRules
 import com.familylink.buddy.child.data.AudioPlaybackManager
 import com.familylink.buddy.child.data.AntiTamperDetector
+import com.familylink.buddy.child.data.BedtimeAlertManager
 import com.familylink.buddy.child.data.BedtimeEnforcementStore
 import com.familylink.buddy.child.data.BedtimeWifiPolicy
 import com.familylink.buddy.child.data.ChatMessageRecord
@@ -226,6 +227,12 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                     (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || latestPackageName == null)
                 ) {
                     latestPackageName = pkg
+                }
+
+                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                    !ForegroundAppTracker.isTransientOverlayPackage(pkg)
+                ) {
+                    evaluateBedtimeActivity(pkg, isScreenInteractive = true)
                 }
 
                 // Real-time app opening recording
@@ -540,6 +547,29 @@ class WifiAccessibilityHelperService : AccessibilityService() {
             result is AppInterceptionResult.BlockedAppLimit ||
             result is AppInterceptionResult.BlockedOutsideTimeWindow
 
+    private fun evaluateBedtimeActivity(
+        pkg: String?,
+        isScreenInteractive: Boolean,
+        forceExempt: Boolean = false
+    ) {
+        try {
+            val isExempt = forceExempt ||
+                pkg.isNullOrBlank() ||
+                pkg == packageName ||
+                ForegroundAppTracker.isTransientOverlayPackage(pkg) ||
+                isLauncherPackage(this, pkg)
+            val label = if (!isExempt && !pkg.isNullOrBlank()) getAppLabel(pkg) else null
+            BedtimeAlertManager.getInstance(applicationContext).evaluateActivity(
+                packageName = pkg,
+                appName = label,
+                isScreenInteractive = isScreenInteractive,
+                isExemptOwnOrSystem = isExempt
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error evaluating bedtime activity alert", t)
+        }
+    }
+
     private fun getAppLabel(pkg: String): String {
         return try {
             val pm = packageManager
@@ -721,6 +751,14 @@ class WifiAccessibilityHelperService : AccessibilityService() {
 
             val resolvedPkg = if (isEffectivelyInteractive) resolveLiveForegroundPackage() else null
             val decision = evaluateLimitsTickState(isPowerInteractive, keyguardLocked, resolvedPkg)
+
+            if (!isEffectivelyInteractive) {
+                evaluateBedtimeActivity(null, isScreenInteractive = false)
+            } else if (decision.shouldClearActiveCategory) {
+                evaluateBedtimeActivity(resolvedPkg, isScreenInteractive = true, forceExempt = true)
+            } else {
+                evaluateBedtimeActivity(decision.foregroundPackage, isScreenInteractive = true)
+            }
 
             if (decision.shouldClearActiveCategory) {
                 manager.onSystemOrLauncherActive(null)

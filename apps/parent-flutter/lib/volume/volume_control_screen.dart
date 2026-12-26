@@ -65,10 +65,12 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
   late PairedDevice _currentDevice;
   List<PairedDevice> _allDevices = [];
   StreamSubscription<String>? _openChatSub;
+  StreamSubscription<({String deviceId, String screen})>? _openScreenSub;
   int _selectedTabIndex = 0;
   bool _otherVolumesExpanded = false;
   bool _bgNotificationsEnabled = true;
   bool _isOpeningChat = false;
+  bool _isOpeningScreen = false;
   PauseModeRepository? _fallbackPauseRepo;
   UsageTelemetryRepository? _fallbackUsageRepo;
   ScreenshotRepository? _fallbackScreenshotRepo;
@@ -114,7 +116,17 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     unawaited(ChatNotificationService.instance.requestNotificationPermission());
     _openChatSub = ChatNotificationService.instance.onOpenChatDeviceStream
         .listen(_openChatForDeviceId);
+    _openScreenSub = ChatNotificationService.instance.onOpenScreenStream
+        .listen((target) => _openScreenForTarget(target.deviceId, target.screen));
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final pendingScreen =
+          await ChatNotificationService.instance.consumePendingOpenScreen();
+      if (mounted &&
+          pendingScreen != null &&
+          pendingScreen.screen == 'screenshot') {
+        await _openScreenForTarget(pendingScreen.deviceId, pendingScreen.screen);
+        return;
+      }
       final pendingDeviceId =
           await ChatNotificationService.instance.consumePendingOpenChatDeviceId();
       if (mounted && pendingDeviceId != null && pendingDeviceId.isNotEmpty) {
@@ -189,6 +201,56 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     }
   }
 
+  Future<void> _openScreenForTarget(String deviceId, String screen) async {
+    if (!mounted) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    if (_isOpeningScreen) return;
+    if (screen != 'screenshot') return;
+
+    _isOpeningScreen = true;
+    try {
+      PairedDevice? target;
+      if (deviceId.isEmpty ||
+          _currentDevice.id == deviceId ||
+          _currentDevice.token == deviceId) {
+        target = _currentDevice;
+      } else {
+        target = _allDevices.cast<PairedDevice?>().firstWhere(
+              (d) => d?.id == deviceId || d?.token == deviceId,
+              orElse: () => null,
+            );
+        if (target == null) {
+          final loaded = await PairingRepository().loadAllPairedDevices();
+          if (!mounted) return;
+          target = loaded.cast<PairedDevice?>().firstWhere(
+                (d) => d?.id == deviceId || d?.token == deviceId,
+                orElse: () => null,
+              );
+        }
+      }
+      target ??= _currentDevice;
+      if (target.id != _currentDevice.id) {
+        _switchDevice(target);
+      }
+      final effectiveIp = (_volumeRepository.localIpAddress != null &&
+              _volumeRepository.localIpAddress!.isNotEmpty)
+          ? _volumeRepository.localIpAddress
+          : target.localIpAddress;
+
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ScreenshotScreen(
+            device: target!,
+            localIpAddress: effectiveIp,
+          ),
+        ),
+      );
+    } finally {
+      _isOpeningScreen = false;
+    }
+  }
+
   void _onCoordinatorIpUpdated(String deviceId, String newIp, int port) {
     if (!mounted || newIp.isEmpty) return;
     if (deviceId == _currentDevice.id || deviceId == _currentDevice.token) {
@@ -220,6 +282,7 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
       });
       final toSync = devices.isNotEmpty ? devices : [_currentDevice];
       unawaited(ChatNotificationService.instance.syncMonitoredDevices(toSync));
+      unawaited(ParentWidgetService.instance.syncPairedDevices(toSync));
     }
   }
 
@@ -301,6 +364,7 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
   @override
   void dispose() {
     _openChatSub?.cancel();
+    _openScreenSub?.cancel();
     _refreshTimeoutTimer?.cancel();
     DeviceRediscoveryCoordinator.instance.removeOnIpUpdatedListener(_onCoordinatorIpUpdated);
     _volumeRepository.removeListener(_onRepositoryUpdate);

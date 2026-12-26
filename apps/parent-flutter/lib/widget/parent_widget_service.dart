@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../pairing/pairing_repository.dart';
 
 /// Cached latest screenshot snapshot persisted locally per device.
 class CachedWidgetScreenshot {
@@ -77,6 +78,8 @@ class ParentWidgetService {
     bool isCharging = false,
     bool isMusicActive = false,
     String? mediaTitle,
+    int? sharedPoolTotalMinutes,
+    int? sharedPoolRemainingMinutes,
     int? updatedAtMillis,
   }) async {
     if (!_isSupportedPlatform) return;
@@ -84,7 +87,7 @@ class ParentWidgetService {
       final normalizedBattery = (batteryLevel != null && batteryLevel >= 0)
           ? batteryLevel.clamp(0, 100)
           : -1;
-      await _channel.invokeMethod<void>('updateStatus', <String, dynamic>{
+      final payload = <String, dynamic>{
         'deviceId': deviceId,
         'deviceName': deviceName,
         'ip': ip,
@@ -98,13 +101,78 @@ class ParentWidgetService {
         'mediaTitle': mediaTitle ?? '',
         'updatedAtMillis':
             updatedAtMillis ?? DateTime.now().millisecondsSinceEpoch,
-      });
+      };
+      if (sharedPoolTotalMinutes != null) {
+        payload['sharedPoolTotalMinutes'] = sharedPoolTotalMinutes;
+      }
+      if (sharedPoolRemainingMinutes != null) {
+        payload['sharedPoolRemainingMinutes'] = sharedPoolRemainingMinutes;
+      }
+      await _channel.invokeMethod<void>('updateStatus', payload);
     } on MissingPluginException {
       // Expected in tests or when native channel is not registered.
     } on PlatformException catch (e) {
       debugPrint('ParentWidgetService.syncStatus failed: $e');
     } catch (e) {
       debugPrint('ParentWidgetService.syncStatus unexpected error: $e');
+    }
+  }
+
+  /// Syncs the full list of paired devices to native Android widgets for
+  /// per-widget multi-device binding (#3, #4).
+  Future<void> syncPairedDevices(
+    List<PairedDevice> devices, {
+    Map<String, dynamic>? extraStatus,
+  }) async {
+    if (!_isSupportedPlatform) return;
+    try {
+      final serialized = devices.map((device) {
+        final rawExtra = extraStatus?[device.id] ?? extraStatus?[device.token];
+        final extra = rawExtra is Map
+            ? Map<String, dynamic>.from(rawExtra)
+            : const <String, dynamic>{};
+        final resolvedIp = (device.localIpAddress != null &&
+                device.localIpAddress!.isNotEmpty)
+            ? device.localIpAddress!
+            : (device.token == 'emulator' ? '10.0.2.2' : '');
+        final rawBattery = extra['batteryLevel'];
+        final batteryLevel = rawBattery is num
+            ? (rawBattery.toInt() >= 0 ? rawBattery.toInt().clamp(0, 100) : -1)
+            : -1;
+        final entry = <String, dynamic>{
+          'deviceId': device.id,
+          'deviceName': device.name,
+          'ip': resolvedIp,
+          'port': device.port,
+          'token': device.token,
+          'batteryLevel': batteryLevel,
+          'isCharging': extra['isCharging'] == true,
+          'isOnline': extra['isOnline'] == true,
+          'isBedtime': extra['isBedtime'] == true,
+          'isMusicActive': extra['isMusicActive'] == true,
+          'mediaTitle': extra['mediaTitle']?.toString() ?? '',
+        };
+        if (extra['sharedPoolTotalMinutes'] is num) {
+          entry['sharedPoolTotalMinutes'] =
+              (extra['sharedPoolTotalMinutes'] as num).toInt();
+        }
+        if (extra['sharedPoolRemainingMinutes'] is num) {
+          entry['sharedPoolRemainingMinutes'] =
+              (extra['sharedPoolRemainingMinutes'] as num).toInt();
+        }
+        return entry;
+      }).toList(growable: false);
+
+      await _channel.invokeMethod<void>(
+        'syncPairedDevices',
+        <String, dynamic>{'devices': serialized},
+      );
+    } on MissingPluginException {
+      // Expected in tests or when native channel is not registered.
+    } on PlatformException catch (e) {
+      debugPrint('ParentWidgetService.syncPairedDevices failed: $e');
+    } catch (e) {
+      debugPrint('ParentWidgetService.syncPairedDevices unexpected error: $e');
     }
   }
 

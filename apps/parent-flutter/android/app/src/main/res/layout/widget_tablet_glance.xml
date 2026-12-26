@@ -16,7 +16,7 @@
         android:layout_width="0dp"
         android:layout_height="match_parent"
         android:layout_marginEnd="8dp"
-        android:layout_weight="1.45"
+        android:layout_weight="1.5"
         android:gravity="center_vertical"
         android:orientation="vertical">
 
@@ -28,9 +28,9 @@
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingStart="7dp"
-            android:paddingTop="3dp"
+            android:paddingTop="2dp"
             android:paddingEnd="7dp"
-            android:paddingBottom="3dp">
+            android:paddingBottom="2dp">
 
             <ImageView
                 android:id="@+id/widget_status_dot"
@@ -69,27 +69,27 @@
             android:id="@+id/widget_device_name"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
+            android:layout_marginTop="4dp"
             android:ellipsize="end"
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text="@string/widget_glance_name"
             android:textColor="@color/widget_glance_text_primary"
-            android:textSize="15sp"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <!-- Battery row -->
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
+            android:layout_marginTop="2dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <ImageView
                 android:id="@+id/widget_battery_icon"
-                android:layout_width="14dp"
-                android:layout_height="14dp"
+                android:layout_width="13dp"
+                android:layout_height="13dp"
                 android:layout_marginEnd="3dp"
                 android:importantForAccessibility="no"
                 android:src="@drawable/ic_widget_battery" />
@@ -102,8 +102,39 @@
                 android:maxLines="1"
                 android:text="@string/widget_glance_battery_unknown"
                 android:textColor="@color/widget_glance_text_muted"
-                android:textSize="12sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Daily screen time progress bar -->
+        <LinearLayout
+            android:id="@+id/widget_screen_time_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/widget_screen_time_text"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="@color/widget_glance_text_secondary"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <ProgressBar
+                android:id="@+id/widget_screen_time_progress"
+                style="@android:style/Widget.ProgressBar.Horizontal"
+                android:layout_width="match_parent"
+                android:layout_height="6dp"
+                android:layout_marginTop="2dp"
+                android:max="100"
+                android:progress="0"
+                android:progressDrawable="@drawable/widget_glance_progress" />
         </LinearLayout>
 
         <!-- Active audio row -->
@@ -117,8 +148,8 @@
             android:visibility="gone">
 
             <ImageView
-                android:layout_width="12dp"
-                android:layout_height="12dp"
+                android:layout_width="11dp"
+                android:layout_height="11dp"
                 android:layout_marginEnd="3dp"
                 android:importantForAccessibility="no"
                 android:src="@drawable/ic_widget_audio" />
@@ -132,7 +163,7 @@
                 android:maxLines="1"
                 android:text="@string/widget_glance_audio_playing"
                 android:textColor="@color/widget_glance_audio"
-                android:textSize="11sp" />
+                android:textSize="10sp" />
         </LinearLayout>
 
         <!-- Spacer -->
@@ -143,33 +174,66 @@
             android:importantForAccessibility="no"
             android:text="" />
 
-        <!-- Action buttons -->
+        <!-- Action buttons: Refresh, Stop Audio, Lock Screen, Capture -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
+            android:layout_marginTop="4dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <LinearLayout
                 android:id="@+id/widget_btn_refresh"
-                android:layout_width="wrap_content"
+                android:layout_width="30dp"
                 android:layout_height="30dp"
-                android:layout_marginEnd="6dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/widget_glance_btn_bg"
                 android:clickable="true"
                 android:contentDescription="@string/widget_glance_refresh"
                 android:focusable="true"
-                android:gravity="center"
-                android:orientation="horizontal"
-                android:paddingStart="7dp"
-                android:paddingEnd="7dp">
+                android:gravity="center">
 
                 <ImageView
                     android:layout_width="15dp"
                     android:layout_height="15dp"
                     android:importantForAccessibility="no"
                     android:src="@drawable/ic_widget_refresh" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/widget_btn_stop_audio"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/widget_glance_btn_stop_bg"
+                android:clickable="true"
+                android:contentDescription="@string/widget_action_stop_audio"
+                android:focusable="true"
+                android:gravity="center">
+
+                <ImageView
+                    android:layout_width="15dp"
+                    android:layout_height="15dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_widget_stop_audio" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/widget_btn_lock"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/widget_glance_btn_lock_bg"
+                android:clickable="true"
+                android:contentDescription="@string/widget_action_lock_screen"
+                android:focusable="true"
+                android:gravity="center">
+
+                <ImageView
+                    android:layout_width="15dp"
+                    android:layout_height="15dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_widget_lock" />
             </LinearLayout>
 
             <LinearLayout
@@ -188,20 +252,8 @@
                 <ImageView
                     android:layout_width="14dp"
                     android:layout_height="14dp"
-                    android:layout_marginEnd="4dp"
                     android:importantForAccessibility="no"
                     android:src="@drawable/ic_widget_camera" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
-                    android:text="@string/widget_glance_capture"
-                    android:textColor="@color/widget_glance_btn_capture_fg"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>
@@ -211,7 +263,7 @@
         android:id="@+id/widget_screenshot_container"
         android:layout_width="0dp"
         android:layout_height="match_parent"
-        android:layout_weight="1"
+        android:layout_weight="0.95"
         android:background="@drawable/widget_glance_thumb_bg"
         android:padding="2dp">
 
@@ -232,8 +284,8 @@
             android:padding="6dp">
 
             <ImageView
-                android:layout_width="24dp"
-                android:layout_height="24dp"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
                 android:importantForAccessibility="no"
                 android:src="@drawable/ic_widget_camera_muted" />
 

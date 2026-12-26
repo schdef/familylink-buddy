@@ -9,6 +9,7 @@ import 'volume/volume_control_screen.dart';
 import 'volume/volume_repository.dart';
 import 'time_bank/time_bank_repository.dart';
 import 'bedtime/bedtime_repository.dart';
+import 'bedtime_alerts/bedtime_alerts_repository.dart';
 import 'screenshot/screenshot_repository.dart';
 import 'app_limits/app_limits_repository.dart';
 import 'comms/chat_notification_service.dart';
@@ -38,6 +39,7 @@ void main() async {
         ChangeNotifierProvider(create: (_) => VolumeRepository()),
         ChangeNotifierProvider(create: (_) => TimeBankRepository()),
         ChangeNotifierProvider(create: (_) => BedtimeRepository()),
+        ChangeNotifierProvider(create: (_) => BedtimeAlertsRepository()),
         ChangeNotifierProvider(create: (_) => ScreenshotRepository()),
         ChangeNotifierProvider(create: (_) => AppLimitsRepository()),
         ChangeNotifierProvider(create: (_) => CommsRepository()),

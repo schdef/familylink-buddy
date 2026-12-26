@@ -5,7 +5,7 @@
 > Pause tablets for dinner or homework, stop bedtime Spotify/YouTube playback in 1 tap, manage shared daily screen-time pools, run Time Coin chores, wake kids with a reliable alarm clock, and exchange local Family Chat messages & voice notes — **completely offline on your home Wi-Fi**, with no cloud accounts, Firebase, subscriptions, or external servers.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/Version-v1.2.9-informational.svg)](https://github.com/schdef/familylink-buddy/releases)
+[![Version](https://img.shields.io/badge/Version-v1.2.10-informational.svg)](https://github.com/schdef/familylink-buddy/releases)
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen.svg)]()
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Flutter%20%7C%20Web%20PWA-blue.svg)]()
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local--First-green.svg)]()
@@ -105,8 +105,12 @@ Most third-party parental control apps upload family data, screenshots, and acti
 
 ## 🆕 What's New in 1.2.x (vs. v1.1)
 
-Compared to **v1.1**, the **1.2.x** release series introduces the following features and improvements (latest: **v1.2.9**):
+Compared to **v1.1**, the **1.2.x** release series introduces the following features and improvements (latest: **v1.2.10**):
 
+* **Quick-Action Widgets, Tablet Glance Card & Bedtime Activity Alerts (`v1.2.10`):**
+  * **Android Quick-Action Widgets** (`#3`): New **1×1 Quick Silence** (`Stop Audio`) and **4×1 Quick Action Bar** (`Stop Audio`, `Lock Screen`, `+15m Bonus` with global `/add_bonus_minutes`) home-screen widgets with haptic + Toast feedback and per-widget multi-device binding (`WidgetConfigActivity`).
+  * **Complete 4×2 Tablet Glance Widget** (`#4`): Added daily screen-time progress bar (`used / total`), mini **Stop Audio** & **Lock Screen** shortcut buttons, and multi-device binding alongside battery %, charging/bedtime/audio status, and latest screenshot thumbnail.
+  * **Optional Bedtime Activity Alert Notifications** (`#22`): Per-child opt-in detector (OFF by default) with school-day (`Mon–Fri`) / weekend (`Sat–Sun`) schedules, tonight-only override, multi-day Holiday date range, editable allowed bedtime apps (screen-off audio allowed; 2-min grace for browsing; 5-min repeat), offline event queue for Bedtime Wi-Fi Shutdown, and actionable parent notifications (**Lock Screen**, **Stop Audio**, **Snooze 5 min**) pushed over WLAN SSE.
 * **Battery Telemetry, Local Usage Summaries & Parent Glance Widget (`v1.2.9`):**
   * Live remote **battery percentage & charging state** (`#1`) on `/status` and `/volume_report`, rendered with color-coded badges on the dashboard and device list.
   * **100% local grounded usage summaries** (`#12`): 30-day rolling daily telemetry ledger on the child tablet (`GET /usage_telemetry?days=30`) paired with a deterministic offline Dart insight engine (`Today` / `7 Days` / `30 Days`, `"100% Local"` badge, tap-through links to App Limits).
@@ -292,7 +296,7 @@ familylink-buddy/
 
 ## 🚀 Installation & Setup
 
-### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.9)
+### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.10)
 Download the latest signed APKs or Web PWA bundle directly from the [GitHub Releases](../../releases) page or from the local `build/` directory:
 * **Child Tablet:** `child-app-release.apk`
 * **Parent Phone:** `parent-app-release.apk`

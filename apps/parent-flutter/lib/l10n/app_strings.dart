@@ -954,6 +954,46 @@ abstract class AppStrings {
   String get glanceBedtimeActive;
   String get glanceOffline;
   String get glanceOnline;
+
+  // ===========================================================================
+  // BEDTIME ACTIVITY ALERTS (#22)
+  // ===========================================================================
+  String get bedtimeAlertsTitle;
+  String get bedtimeAlertsSubtitle;
+  String get bedtimeAlertsEnableToggle;
+  String get bedtimeAlertsEnableDesc;
+  String get bedtimeAlertsWifiWarningBanner;
+  String get bedtimeAlertsStatusActiveWindow;
+  String bedtimeAlertsStatusSnoozed(String until);
+  String get bedtimeAlertsSchoolDaysTitle;
+  String get bedtimeAlertsSchoolDaysRange;
+  String get bedtimeAlertsWeekendTitle;
+  String get bedtimeAlertsWeekendRange;
+  String get bedtimeAlertsStartTime;
+  String get bedtimeAlertsEndTime;
+  String get bedtimeAlertsTonightOverrideTitle;
+  String get bedtimeAlertsTonightOverrideToggle;
+  String get bedtimeAlertsTonightOverrideHint;
+  String get bedtimeAlertsHolidayTitle;
+  String get bedtimeAlertsHolidayToggle;
+  String get bedtimeAlertsHolidayStartDate;
+  String get bedtimeAlertsHolidayEndDate;
+  String get bedtimeAlertsHolidayHint;
+  String get bedtimeAlertsAllowedAppsTitle;
+  String get bedtimeAlertsAllowedAppsSubtitle;
+  String bedtimeAlertsAllowedAppsCount(int count);
+  String get bedtimeAlertsAllowedAppsEdit;
+  String get bedtimeAlertsAllowedAppsModalTitle;
+  String get bedtimeAlertsAllowedAppsSearchHint;
+  String get bedtimeAlertsAllowedAppsEmpty;
+  String get bedtimeAlertsAllowedAppsAudioBadge;
+  String get bedtimeAlertsAllowedAppsClockNote;
+  String get bedtimeAlertsSaved;
+  String get bedtimeAlertsSaveFailed;
+  String get bedtimeAlertsSnooze5Min;
+  String get bedtimeAlertsSnoozedSuccess;
+  String get bedtimeAlertsSnoozeFailed;
+  String get bedtimeAlertsLoadFailed;
 }
 
 /// English localization implementation.
@@ -2567,6 +2607,90 @@ class AppStringsEn extends AppStrings {
   String get glanceOffline => 'Offline';
   @override
   String get glanceOnline => 'Online';
+
+  // ===========================================================================
+  // BEDTIME ACTIVITY ALERTS (#22)
+  // ===========================================================================
+  @override
+  String get bedtimeAlertsTitle => 'Bedtime Activity Alerts';
+  @override
+  String get bedtimeAlertsSubtitle =>
+      'Optional local notification if apps stay open during bedtime';
+  @override
+  String get bedtimeAlertsEnableToggle => 'Enable Bedtime Alerts';
+  @override
+  String get bedtimeAlertsEnableDesc =>
+      'Notify on non-allowed apps immediately and allowed apps after 2 min';
+  @override
+  String get bedtimeAlertsWifiWarningBanner =>
+      'Bedtime Wi-Fi Shutdown is enabled: alerts are logged locally on the tablet and delivered when Wi-Fi reconnects.';
+  @override
+  String get bedtimeAlertsStatusActiveWindow => 'Monitoring window active';
+  @override
+  String bedtimeAlertsStatusSnoozed(String until) => 'Snoozed until $until';
+  @override
+  String get bedtimeAlertsSchoolDaysTitle => 'School Days';
+  @override
+  String get bedtimeAlertsSchoolDaysRange => 'Mon–Fri';
+  @override
+  String get bedtimeAlertsWeekendTitle => 'Weekend';
+  @override
+  String get bedtimeAlertsWeekendRange => 'Sat–Sun';
+  @override
+  String get bedtimeAlertsStartTime => 'Start';
+  @override
+  String get bedtimeAlertsEndTime => 'End';
+  @override
+  String get bedtimeAlertsTonightOverrideTitle => 'Tonight-Only Override';
+  @override
+  String get bedtimeAlertsTonightOverrideToggle => 'Override bedtime tonight';
+  @override
+  String get bedtimeAlertsTonightOverrideHint =>
+      'Applies only to today and automatically resets tomorrow.';
+  @override
+  String get bedtimeAlertsHolidayTitle => 'Holiday Schedule';
+  @override
+  String get bedtimeAlertsHolidayToggle => 'Use holiday hours for date range';
+  @override
+  String get bedtimeAlertsHolidayStartDate => 'From date';
+  @override
+  String get bedtimeAlertsHolidayEndDate => 'To date';
+  @override
+  String get bedtimeAlertsHolidayHint =>
+      'Automatically reverts to School/Weekend schedules after the end date.';
+  @override
+  String get bedtimeAlertsAllowedAppsTitle => 'Allowed Bedtime Apps';
+  @override
+  String get bedtimeAlertsAllowedAppsSubtitle =>
+      'Audio playback with screen off stays quiet; active browsing triggers an alert after 2 min.';
+  @override
+  String bedtimeAlertsAllowedAppsCount(int count) =>
+      count == 1 ? '1 app allowed' : '$count apps allowed';
+  @override
+  String get bedtimeAlertsAllowedAppsEdit => 'Edit apps';
+  @override
+  String get bedtimeAlertsAllowedAppsModalTitle => 'Allowed Bedtime Apps';
+  @override
+  String get bedtimeAlertsAllowedAppsSearchHint => 'Search apps…';
+  @override
+  String get bedtimeAlertsAllowedAppsEmpty => 'No matching apps found.';
+  @override
+  String get bedtimeAlertsAllowedAppsAudioBadge => 'Audio';
+  @override
+  String get bedtimeAlertsAllowedAppsClockNote =>
+      'Clock & alarm apps are always exempt during bedtime.';
+  @override
+  String get bedtimeAlertsSaved => 'Bedtime alert settings saved.';
+  @override
+  String get bedtimeAlertsSaveFailed => 'Failed to save bedtime alert settings.';
+  @override
+  String get bedtimeAlertsSnooze5Min => 'Snooze 5 min';
+  @override
+  String get bedtimeAlertsSnoozedSuccess => 'Alerts snoozed for 5 minutes.';
+  @override
+  String get bedtimeAlertsSnoozeFailed => 'Could not snooze bedtime alerts.';
+  @override
+  String get bedtimeAlertsLoadFailed => 'Could not load bedtime alert settings.';
 }
 
 /// German localization implementation (Default).
@@ -4185,4 +4309,91 @@ class AppStringsDe extends AppStrings {
   String get glanceOffline => 'Offline';
   @override
   String get glanceOnline => 'Online';
+
+  // ===========================================================================
+  // BEDTIME ACTIVITY ALERTS (#22)
+  // ===========================================================================
+  @override
+  String get bedtimeAlertsTitle => 'Nachtruhe-Aktivitätsalarme';
+  @override
+  String get bedtimeAlertsSubtitle =>
+      'Optionale lokale Meldung, wenn Apps während der Schlafenszeit genutzt werden';
+  @override
+  String get bedtimeAlertsEnableToggle => 'Aktivitätsalarme aktivieren';
+  @override
+  String get bedtimeAlertsEnableDesc =>
+      'Meldet nicht erlaubte Apps sofort und erlaubte Apps nach 2 Min. Nutzung';
+  @override
+  String get bedtimeAlertsWifiWarningBanner =>
+      'WLAN-Nachtruhe ist aktiv: Alarme werden lokal auf dem Tablet gespeichert und beim erneuten Verbinden zugestellt.';
+  @override
+  String get bedtimeAlertsStatusActiveWindow => 'Überwachungszeitraum aktiv';
+  @override
+  String bedtimeAlertsStatusSnoozed(String until) => 'Schlummert bis $until Uhr';
+  @override
+  String get bedtimeAlertsSchoolDaysTitle => 'Schultage';
+  @override
+  String get bedtimeAlertsSchoolDaysRange => 'Mo–Fr';
+  @override
+  String get bedtimeAlertsWeekendTitle => 'Wochenende';
+  @override
+  String get bedtimeAlertsWeekendRange => 'Sa–So';
+  @override
+  String get bedtimeAlertsStartTime => 'Beginn';
+  @override
+  String get bedtimeAlertsEndTime => 'Ende';
+  @override
+  String get bedtimeAlertsTonightOverrideTitle => 'Ausnahme nur für heute Nacht';
+  @override
+  String get bedtimeAlertsTonightOverrideToggle => 'Heute Nacht abweichende Zeit';
+  @override
+  String get bedtimeAlertsTonightOverrideHint =>
+      'Gilt nur heute und setzt sich morgen automatisch zurück.';
+  @override
+  String get bedtimeAlertsHolidayTitle => 'Ferienmodus';
+  @override
+  String get bedtimeAlertsHolidayToggle => 'Ferienzeiten für Zeitraum nutzen';
+  @override
+  String get bedtimeAlertsHolidayStartDate => 'Von Datum';
+  @override
+  String get bedtimeAlertsHolidayEndDate => 'Bis Datum';
+  @override
+  String get bedtimeAlertsHolidayHint =>
+      'Wechselt nach dem Enddatum automatisch zurück zum Normalplan.';
+  @override
+  String get bedtimeAlertsAllowedAppsTitle => 'Erlaubte Nachtruhe-Apps';
+  @override
+  String get bedtimeAlertsAllowedAppsSubtitle =>
+      'Audio bei ausgeschaltetem Bildschirm bleibt still; aktives Stöbern meldet nach 2 Min.';
+  @override
+  String bedtimeAlertsAllowedAppsCount(int count) =>
+      count == 1 ? '1 App erlaubt' : '$count Apps erlaubt';
+  @override
+  String get bedtimeAlertsAllowedAppsEdit => 'Apps bearbeiten';
+  @override
+  String get bedtimeAlertsAllowedAppsModalTitle => 'Erlaubte Nachtruhe-Apps';
+  @override
+  String get bedtimeAlertsAllowedAppsSearchHint => 'Apps suchen…';
+  @override
+  String get bedtimeAlertsAllowedAppsEmpty => 'Keine passenden Apps gefunden.';
+  @override
+  String get bedtimeAlertsAllowedAppsAudioBadge => 'Audio';
+  @override
+  String get bedtimeAlertsAllowedAppsClockNote =>
+      'Uhr- & Wecker-Apps sind während der Nachtruhe immer ausgenommen.';
+  @override
+  String get bedtimeAlertsSaved => 'Alarm-Einstellungen gespeichert.';
+  @override
+  String get bedtimeAlertsSaveFailed =>
+      'Alarm-Einstellungen konnten nicht gespeichert werden.';
+  @override
+  String get bedtimeAlertsSnooze5Min => '5 Min. schlummern';
+  @override
+  String get bedtimeAlertsSnoozedSuccess => 'Alarme für 5 Minuten pausiert.';
+  @override
+  String get bedtimeAlertsSnoozeFailed =>
+      'Alarme konnten nicht pausiert werden.';
+  @override
+  String get bedtimeAlertsLoadFailed =>
+      'Alarm-Einstellungen konnten nicht geladen werden.';
 }

@@ -17,4 +17,12 @@
     <color name="widget_glance_audio">#38BDF8</color>
     <color name="widget_glance_btn_capture_bg">#1E3A5F</color>
     <color name="widget_glance_btn_capture_fg">#93C5FD</color>
+    <color name="widget_glance_btn_stop_bg">#450A0A</color>
+    <color name="widget_glance_btn_stop_fg">#FCA5A5</color>
+    <color name="widget_glance_btn_lock_bg">#451A03</color>
+    <color name="widget_glance_btn_lock_fg">#FCD34D</color>
+    <color name="widget_glance_btn_bonus_bg">#052E16</color>
+    <color name="widget_glance_btn_bonus_fg">#86EFAC</color>
+    <color name="widget_glance_progress_track">#334155</color>
+    <color name="widget_glance_progress_fill">#60A5FA</color>
 </resources>

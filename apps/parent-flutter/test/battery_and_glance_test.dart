@@ -129,6 +129,8 @@ void main() {
             'batteryLevel': 51,
             'isCharging': false,
             'isBedtimeBlocked': true,
+            'sharedPoolTotalMinutes': 120,
+            'sharedPoolRemainingMinutes': 35,
             'timestamp': DateTime.now().millisecondsSinceEpoch,
           }),
           200,
@@ -146,6 +148,8 @@ void main() {
       expect(args['isBedtime'], isTrue);
       expect(args['port'], 8085);
       expect(args['batteryLevel'], 51);
+      expect(args['sharedPoolTotalMinutes'], 120);
+      expect(args['sharedPoolRemainingMinutes'], 35);
       repo.dispose();
     });
   });
@@ -228,7 +232,39 @@ void main() {
         isCharging: true,
         isMusicActive: true,
         mediaTitle: 'Song A',
+        sharedPoolTotalMinutes: 90,
+        sharedPoolRemainingMinutes: 25,
         updatedAtMillis: 1234567890,
+      );
+
+      await service.syncPairedDevices(
+        [
+          PairedDevice(
+            id: 'tab-1',
+            name: 'Mia Tab',
+            token: 'tok-1',
+            localIpAddress: '192.168.1.10',
+            port: 8085,
+            lastSeen: DateTime.fromMillisecondsSinceEpoch(1234567890),
+          ),
+          PairedDevice(
+            id: 'tab-2',
+            name: 'Leo Tab',
+            token: 'tok-2',
+            localIpAddress: '192.168.1.20',
+            port: 8085,
+            lastSeen: DateTime.fromMillisecondsSinceEpoch(1234567890),
+          ),
+        ],
+        extraStatus: {
+          'tab-1': {
+            'batteryLevel': 74,
+            'isCharging': true,
+            'isOnline': true,
+            'sharedPoolTotalMinutes': 90,
+            'sharedPoolRemainingMinutes': 25,
+          },
+        },
       );
 
       await service.syncScreenshot(
@@ -240,7 +276,7 @@ void main() {
 
       await service.refreshWidgets();
 
-      expect(recorded.length, 3);
+      expect(recorded.length, 4);
       expect(recorded[0].method, 'updateStatus');
       final statusArgs = Map<String, dynamic>.from(recorded[0].arguments as Map);
       expect(statusArgs['deviceId'], 'tab-1');
@@ -248,13 +284,34 @@ void main() {
       expect(statusArgs['isCharging'], isTrue);
       expect(statusArgs['isMusicActive'], isTrue);
       expect(statusArgs['mediaTitle'], 'Song A');
+      expect(statusArgs['sharedPoolTotalMinutes'], 90);
+      expect(statusArgs['sharedPoolRemainingMinutes'], 25);
 
-      expect(recorded[1].method, 'updateScreenshot');
-      final shotArgs = Map<String, dynamic>.from(recorded[1].arguments as Map);
+      expect(recorded[1].method, 'syncPairedDevices');
+      final syncArgs = Map<String, dynamic>.from(recorded[1].arguments as Map);
+      final devicesList = syncArgs['devices'] as List;
+      expect(devicesList.length, 2);
+      final firstDev = Map<String, dynamic>.from(devicesList[0] as Map);
+      expect(firstDev['deviceId'], 'tab-1');
+      expect(firstDev['deviceName'], 'Mia Tab');
+      expect(firstDev['ip'], '192.168.1.10');
+      expect(firstDev['port'], 8085);
+      expect(firstDev['token'], 'tok-1');
+      expect(firstDev['batteryLevel'], 74);
+      expect(firstDev['isCharging'], isTrue);
+      expect(firstDev['isOnline'], isTrue);
+      expect(firstDev['sharedPoolTotalMinutes'], 90);
+      expect(firstDev['sharedPoolRemainingMinutes'], 25);
+      final secondDev = Map<String, dynamic>.from(devicesList[1] as Map);
+      expect(secondDev['deviceId'], 'tab-2');
+      expect(secondDev['batteryLevel'], -1);
+
+      expect(recorded[2].method, 'updateScreenshot');
+      final shotArgs = Map<String, dynamic>.from(recorded[2].arguments as Map);
       expect(shotArgs['deviceId'], 'tab-1');
       expect(shotArgs['imageBase64'], _samplePngBase64);
 
-      expect(recorded[2].method, 'refreshWidgets');
+      expect(recorded[3].method, 'refreshWidgets');
 
       // Screenshot is cached locally for Glance card preview
       final loaded = await service.loadCachedScreenshot('tab-1');
@@ -291,6 +348,55 @@ void main() {
         completes,
       );
       await expectLater(service.refreshWidgets(), completes);
+    });
+
+    test('PairingRepository save/remove/clear trigger syncPairedDevices',
+        () async {
+      final recorded = <MethodCall>[];
+      const testChannel = MethodChannel('com.familylink.buddy.parent/widget');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(testChannel, (call) async {
+        recorded.add(call);
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(testChannel, null);
+      });
+
+      ParentWidgetService.instance.configureForTesting(
+        channel: testChannel,
+        isAndroidPlatformOverride: () => true,
+      );
+
+      final repo = PairingRepository();
+      final d1 = PairedDevice(
+        id: 'd1',
+        name: 'Emma',
+        token: 't1',
+        localIpAddress: '192.168.1.5',
+        port: 8085,
+        lastSeen: DateTime.now(),
+      );
+      await repo.savePairedDevice(d1);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        recorded.where((c) => c.method == 'syncPairedDevices').length,
+        1,
+      );
+      final firstArgs = Map<String, dynamic>.from(
+        recorded.firstWhere((c) => c.method == 'syncPairedDevices').arguments
+            as Map,
+      );
+      expect((firstArgs['devices'] as List).length, 1);
+
+      await repo.clearPairedDevice();
+      await Future<void>.delayed(Duration.zero);
+      final lastSync =
+          recorded.lastWhere((c) => c.method == 'syncPairedDevices');
+      final lastArgs = Map<String, dynamic>.from(lastSync.arguments as Map);
+      expect((lastArgs['devices'] as List), isEmpty);
     });
   });
 

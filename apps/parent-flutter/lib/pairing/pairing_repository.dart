@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../comms/chat_notification_service.dart';
 import '../l10n/app_strings.dart';
 import '../pause_mode/pause_mode_model.dart';
+import '../widget/parent_widget_service.dart';
 
 class PairedDevice {
   final String id;
@@ -371,6 +372,7 @@ class PairingRepository {
       jsonEncode(devices.map((d) => d.toJson()).toList()),
     );
     unawaited(ChatNotificationService.instance.syncMonitoredDevices(devices));
+    unawaited(ParentWidgetService.instance.syncPairedDevices(devices));
   }
 
   Future<void> removePairedDevice(String deviceId) async {
@@ -389,6 +391,7 @@ class PairingRepository {
         await _writeSingleDevicePrefs(prefs, devices.first);
       }
       unawaited(ChatNotificationService.instance.syncMonitoredDevices(devices));
+      unawaited(ParentWidgetService.instance.syncPairedDevices(devices));
     } else {
       await clearPairedDevice();
     }
@@ -415,6 +418,7 @@ class PairingRepository {
           jsonEncode(devices.map((d) => d.toJson()).toList()),
         );
         unawaited(ChatNotificationService.instance.syncMonitoredDevices(devices));
+        unawaited(ParentWidgetService.instance.syncPairedDevices(devices));
 
         final activeId = prefs.getString(_keyDeviceId);
         final activeToken = prefs.getString(_keyDeviceToken);
@@ -462,6 +466,7 @@ class PairingRepository {
     await prefs.remove(_keyDevicePort);
     await prefs.remove(_keyDevicesList);
     unawaited(ChatNotificationService.instance.syncMonitoredDevices(const []));
+    unawaited(ParentWidgetService.instance.syncPairedDevices(const []));
   }
 
   Future<Map<String, dynamic>?> pairWithDevice(

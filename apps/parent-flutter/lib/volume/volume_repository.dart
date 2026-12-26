@@ -675,6 +675,8 @@ class VolumeRepository extends ChangeNotifier {
             isCharging: _volumeState.isCharging,
             isMusicActive: _volumeState.isMusicActive,
             mediaTitle: _volumeState.mediaTitle,
+            sharedPoolTotalMinutes: _volumeState.sharedPoolTotalMinutes,
+            sharedPoolRemainingMinutes: _volumeState.sharedPoolRemainingMinutes,
             updatedAtMillis: _lastSeen!.millisecondsSinceEpoch,
           ),
         );

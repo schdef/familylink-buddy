@@ -36,6 +36,9 @@ import com.familylink.buddy.child.data.AppRules
 import com.familylink.buddy.child.data.AudioPlaybackManager
 import com.familylink.buddy.child.data.BatteryStatus
 import com.familylink.buddy.child.data.BatteryStatusHelper
+import com.familylink.buddy.child.data.BedtimeAlertConfig
+import com.familylink.buddy.child.data.BedtimeAlertEvent
+import com.familylink.buddy.child.data.BedtimeAlertManager
 import com.familylink.buddy.child.data.BedtimeEnforcementStore
 import com.familylink.buddy.child.data.BedtimeSchedule
 import com.familylink.buddy.child.data.BedtimeWifiPolicy
@@ -583,6 +586,103 @@ class LocalHttpServer(
                 put("unreadCount", dbHelper.getUnreadCountForViewer(viewer))
                 appendReceiptCursorFieldsFromDb(this, dbHelper)
             }
+        }
+
+        data class AddBonusMinutesValidation(
+            val isValid: Boolean,
+            val isGlobal: Boolean,
+            val categoryId: String,
+            val minutes: Int,
+            val errorMessage: String? = null
+        )
+
+        /**
+         * Validates `POST /add_bonus_minutes` parameters. Allows omitting `categoryId`
+         * for global Time Bank adjustments as long as `minutes != 0`.
+         */
+        fun validateAddBonusMinutesRequest(
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String>
+        ): AddBonusMinutesValidation {
+            val rawCategoryId = parseStringParam(bodyJson, queryParams, "categoryId", "").trim()
+            val minutes = parseIntParam(bodyJson, queryParams, "minutes", 0)
+            if (minutes == 0) {
+                return AddBonusMinutesValidation(
+                    isValid = false,
+                    isGlobal = rawCategoryId.isBlank(),
+                    categoryId = rawCategoryId,
+                    minutes = 0,
+                    errorMessage = "Missing non-zero minutes"
+                )
+            }
+            val isGlobal = rawCategoryId.isBlank()
+            return AddBonusMinutesValidation(
+                isValid = true,
+                isGlobal = isGlobal,
+                categoryId = if (isGlobal) "global" else rawCategoryId,
+                minutes = minutes
+            )
+        }
+
+        /**
+         * Parses `POST /bedtime_alerts/snooze` minutes parameter (default 5, clamped 1..120).
+         */
+        fun parseBedtimeAlertSnoozeMinutes(
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String>
+        ): Int {
+            val raw = parseIntParam(
+                bodyJson,
+                queryParams,
+                "minutes",
+                BedtimeAlertManager.DEFAULT_SNOOZE_MINUTES
+            )
+            return raw.coerceIn(
+                BedtimeAlertManager.MIN_SNOOZE_MINUTES,
+                BedtimeAlertManager.MAX_SNOOZE_MINUTES
+            )
+        }
+
+        /**
+         * Builds the `GET /bedtime_alerts/config` JSON response payload.
+         */
+        fun buildBedtimeAlertsConfigResponse(
+            config: BedtimeAlertConfig,
+            isInWindow: Boolean,
+            snoozedUntilMillis: Long,
+            suggestedAudioApps: List<Pair<String, String>>
+        ): JSONObject = JSONObject().apply {
+            put("status", "success")
+            put("config", config.toJson())
+            put("isInWindow", isInWindow)
+            put("isCurrentlyInAlertWindow", isInWindow)
+            put("snoozedUntilMillis", snoozedUntilMillis)
+            val suggestedArray = JSONArray()
+            for ((pkg, label) in suggestedAudioApps) {
+                suggestedArray.put(JSONObject().apply {
+                    put("packageName", pkg)
+                    put("label", label)
+                })
+            }
+            put("suggestedAudioApps", suggestedArray)
+        }
+
+        /**
+         * Builds the `GET /bedtime_alerts/events` JSON response payload.
+         */
+        fun buildBedtimeAlertEventsResponse(
+            events: List<BedtimeAlertEvent>,
+            latestEventTs: Long,
+            snoozedUntilMillis: Long
+        ): JSONObject = JSONObject().apply {
+            put("status", "success")
+            val eventsArray = JSONArray()
+            for (event in events) {
+                eventsArray.put(event.toJson())
+            }
+            put("events", eventsArray)
+            put("latestEventTs", latestEventTs)
+            put("snoozedUntilMillis", snoozedUntilMillis)
         }
 
         /**
@@ -1670,6 +1770,11 @@ class LocalHttpServer(
                         AppLimitsManager.getInstance(context),
                         healthReport
                     )
+                    try {
+                        BedtimeAlertManager.getInstance(context).appendSummaryTo(this)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed collecting bedtime alert summary for /volume_report", e)
+                    }
                 }
 
                 sendHttpResponse(writer, 200, "OK", responseJson.toString())
@@ -1747,6 +1852,14 @@ class LocalHttpServer(
                 handleSetPauseMode(writer, queryParams, bodyJson)
             } else if (path == "/resume_mode") {
                 handleResumeMode(writer)
+            } else if (path == "/bedtime_alerts/config" && method.equals("GET", ignoreCase = true)) {
+                handleGetBedtimeAlertsConfig(writer)
+            } else if (path == "/bedtime_alerts/config") {
+                handleSetBedtimeAlertsConfig(writer, parseOptionalJsonBody(rawInput, contentLength))
+            } else if (path == "/bedtime_alerts/events") {
+                handleGetBedtimeAlertEvents(writer, queryParams)
+            } else if (path == "/bedtime_alerts/snooze") {
+                handleSnoozeBedtimeAlerts(writer, queryParams, parseOptionalJsonBody(rawInput, contentLength))
             } else if (path == "/time_bank/state") {
                 handleGetTimeBankState(writer)
             } else if (path == "/time_bank/adjust") {
@@ -2506,16 +2619,26 @@ class LocalHttpServer(
         bodyJson: JSONObject?
     ) {
         try {
-            val categoryId = parseStringParam(bodyJson, queryParams, "categoryId", "")
-            val minutes = parseIntParam(bodyJson, queryParams, "minutes", 0)
-
-            if (categoryId.isBlank() || minutes == 0) {
-                sendHttpResponse(writer, 400, "Bad Request", "{\"status\":\"error\",\"message\":\"Missing categoryId or non-zero minutes\"}")
+            val validation = validateAddBonusMinutesRequest(bodyJson, queryParams)
+            if (!validation.isValid) {
+                val errJson = JSONObject().apply {
+                    put("status", "error")
+                    put("message", validation.errorMessage ?: "Missing non-zero minutes")
+                }
+                sendHttpResponse(writer, 400, "Bad Request", errJson.toString())
                 return
             }
 
-            WifiAccessibilityHelperService.addBonusMinutes(context, categoryId, minutes)
             val manager = AppLimitsManager.getInstance(context)
+            if (validation.isGlobal) {
+                manager.adjustGlobalTimeBankDelta(validation.minutes)
+            } else {
+                WifiAccessibilityHelperService.addBonusMinutes(
+                    context,
+                    validation.categoryId,
+                    validation.minutes
+                )
+            }
             runBlocking {
                 repository.syncFamilyTimeFromAppLimits(manager)
                 FamilyBuddyWidget().updateAll(context)
@@ -2523,13 +2646,123 @@ class LocalHttpServer(
 
             val responseJson = JSONObject().apply {
                 put("status", "success")
-                put("categoryId", categoryId)
-                put("addedMinutes", minutes)
+                put("categoryId", validation.categoryId)
+                put("addedMinutes", validation.minutes)
             }
             sendHttpResponse(writer, 200, "OK", responseJson.toString())
         } catch (e: Exception) {
             Log.e(TAG, "Error adding bonus minutes over LAN", e)
             sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
+        }
+    }
+
+    private fun handleGetBedtimeAlertsConfig(writer: PrintWriter) {
+        try {
+            val manager = BedtimeAlertManager.getInstance(context)
+            val suggested = BedtimeAlertManager.detectSuggestedAudioApps(context)
+            manager.preseedAllowedPackagesIfEmpty(suggested.map { it.first })
+            val config = manager.getConfig()
+            val responseJson = buildBedtimeAlertsConfigResponse(
+                config = config,
+                isInWindow = manager.isInActiveAlertWindow(),
+                snoozedUntilMillis = manager.getSnoozedUntilMillis(),
+                suggestedAudioApps = suggested
+            )
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error reading bedtime alerts config", e)
+            val errJson = JSONObject().apply {
+                put("status", "error")
+                put("message", e.message ?: "Failed to read bedtime alerts config")
+            }
+            sendHttpResponse(writer, 500, "Internal Server Error", errJson.toString())
+        }
+    }
+
+    private fun handleSetBedtimeAlertsConfig(writer: PrintWriter, bodyJson: JSONObject?) {
+        try {
+            if (bodyJson == null) {
+                sendHttpResponse(
+                    writer,
+                    400,
+                    "Bad Request",
+                    "{\"status\":\"error\",\"message\":\"Missing JSON body\"}"
+                )
+                return
+            }
+            val configObj = bodyJson.optJSONObject("config") ?: bodyJson
+            val manager = BedtimeAlertManager.getInstance(context)
+            val saved = manager.updateConfig(
+                newConfig = BedtimeAlertConfig.fromJson(configObj),
+                markAllowlistEdited = true
+            )
+            val inWindow = manager.isInActiveAlertWindow()
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("config", saved.toJson())
+                put("isInWindow", inWindow)
+                put("isCurrentlyInAlertWindow", inWindow)
+                put("snoozedUntilMillis", manager.getSnoozedUntilMillis())
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error saving bedtime alerts config", e)
+            val errJson = JSONObject().apply {
+                put("status", "error")
+                put("message", e.message ?: "Failed to save bedtime alerts config")
+            }
+            sendHttpResponse(writer, 500, "Internal Server Error", errJson.toString())
+        }
+    }
+
+    private fun handleGetBedtimeAlertEvents(
+        writer: PrintWriter,
+        queryParams: Map<String, String>
+    ) {
+        try {
+            val sinceMs = queryParams["since"]?.toLongOrNull() ?: 0L
+            val markDelivered = queryParams["markDelivered"]
+                ?.let { it.equals("true", ignoreCase = true) || it == "1" }
+                ?: false
+            val manager = BedtimeAlertManager.getInstance(context)
+            val events = manager.getEventsSince(sinceMs, markDelivered = markDelivered)
+            val responseJson = buildBedtimeAlertEventsResponse(
+                events = events,
+                latestEventTs = manager.getLatestEventTimestamp(),
+                snoozedUntilMillis = manager.getSnoozedUntilMillis()
+            )
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error reading bedtime alert events", e)
+            val errJson = JSONObject().apply {
+                put("status", "error")
+                put("message", e.message ?: "Failed to read bedtime alert events")
+            }
+            sendHttpResponse(writer, 500, "Internal Server Error", errJson.toString())
+        }
+    }
+
+    private fun handleSnoozeBedtimeAlerts(
+        writer: PrintWriter,
+        queryParams: Map<String, String>,
+        bodyJson: JSONObject?
+    ) {
+        try {
+            val minutes = parseBedtimeAlertSnoozeMinutes(bodyJson, queryParams)
+            val manager = BedtimeAlertManager.getInstance(context)
+            val snoozedUntil = manager.snooze(minutes)
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("snoozedUntilMillis", snoozedUntil)
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error snoozing bedtime alerts", e)
+            val errJson = JSONObject().apply {
+                put("status", "error")
+                put("message", e.message ?: "Failed to snooze bedtime alerts")
+            }
+            sendHttpResponse(writer, 500, "Internal Server Error", errJson.toString())
         }
     }
 
@@ -3002,11 +3235,12 @@ class LocalHttpServer(
             out.flush()
 
             val dbHelper = CommunicationDatabaseHelper.getInstance(context)
+            val bedtimeAlertManager = BedtimeAlertManager.getInstance(context)
 
             fun currentEventPayload(): String {
                 val unread = dbHelper.getUnreadCountForViewer("parent")
                 val latestChild = dbHelper.getLatestMessageFromSender("child")
-                return buildChatSseEventPayload(
+                val json = buildChatSummaryJson(
                     unreadCount = unread,
                     latestChildMsg = latestChild,
                     parentLastReadTs = dbHelper.getLastReadTimestamp("parent"),
@@ -3014,12 +3248,23 @@ class LocalHttpServer(
                     parentLastDeliveredTs = dbHelper.getLastDeliveredTimestamp("parent"),
                     childLastDeliveredTs = dbHelper.getLastDeliveredTimestamp("child")
                 )
+                try {
+                    bedtimeAlertManager.appendSummaryTo(json)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed collecting bedtime alert summary for SSE", e)
+                }
+                return json.toString()
             }
 
             runBlocking {
                 val updates = Channel<Unit>(Channel.CONFLATED)
                 val collectorJob = launch(Dispatchers.IO) {
                     dbHelper.familyMessagesUpdatedFlow.collect {
+                        updates.trySend(Unit)
+                    }
+                }
+                val bedtimeAlertCollectorJob = launch(Dispatchers.IO) {
+                    bedtimeAlertManager.alertsUpdatedFlow.collect {
                         updates.trySend(Unit)
                     }
                 }
@@ -3053,6 +3298,7 @@ class LocalHttpServer(
                     }
                 } finally {
                     collectorJob.cancel()
+                    bedtimeAlertCollectorJob.cancel()
                     stopWatcherJob.cancel()
                     updates.close()
                 }

@@ -15,6 +15,9 @@ class ChatNotificationService {
   final MethodChannel _channel;
   final StreamController<String> _openChatController =
       StreamController<String>.broadcast();
+  final StreamController<({String deviceId, String screen})>
+      _openScreenController =
+      StreamController<({String deviceId, String screen})>.broadcast();
 
   bool _allowChannelForTesting;
   bool _handlerRegistered = false;
@@ -36,6 +39,10 @@ class ChatNotificationService {
 
   /// Emits a deviceId when the parent taps an incoming chat notification while the app is running.
   Stream<String> get onOpenChatDeviceStream => _openChatController.stream;
+
+  /// Emits a deep-link target when the parent taps a notification specifying `open_screen` (e.g. `screenshot`).
+  Stream<({String deviceId, String screen})> get onOpenScreenStream =>
+      _openScreenController.stream;
 
   /// Currently open chat deviceId, used to suppress duplicate notifications while viewing a chat.
   String? get activeChatDeviceId => _activeChatDeviceId;
@@ -71,6 +78,27 @@ class ChatNotificationService {
       final deviceId = raw?.toString().trim() ?? '';
       if (deviceId.isNotEmpty && !_openChatController.isClosed) {
         _openChatController.add(deviceId);
+      }
+      return true;
+    }
+    if (call.method == 'onOpenScreen') {
+      final raw = call.arguments;
+      String deviceId = '';
+      String screen = '';
+      if (raw is Map) {
+        deviceId = raw['deviceId']?.toString().trim() ??
+            raw['open_device_id']?.toString().trim() ??
+            '';
+        screen = raw['screen']?.toString().trim() ??
+            raw['open_screen']?.toString().trim() ??
+            '';
+      } else if (raw is String && raw.contains('|')) {
+        final parts = raw.split('|');
+        deviceId = parts.first.trim();
+        screen = parts.sublist(1).join('|').trim();
+      }
+      if (screen.isNotEmpty && !_openScreenController.isClosed) {
+        _openScreenController.add((deviceId: deviceId, screen: screen));
       }
       return true;
     }
@@ -341,6 +369,35 @@ class ChatNotificationService {
       );
       final trimmed = result?.trim();
       return (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Returns and clears any pending deep-link screen target (e.g. `open_screen == "screenshot"`).
+  Future<({String deviceId, String screen})?> consumePendingOpenScreen() async {
+    if (!_canUseMethodChannel) return null;
+    await initialize();
+    try {
+      final result = await _channel.invokeMethod<dynamic>(
+        'consumePendingOpenScreen',
+      );
+      if (result is Map) {
+        final deviceId = result['deviceId']?.toString().trim() ??
+            result['open_device_id']?.toString().trim() ??
+            '';
+        final screen = result['screen']?.toString().trim() ??
+            result['open_screen']?.toString().trim() ??
+            '';
+        if (screen.isNotEmpty) {
+          return (deviceId: deviceId, screen: screen);
+        }
+      }
+      return null;
     } on MissingPluginException {
       return null;
     } on PlatformException {
