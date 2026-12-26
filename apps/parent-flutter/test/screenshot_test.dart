@@ -1363,5 +1363,95 @@ void main() {
       expect(find.text(strings.accessibilityServiceRequired), findsNWidgets(2)); // SnackBar + inline banner
       expect(find.text(strings.screenshotTimeoutError), findsNothing);
     });
+
+    test('CaptureErrorSource tracks screenshot vs camera errors and clears on success', () async {
+      String mode = 'camera_error';
+      final mockClient = MockClient((request) async {
+        if (mode == 'camera_error') {
+          return http.Response(
+            jsonEncode({'status': 'error', 'source': 'camera', 'message': 'Kameragerät-Fehler: 3'}),
+            500,
+          );
+        }
+        if (mode == 'screenshot_error') {
+          return http.Response(
+            jsonEncode({'status': 'error', 'source': 'screenshot', 'message': 'errorCode=1'}),
+            500,
+          );
+        }
+        if (mode == 'screenshot_with_camera_source') {
+          return http.Response(
+            jsonEncode({'status': 'error', 'source': 'camera', 'message': 'camera error'}),
+            500,
+          );
+        }
+        return http.Response(
+          jsonEncode({'status': 'success', 'base64Image': 'YWJj'}),
+          200,
+        );
+      });
+
+      final repo = ScreenshotRepository(httpClient: mockClient);
+
+      expect(await repo.takeCameraPhoto(childFcmToken: 't', localIpAddress: '192.168.1.55'), isNull);
+      expect(repo.lastErrorSource, CaptureErrorSource.camera);
+
+      mode = 'screenshot_error';
+      expect(await repo.captureScreenshot('t', localIpAddress: '192.168.1.55'), isNull);
+      expect(repo.lastErrorSource, CaptureErrorSource.screenshot);
+
+      mode = 'screenshot_with_camera_source';
+      expect(await repo.captureScreenshot('t', localIpAddress: '192.168.1.55'), isNull);
+      expect(repo.lastErrorSource, CaptureErrorSource.camera);
+
+      mode = 'ok';
+      expect(await repo.takeCameraPhoto(childFcmToken: 't', localIpAddress: '192.168.1.55'), isNotNull);
+      expect(repo.lastError, isNull);
+      expect(repo.lastErrorSource, isNull);
+
+      repo.dispose();
+    });
+
+    testWidgets('camera error renders camera-specific prefix in DE and EN without screenshot prefix', (tester) async {
+      final mockClient = MockClient((request) async {
+        return http.Response(
+          jsonEncode({
+            'status': 'error',
+            'source': 'camera',
+            'message': 'Kameragerät-Fehler: 3',
+          }),
+          500,
+        );
+      });
+      final screenshotRepo = ScreenshotRepository(httpClient: mockClient);
+      final volumeRepo = VolumeRepository();
+
+      await tester.pumpWidget(
+        createTestWidget(
+          screenshotRepo: screenshotRepo,
+          volumeRepo: volumeRepo,
+          localIpAddress: '192.168.1.55',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('take_camera_photo_button')));
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      final deStrings = AppStrings.getStrings('de');
+      expect(
+        find.text(deStrings.cameraPhotoNotReceived('Kameragerät-Fehler: 3')),
+        findsNWidgets(2), // SnackBar + inline banner
+      );
+      expect(find.textContaining('Screenshot konnte nicht empfangen werden'), findsNothing);
+
+      // Verify EN locale strings
+      final enStrings = AppStrings.getStrings('en');
+      expect(enStrings.cameraPhotoNotReceived('error 3'), 'Could not capture camera photo: error 3');
+      expect(enStrings.cameraTimeoutError, contains('Camera photo request timed out'));
+      expect(deStrings.cameraTimeoutError, contains('Zeitüberschreitung beim Kamera-Foto'));
+      screenshotRepo.dispose();
+    });
   });
 }

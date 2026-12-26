@@ -949,6 +949,7 @@ class _ScreenshotScreenState extends State<ScreenshotScreen> {
                                           strings,
                                           isPermission: isPermission,
                                           rawError: rawErr,
+                                          errorSource: repo.lastErrorSource,
                                         );
 
                                         ScaffoldMessenger.of(context).showSnackBar(
@@ -1056,7 +1057,15 @@ class _ScreenshotScreenState extends State<ScreenshotScreen> {
                                           ),
                                         );
                                       } else {
-                                        final errorMsg = repo.lastError ?? strings.tabletLockFailed;
+                                        final rawErr = repo.lastError;
+                                        final isPermission = repo.hasPermissionError ||
+                                            ScreenshotRepository.isPermissionDenied(rawErr);
+                                        final errorMsg = _formatScreenshotErrorMessage(
+                                          strings,
+                                          isPermission: isPermission,
+                                          rawError: rawErr,
+                                          errorSource: CaptureErrorSource.camera,
+                                        );
                                         ScaffoldMessenger.of(context).showSnackBar(
                                           SnackBar(
                                             content: Text(errorMsg),
@@ -1292,6 +1301,7 @@ class _ScreenshotScreenState extends State<ScreenshotScreen> {
                         strings,
                         isPermission: false,
                         rawError: errorStr,
+                        errorSource: repo.lastErrorSource,
                       );
 
                       return Container(
@@ -1959,14 +1969,21 @@ class _ScreenshotScreenState extends State<ScreenshotScreen> {
     );
   }
 
-  /// Classifies a screenshot failure into a localized user-facing message.
+  /// Classifies a screenshot or camera failure into a localized user-facing message.
   String _formatScreenshotErrorMessage(
     AppStrings strings, {
     required bool isPermission,
     required String? rawError,
+    CaptureErrorSource? errorSource,
   }) {
     if (isPermission) {
       return '${strings.firestorePermissionDenied}: ${strings.securityRulesUpdateRequired}.';
+    }
+    if (errorSource == CaptureErrorSource.camera) {
+      if (ScreenshotRepository.isTimeoutError(rawError)) {
+        return strings.cameraTimeoutError;
+      }
+      return strings.cameraPhotoNotReceived(rawError ?? strings.unknown);
     }
     if (ScreenshotRepository.isAccessibilityError(rawError)) {
       return strings.accessibilityServiceRequired;

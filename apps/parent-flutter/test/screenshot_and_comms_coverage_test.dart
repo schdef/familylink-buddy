@@ -349,7 +349,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('take_camera_photo_button')));
       await tester.pumpAndSettle();
       expect(lastCameraPath, contains('facing=back'));
-      expect(find.text('Camera busy'), findsOneWidget);
+      expect(find.text('Could not capture camera photo: Camera busy'), findsNWidgets(2));
       ScaffoldMessenger.of(tester.element(find.byType(Scaffold))).clearSnackBars();
       await tester.pumpAndSettle();
 

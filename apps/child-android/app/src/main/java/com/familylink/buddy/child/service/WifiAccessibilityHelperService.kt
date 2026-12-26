@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.hardware.display.DisplayManager
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -1466,13 +1467,38 @@ class WifiAccessibilityHelperService : AccessibilityService() {
         }
 
         /**
+         * Returns `"screen_off"` when the tablet display is not interactive or off, otherwise null.
+         */
+        fun classifyPreScreenshotBlock(
+            screenInteractive: Boolean,
+            displayOn: Boolean
+        ): String? {
+            if (!screenInteractive || !displayOn) return "screen_off"
+            return null
+        }
+
+        /**
          * Maps Android AccessibilityService screenshot failure error codes to descriptive messages.
          */
-        fun describeScreenshotFailure(errorCode: Int, context: Context? = null): String {
+        fun describeScreenshotFailure(
+            errorCode: Int,
+            context: Context? = null,
+            screenInteractive: Boolean = true,
+            keyguardLocked: Boolean = false
+        ): String {
             return when (errorCode) {
                 AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR ->
-                    context?.getString(R.string.err_screenshot_internal, errorCode)
-                        ?: "Screenshot internal system error (errorCode=$errorCode)"
+                    when {
+                        !screenInteractive ->
+                            context?.getString(R.string.err_screenshot_screen_off)
+                                ?: "Child tablet screen is off or asleep — display must be active to capture a screenshot"
+                        keyguardLocked ->
+                            context?.getString(R.string.err_screenshot_locked_or_secure, errorCode)
+                                ?: "Tablet screen is locked or showing a protected view (errorCode=$errorCode)"
+                        else ->
+                            context?.getString(R.string.err_screenshot_internal, errorCode)
+                                ?: "Screenshot internal system error (errorCode=$errorCode)"
+                    }
                 AccessibilityService.ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS ->
                     context?.getString(R.string.err_screenshot_no_access, errorCode)
                         ?: "Accessibility screenshot access denied (errorCode=$errorCode)"
@@ -1518,103 +1544,149 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                 Pair(resolvedContext.getString(R.string.unknown_app), "")
             }
 
+            val screenInteractive = isScreenInteractive(resolvedContext)
+            val displayOn = isDisplayOn(resolvedContext)
+            if (classifyPreScreenshotBlock(screenInteractive, displayOn) == "screen_off") {
+                val screenOffMsg = resolvedContext.getString(R.string.err_screenshot_screen_off)
+                Log.i(TAG, "captureScreenshot skipped: screenInteractive=$screenInteractive displayOn=$displayOn")
+                callback(null, foregroundApp, foregroundPackage, screenOffMsg)
+                return
+            }
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                try {
-                    service.takeScreenshot(
-                        Display.DEFAULT_DISPLAY,
-                        service.mainExecutor,
-                        object : TakeScreenshotCallback {
-                            override fun onSuccess(screenshotResult: ScreenshotResult) {
-                                CoroutineScope(Dispatchers.Default).launch {
-                                    var hardwareBuffer: android.hardware.HardwareBuffer? = null
-                                    var hardwareBitmap: Bitmap? = null
-                                    var softwareBitmap: Bitmap? = null
-                                    var finalBitmap: Bitmap? = null
-                                    try {
-                                        hardwareBuffer = screenshotResult.hardwareBuffer
-                                        val colorSpace = screenshotResult.colorSpace
-                                        hardwareBitmap = Bitmap.wrapHardwareBuffer(hardwareBuffer, colorSpace)
-                                        if (hardwareBitmap == null) {
-                                            callback(null, foregroundApp, foregroundPackage, resolvedContext.getString(R.string.err_screenshot_wrap_bitmap))
-                                            return@launch
-                                        }
-
-                                        softwareBitmap = hardwareBitmap.copy(Bitmap.Config.ARGB_8888, false)
-                                        try { hardwareBuffer.close() } catch (_: Throwable) {}
-                                        hardwareBuffer = null
-                                        try { hardwareBitmap.recycle() } catch (_: Throwable) {}
-                                        hardwareBitmap = null
-
-                                        if (softwareBitmap == null) {
-                                            callback(null, foregroundApp, foregroundPackage, resolvedContext.getString(R.string.err_screenshot_copy_bitmap))
-                                            return@launch
-                                        }
-
-                                        finalBitmap = if (softwareBitmap.width > 1280) {
-                                            val ratio = 1280f / softwareBitmap.width
-                                            val targetHeight = (softwareBitmap.height * ratio).toInt().coerceAtLeast(1)
-                                            val scaled = Bitmap.createScaledBitmap(softwareBitmap, 1280, targetHeight, true)
-                                            if (scaled != softwareBitmap) {
-                                                try { softwareBitmap.recycle() } catch (_: Throwable) {}
-                                            }
-                                            softwareBitmap = null
-                                            scaled
-                                        } else {
-                                            val same = softwareBitmap
-                                            softwareBitmap = null
-                                            same
-                                        }
-
-                                        val outputStream = ByteArrayOutputStream()
-                                        val compressed = finalBitmap.compress(Bitmap.CompressFormat.JPEG, 75, outputStream)
-                                        try { finalBitmap.recycle() } catch (_: Throwable) {}
-                                        finalBitmap = null
-
-                                        if (!compressed) {
-                                            callback(null, foregroundApp, foregroundPackage, resolvedContext.getString(R.string.err_screenshot_compress_jpeg))
-                                            return@launch
-                                        }
-
-                                        val bytes = outputStream.toByteArray()
-                                        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                                        callback(base64, foregroundApp, foregroundPackage, null)
-                                    } catch (t: Throwable) {
-                                        Log.e(TAG, "Error processing screenshot bitmap", t)
-                                        callback(null, foregroundApp, foregroundPackage, resolvedContext.getString(R.string.err_screenshot_processing, t.message ?: ""))
-                                    } finally {
-                                        try { hardwareBuffer?.close() } catch (_: Throwable) {}
+                fun attemptTakeScreenshot(attempt: Int) {
+                    try {
+                        service.takeScreenshot(
+                            Display.DEFAULT_DISPLAY,
+                            service.mainExecutor,
+                            object : TakeScreenshotCallback {
+                                override fun onSuccess(screenshotResult: ScreenshotResult) {
+                                    CoroutineScope(Dispatchers.Default).launch {
+                                        var hardwareBuffer: android.hardware.HardwareBuffer? = null
+                                        var hardwareBitmap: Bitmap? = null
+                                        var softwareBitmap: Bitmap? = null
+                                        var finalBitmap: Bitmap? = null
                                         try {
-                                            if (hardwareBitmap != null && !hardwareBitmap.isRecycled) {
-                                                hardwareBitmap.recycle()
+                                            hardwareBuffer = screenshotResult.hardwareBuffer
+                                            val colorSpace = screenshotResult.colorSpace
+                                            hardwareBitmap = Bitmap.wrapHardwareBuffer(hardwareBuffer, colorSpace)
+                                            if (hardwareBitmap == null) {
+                                                callback(null, foregroundApp, foregroundPackage, resolvedContext.getString(R.string.err_screenshot_wrap_bitmap))
+                                                return@launch
                                             }
-                                        } catch (_: Throwable) {}
-                                        try {
-                                            if (softwareBitmap != null && !softwareBitmap.isRecycled) {
-                                                softwareBitmap.recycle()
+
+                                            softwareBitmap = hardwareBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                            try { hardwareBuffer.close() } catch (_: Throwable) {}
+                                            hardwareBuffer = null
+                                            try { hardwareBitmap.recycle() } catch (_: Throwable) {}
+                                            hardwareBitmap = null
+
+                                            if (softwareBitmap == null) {
+                                                callback(null, foregroundApp, foregroundPackage, resolvedContext.getString(R.string.err_screenshot_copy_bitmap))
+                                                return@launch
                                             }
-                                        } catch (_: Throwable) {}
-                                        try {
-                                            if (finalBitmap != null && !finalBitmap.isRecycled) {
-                                                finalBitmap.recycle()
+
+                                            finalBitmap = if (softwareBitmap.width > 1280) {
+                                                val ratio = 1280f / softwareBitmap.width
+                                                val targetHeight = (softwareBitmap.height * ratio).toInt().coerceAtLeast(1)
+                                                val scaled = Bitmap.createScaledBitmap(softwareBitmap, 1280, targetHeight, true)
+                                                if (scaled != softwareBitmap) {
+                                                    try { softwareBitmap.recycle() } catch (_: Throwable) {}
+                                                }
+                                                softwareBitmap = null
+                                                scaled
+                                            } else {
+                                                val same = softwareBitmap
+                                                softwareBitmap = null
+                                                same
                                             }
-                                        } catch (_: Throwable) {}
+
+                                            val outputStream = ByteArrayOutputStream()
+                                            val compressed = finalBitmap.compress(Bitmap.CompressFormat.JPEG, 75, outputStream)
+                                            try { finalBitmap.recycle() } catch (_: Throwable) {}
+                                            finalBitmap = null
+
+                                            if (!compressed) {
+                                                callback(null, foregroundApp, foregroundPackage, resolvedContext.getString(R.string.err_screenshot_compress_jpeg))
+                                                return@launch
+                                            }
+
+                                            val bytes = outputStream.toByteArray()
+                                            val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                                            callback(base64, foregroundApp, foregroundPackage, null)
+                                        } catch (t: Throwable) {
+                                            Log.e(TAG, "Error processing screenshot bitmap", t)
+                                            callback(null, foregroundApp, foregroundPackage, resolvedContext.getString(R.string.err_screenshot_processing, t.message ?: ""))
+                                        } finally {
+                                            try { hardwareBuffer?.close() } catch (_: Throwable) {}
+                                            try {
+                                                if (hardwareBitmap != null && !hardwareBitmap.isRecycled) {
+                                                    hardwareBitmap.recycle()
+                                                }
+                                            } catch (_: Throwable) {}
+                                            try {
+                                                if (softwareBitmap != null && !softwareBitmap.isRecycled) {
+                                                    softwareBitmap.recycle()
+                                                }
+                                            } catch (_: Throwable) {}
+                                            try {
+                                                if (finalBitmap != null && !finalBitmap.isRecycled) {
+                                                    finalBitmap.recycle()
+                                                }
+                                            } catch (_: Throwable) {}
+                                        }
                                     }
                                 }
-                            }
 
-                            override fun onFailure(errorCode: Int) {
-                                val failureMessage = describeScreenshotFailure(errorCode, resolvedContext)
-                                Log.e(TAG, "takeScreenshot failed: $failureMessage")
-                                callback(null, foregroundApp, foregroundPackage, failureMessage)
+                                override fun onFailure(errorCode: Int) {
+                                    val nowInteractive = isScreenInteractive(resolvedContext)
+                                    val nowLocked = isKeyguardLocked(resolvedContext)
+                                    if (errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR &&
+                                        attempt == 0 &&
+                                        nowInteractive &&
+                                        !nowLocked
+                                    ) {
+                                        Log.w(TAG, "takeScreenshot transient internal error (attempt 0); retrying in 250ms")
+                                        Handler(Looper.getMainLooper()).postDelayed(
+                                            { attemptTakeScreenshot(1) },
+                                            250L
+                                        )
+                                        return
+                                    }
+                                    val failureMessage = describeScreenshotFailure(
+                                        errorCode,
+                                        resolvedContext,
+                                        screenInteractive = nowInteractive,
+                                        keyguardLocked = nowLocked
+                                    )
+                                    Log.e(TAG, "takeScreenshot failed (attempt=$attempt, interactive=$nowInteractive, locked=$nowLocked): $failureMessage")
+                                    callback(null, foregroundApp, foregroundPackage, failureMessage)
+                                }
                             }
-                        }
-                    )
-                } catch (t: Throwable) {
-                    Log.e(TAG, "Throwable calling takeScreenshot", t)
-                    callback(null, foregroundApp, foregroundPackage, resolvedContext.getString(R.string.err_screenshot_exception, t.message ?: ""))
+                        )
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "Throwable calling takeScreenshot", t)
+                        callback(null, foregroundApp, foregroundPackage, resolvedContext.getString(R.string.err_screenshot_exception, t.message ?: ""))
+                    }
                 }
+                attemptTakeScreenshot(0)
             } else {
                 callback(null, foregroundApp, foregroundPackage, resolvedContext.getString(R.string.err_screenshot_android11_required))
+            }
+        }
+
+        fun isDisplayOn(context: Context): Boolean {
+            return try {
+                val displayManager = context.applicationContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+                val display = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
+                if (display != null) {
+                    display.state == Display.STATE_ON
+                } else {
+                    isScreenInteractive(context)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to query DisplayManager.getDisplay(DEFAULT_DISPLAY).state", e)
+                isScreenInteractive(context)
             }
         }
 

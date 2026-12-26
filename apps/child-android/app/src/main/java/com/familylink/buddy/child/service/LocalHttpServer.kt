@@ -2117,6 +2117,9 @@ class LocalHttpServer(
         if (!completed) {
             val responseJson = JSONObject().apply {
                 put("status", "error")
+                put("source", "camera")
+                put("screenInteractive", WifiAccessibilityHelperService.isScreenInteractive(context))
+                put("keyguardLocked", WifiAccessibilityHelperService.isKeyguardLocked(context))
                 put("message", context.getString(R.string.err_camera_timeout))
             }
             sendHttpResponse(writer, 500, "Internal Server Error", responseJson.toString())
@@ -2137,6 +2140,9 @@ class LocalHttpServer(
         } else {
             val responseJson = JSONObject().apply {
                 put("status", "error")
+                put("source", "camera")
+                put("screenInteractive", WifiAccessibilityHelperService.isScreenInteractive(context))
+                put("keyguardLocked", WifiAccessibilityHelperService.isKeyguardLocked(context))
                 put("message", errorMessage ?: context.getString(R.string.err_camera_unknown))
             }
             sendHttpResponse(writer, 500, "Internal Server Error", responseJson.toString())
@@ -2167,6 +2173,9 @@ class LocalHttpServer(
         if (!completed) {
             val responseJson = JSONObject().apply {
                 put("status", "error")
+                put("source", "screenshot")
+                put("screenInteractive", WifiAccessibilityHelperService.isScreenInteractive(context))
+                put("keyguardLocked", WifiAccessibilityHelperService.isKeyguardLocked(context))
                 put("message", context.getString(R.string.err_screenshot_timeout))
             }
             sendHttpResponse(writer, 500, "Internal Server Error", responseJson.toString())
@@ -2193,6 +2202,9 @@ class LocalHttpServer(
             }
             val responseJson = JSONObject().apply {
                 put("status", "error")
+                put("source", "screenshot")
+                put("screenInteractive", WifiAccessibilityHelperService.isScreenInteractive(context))
+                put("keyguardLocked", WifiAccessibilityHelperService.isKeyguardLocked(context))
                 put("message", finalError)
             }
             sendHttpResponse(writer, 500, "Internal Server Error", responseJson.toString())

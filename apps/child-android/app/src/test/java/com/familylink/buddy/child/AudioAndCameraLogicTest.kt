@@ -646,4 +646,62 @@ class AudioAndCameraLogicTest {
         onNotificationRemovedSim("com.spotify.music", isMusicActive = false)
         assertNull(AudioPlaybackManager.currentMediaTitle)
     }
+
+    @Test
+    fun testDescribeCameraDeviceError() {
+        val err1 = SilentCameraManager.describeCameraDeviceError(
+            android.hardware.camera2.CameraDevice.StateCallback.ERROR_CAMERA_IN_USE
+        )
+        assertTrue(err1.contains("another app") && err1.contains("error 1"))
+
+        val err2 = SilentCameraManager.describeCameraDeviceError(
+            android.hardware.camera2.CameraDevice.StateCallback.ERROR_MAX_CAMERAS_IN_USE
+        )
+        assertTrue(err2.contains("Maximum number") && err2.contains("error 2"))
+
+        val err3Policy = SilentCameraManager.describeCameraDeviceError(
+            error = android.hardware.camera2.CameraDevice.StateCallback.ERROR_CAMERA_DISABLED,
+            cameraDisabledByPolicy = true,
+            screenInteractive = true,
+            keyguardLocked = false
+        )
+        assertTrue(err3Policy.contains("Family Link") && err3Policy.contains("error 3"))
+
+        val err3Asleep = SilentCameraManager.describeCameraDeviceError(
+            error = android.hardware.camera2.CameraDevice.StateCallback.ERROR_CAMERA_DISABLED,
+            cameraDisabledByPolicy = false,
+            screenInteractive = false,
+            keyguardLocked = false
+        )
+        assertTrue(err3Asleep.contains("asleep or locked") && err3Asleep.contains("error 3"))
+
+        val err3Locked = SilentCameraManager.describeCameraDeviceError(
+            error = android.hardware.camera2.CameraDevice.StateCallback.ERROR_CAMERA_DISABLED,
+            cameraDisabledByPolicy = false,
+            screenInteractive = true,
+            keyguardLocked = true
+        )
+        assertTrue(err3Locked.contains("asleep or locked") && err3Locked.contains("error 3"))
+
+        val err3Os = SilentCameraManager.describeCameraDeviceError(
+            error = android.hardware.camera2.CameraDevice.StateCallback.ERROR_CAMERA_DISABLED,
+            cameraDisabledByPolicy = false,
+            screenInteractive = true,
+            keyguardLocked = false
+        )
+        assertTrue(err3Os.contains("background restriction") && err3Os.contains("error 3"))
+
+        val err4 = SilentCameraManager.describeCameraDeviceError(
+            android.hardware.camera2.CameraDevice.StateCallback.ERROR_CAMERA_DEVICE
+        )
+        assertTrue(err4.contains("internal error") && err4.contains("error 4"))
+
+        val err5 = SilentCameraManager.describeCameraDeviceError(
+            android.hardware.camera2.CameraDevice.StateCallback.ERROR_CAMERA_SERVICE
+        )
+        assertTrue(err5.contains("camera service") && err5.contains("error 5"))
+
+        val err99 = SilentCameraManager.describeCameraDeviceError(99)
+        assertEquals("Camera device error: 99", err99)
+    }
 }

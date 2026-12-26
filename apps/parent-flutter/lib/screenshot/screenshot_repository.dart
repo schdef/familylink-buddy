@@ -9,6 +9,8 @@ import '../pairing/pairing_repository.dart';
 import '../widget/parent_widget_service.dart';
 import 'screenshot_model.dart';
 
+enum CaptureErrorSource { screenshot, camera }
+
 class ScreenshotRepository extends ChangeNotifier {
   final http.Client? _httpClient;
   DeviceRediscoveryCoordinator? _rediscoveryCoordinator;
@@ -19,6 +21,7 @@ class ScreenshotRepository extends ChangeNotifier {
   List<ScreenshotItem> _history = [];
   bool _isCapturing = false;
   String? _lastError;
+  CaptureErrorSource? _lastErrorSource;
   String? _activeChildToken;
   String? _localIpAddress;
   String? _discoveredIpAddress;
@@ -40,6 +43,7 @@ class ScreenshotRepository extends ChangeNotifier {
   bool get isCapturing => _isCapturing;
   ScreenshotItem? get latestScreenshot => _history.isNotEmpty ? _history.first : null;
   String? get lastError => _lastError;
+  CaptureErrorSource? get lastErrorSource => _lastErrorSource;
   bool get hasPermissionError => isPermissionDenied(_lastError);
   String? get localIpAddress => _discoveredIpAddress ?? _localIpAddress;
 
@@ -124,6 +128,13 @@ class ScreenshotRepository extends ChangeNotifier {
   @visibleForTesting
   set lastErrorForTesting(String? value) {
     _lastError = value;
+    if (value == null) _lastErrorSource = null;
+    notifyListeners();
+  }
+
+  @visibleForTesting
+  set lastErrorSourceForTesting(CaptureErrorSource? value) {
+    _lastErrorSource = value;
     notifyListeners();
   }
 
@@ -237,6 +248,7 @@ class ScreenshotRepository extends ChangeNotifier {
 
     _isCapturing = true;
     _lastError = null;
+    _lastErrorSource = null;
     notifyListeners();
 
     final host = _resolveHost(localIpAddress, childFcmToken);
@@ -310,10 +322,18 @@ class ScreenshotRepository extends ChangeNotifier {
         return item;
       } else {
         debugPrint('Direct LAN screenshot failed with status: ${response.statusCode}');
+        _lastErrorSource = CaptureErrorSource.screenshot;
         try {
           final dynamic decoded = jsonDecode(response.body);
-          if (decoded is Map<String, dynamic> && decoded['message'] != null) {
-            _lastError = decoded['message'].toString();
+          if (decoded is Map<String, dynamic>) {
+            if (decoded['source'] == 'camera') {
+              _lastErrorSource = CaptureErrorSource.camera;
+            }
+            if (decoded['message'] != null) {
+              _lastError = decoded['message'].toString();
+            } else {
+              _lastError = 'HTTP ${response.statusCode}: ${response.body}';
+            }
           } else {
             _lastError = 'HTTP ${response.statusCode}: ${response.body}';
           }
@@ -323,6 +343,7 @@ class ScreenshotRepository extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('Direct LAN screenshot error: $e');
+      _lastErrorSource = CaptureErrorSource.screenshot;
       _lastError = formatError(e);
       unawaited(_handleConnectionFailure(childFcmToken, host));
     } finally {
@@ -343,6 +364,7 @@ class ScreenshotRepository extends ChangeNotifier {
 
     _isCapturing = true;
     _lastError = null;
+    _lastErrorSource = null;
     notifyListeners();
 
     final token = (childFcmToken != null && childFcmToken.isNotEmpty)
@@ -408,6 +430,7 @@ class ScreenshotRepository extends ChangeNotifier {
         return item;
       } else {
         debugPrint('Direct LAN camera photo failed with status: ${response.statusCode}');
+        _lastErrorSource = CaptureErrorSource.camera;
         try {
           final dynamic decoded = jsonDecode(response.body);
           if (decoded is Map<String, dynamic> && decoded['message'] != null) {
@@ -421,6 +444,7 @@ class ScreenshotRepository extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('Direct LAN camera photo error: $e');
+      _lastErrorSource = CaptureErrorSource.camera;
       _lastError = formatError(e);
       unawaited(_handleConnectionFailure(token, host));
     } finally {
@@ -484,6 +508,7 @@ class ScreenshotRepository extends ChangeNotifier {
     } catch (e) {
       debugPrint('Direct LAN lock_screen error: $e');
       _lastError = formatError(e);
+      _lastErrorSource = null;
       notifyListeners();
       unawaited(_handleConnectionFailure(childFcmToken, host));
       return false;
@@ -493,6 +518,7 @@ class ScreenshotRepository extends ChangeNotifier {
   /// Deletes a single screenshot and removes it from local history.
   Future<bool> deleteScreenshot(String childFcmToken, String screenshotId) async {
     _lastError = null;
+    _lastErrorSource = null;
     _history.removeWhere((item) => item.id == screenshotId);
     notifyListeners();
     return true;
@@ -501,6 +527,7 @@ class ScreenshotRepository extends ChangeNotifier {
   /// Deletes all screenshots and clears local history.
   Future<bool> deleteAllScreenshots(String childFcmToken) async {
     _lastError = null;
+    _lastErrorSource = null;
     _history.clear();
     notifyListeners();
     return true;

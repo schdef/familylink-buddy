@@ -284,6 +284,7 @@ abstract class AppStrings {
   // ===========================================================================
   String get liveScreenTitle;
   String screenshotNotReceived(String error);
+  String cameraPhotoNotReceived(String error);
   String get screenshotDeleted;
   String errorDeletingScreenshot(String? error);
   String get screenshotNotDeleted;
@@ -327,6 +328,7 @@ abstract class AppStrings {
   String get localFirstDiagnosisSteps;
   String get accessibilityServiceRequired;
   String get screenshotTimeoutError;
+  String get cameraTimeoutError;
   String get noScreenshotYet;
   String get noScreenshotDesc;
   String get cameraBackLabel;
@@ -1327,6 +1329,8 @@ class AppStringsEn extends AppStrings {
   @override
   String screenshotNotReceived(String error) => 'Could not receive screenshot: $error';
   @override
+  String cameraPhotoNotReceived(String error) => 'Could not capture camera photo: $error';
+  @override
   String get screenshotDeleted => 'Screenshot deleted.';
   @override
   String errorDeletingScreenshot(String? error) => error != null && error.isNotEmpty ? 'Error deleting: $error' : 'Screenshot could not be deleted.';
@@ -1412,6 +1416,8 @@ class AppStringsEn extends AppStrings {
   String get accessibilityServiceRequired => 'Screenshot failed: Accessibility service must be enabled on the child device.';
   @override
   String get screenshotTimeoutError => 'Screenshot request timed out. Make sure the child tablet is awake, unlocked, and on the same Wi-Fi, then try again.';
+  @override
+  String get cameraTimeoutError => 'Camera photo request timed out. Make sure the child tablet is awake, unlocked, and on the same Wi-Fi, then try again.';
   @override
   String get noScreenshotYet => 'No screenshot available yet';
   @override
@@ -3024,6 +3030,8 @@ class AppStringsDe extends AppStrings {
   @override
   String screenshotNotReceived(String error) => 'Screenshot konnte nicht empfangen werden: $error';
   @override
+  String cameraPhotoNotReceived(String error) => 'Kamera-Foto konnte nicht aufgenommen werden: $error';
+  @override
   String get screenshotDeleted => 'Screenshot gelöscht.';
   @override
   String errorDeletingScreenshot(String? error) => error != null && error.isNotEmpty ? 'Fehler beim Löschen: $error' : 'Screenshot konnte nicht gelöscht werden.';
@@ -3109,6 +3117,8 @@ class AppStringsDe extends AppStrings {
   String get accessibilityServiceRequired => 'Screenshot fehlgeschlagen: Auf dem Kinder-Gerät muss der Bedienungshilfen-Dienst (Accessibility) aktiviert sein.';
   @override
   String get screenshotTimeoutError => 'Zeitüberschreitung beim Screenshot. Stelle sicher, dass das Kinder-Tablet wach, entsperrt und im selben WLAN ist, und versuche es erneut.';
+  @override
+  String get cameraTimeoutError => 'Zeitüberschreitung beim Kamera-Foto. Stelle sicher, dass das Kinder-Tablet wach, entsperrt und im selben WLAN ist, und versuche es erneut.';
   @override
   String get noScreenshotYet => 'Noch kein Screenshot vorhanden';
   @override

@@ -201,6 +201,8 @@
     <string name="err_screenshot_android11_required">Für Screenshots über die Bedienungshilfe (Accessibility) ist Android 11+ erforderlich</string>
     <string name="err_screenshot_timeout">Zeitüberschreitung (Timeout) bei Screenshot-Anfrage</string>
     <string name="err_screenshot_unknown_generic">Unbekannter Fehler beim Erstellen des Screenshots</string>
+    <string name="err_screenshot_screen_off">Bildschirm des Kinder-Tablets ist aus oder im Ruhemodus — für Screenshots muss das Display aktiv sein</string>
+    <string name="err_screenshot_locked_or_secure">Bildschirm ist gesperrt oder zeigt eine geschützte Ansicht (errorCode=%1$d)</string>
 
     <string name="err_camera_capture_failed">Kameraaufnahme fehlgeschlagen</string>
     <string name="err_camera_timeout">Zeitüberschreitung (Timeout) bei Kameraaufnahme</string>
@@ -214,6 +216,13 @@
     <string name="err_camera_session_config_failed">Konfiguration der Kamera-Aufnahmesitzung fehlgeschlagen</string>
     <string name="err_camera_disconnected">Kameragerät getrennt</string>
     <string name="err_camera_device_error">Kameragerät-Fehler: %1$d</string>
+    <string name="err_camera_in_use">Kamera wird gerade von einer anderen App verwendet (Fehler 1)</string>
+    <string name="err_camera_max_in_use">Maximale Anzahl aktiver Kameras erreicht (Fehler 2)</string>
+    <string name="err_camera_disabled_policy">Kamera ist durch Geräte-Richtlinie / Family Link blockiert (Fehler 3)</string>
+    <string name="err_camera_disabled_background_locked">Kamera im Ruhemodus/Sperrbildschirm von Android blockiert — bitte Tablet kurz entsperren (Fehler 3)</string>
+    <string name="err_camera_disabled_os">Kamera von Android blockiert (Hintergrund-Einschränkung, Kamera-Datenschutzschalter oder Richtlinie, Fehler 3)</string>
+    <string name="err_camera_fatal_device">Kameragerät hat einen internen Fehler gemeldet (Fehler 4)</string>
+    <string name="err_camera_service_error">Android-Kameradienst vorübergehend nicht verfügbar (Fehler 5)</string>
 
     <!-- Auto-Updater Strings -->
     <string name="update_dialog_title">Update verfügbar 🚀</string>

@@ -5,7 +5,7 @@
 > Pause tablets for dinner or homework, stop bedtime Spotify/YouTube playback in 1 tap, manage shared daily screen-time pools, run Time Coin chores, wake kids with a reliable alarm clock, and exchange local Family Chat messages & voice notes — **completely offline on your home Wi-Fi**, with no cloud accounts, Firebase, subscriptions, or external servers.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/Version-v1.2.10-informational.svg)](https://github.com/schdef/familylink-buddy/releases)
+[![Version](https://img.shields.io/badge/Version-v1.2.11-informational.svg)](https://github.com/schdef/familylink-buddy/releases)
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen.svg)]()
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Flutter%20%7C%20Web%20PWA-blue.svg)]()
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local--First-green.svg)]()
@@ -105,8 +105,11 @@ Most third-party parental control apps upload family data, screenshots, and acti
 
 ## 🆕 What's New in 1.2.x (vs. v1.1)
 
-Compared to **v1.1**, the **1.2.x** release series introduces the following features and improvements (latest: **v1.2.10**):
+Compared to **v1.1**, the **1.2.x** release series introduces the following features and improvements (latest: **v1.2.11**):
 
+* **Screenshot & Camera Diagnostics + Larger Parent Widget Buttons (`v1.2.11`):**
+  * **Remote Screenshot & Silent Camera Diagnostics** (`#23`): Pre-flight display/screen check returns clear EN/DE messages when the tablet screen is off or asleep (plus a 250ms retry for transient `errorCode=1`), maps all `CameraDevice.StateCallback` codes (`1`–`5`) and `CameraAccessException.CAMERA_DISABLED` with `DevicePolicyManager`/screen/lock awareness, adds structured `source`/`screenInteractive`/`keyguardLocked` metadata to error JSON, and fixes the Parent UI so camera failures show camera-specific banners and SnackBars instead of `"Screenshot konnte nicht empfangen werden: ..."`.
+  * **Larger Parent Home-Screen Widget Action Buttons**: Enlarged touch targets (~2× size, `48dp`–`52dp` height, `26dp` icons) across the **4×2 Tablet Glance**, **4×1 Quick Action Bar**, and **1×1 Quick Silence** widgets for reliable one-handed tapping.
 * **Quick-Action Widgets, Tablet Glance Card & Bedtime Activity Alerts (`v1.2.10`):**
   * **Android Quick-Action Widgets** (`#3`): New **1×1 Quick Silence** (`Stop Audio`) and **4×1 Quick Action Bar** (`Stop Audio`, `Lock Screen`, `+15m Bonus` with global `/add_bonus_minutes`) home-screen widgets with haptic + Toast feedback and per-widget multi-device binding (`WidgetConfigActivity`).
   * **Complete 4×2 Tablet Glance Widget** (`#4`): Added daily screen-time progress bar (`used / total`), mini **Stop Audio** & **Lock Screen** shortcut buttons, and multi-device binding alongside battery %, charging/bedtime/audio status, and latest screenshot thumbnail.
@@ -296,7 +299,7 @@ familylink-buddy/
 
 ## 🚀 Installation & Setup
 
-### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.10)
+### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.11)
 Download the latest signed APKs or Web PWA bundle directly from the [GitHub Releases](../../releases) page or from the local `build/` directory:
 * **Child Tablet:** `child-app-release.apk`
 * **Parent Phone:** `parent-app-release.apk`

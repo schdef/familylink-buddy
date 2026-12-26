@@ -201,6 +201,8 @@
     <string name="err_screenshot_android11_required">Android 11+ required for background accessibility screenshot</string>
     <string name="err_screenshot_timeout">Screenshot request timed out</string>
     <string name="err_screenshot_unknown_generic">Unknown error capturing screenshot</string>
+    <string name="err_screenshot_screen_off">Child tablet screen is off or asleep — display must be active to capture a screenshot</string>
+    <string name="err_screenshot_locked_or_secure">Tablet screen is locked or showing a protected view (errorCode=%1$d)</string>
 
     <string name="err_camera_capture_failed">Camera capture failed</string>
     <string name="err_camera_timeout">Camera capture request timed out</string>
@@ -214,6 +216,13 @@
     <string name="err_camera_session_config_failed">Camera capture session configuration failed</string>
     <string name="err_camera_disconnected">Camera device disconnected</string>
     <string name="err_camera_device_error">Camera device error: %1$d</string>
+    <string name="err_camera_in_use">Camera is currently in use by another app (error 1)</string>
+    <string name="err_camera_max_in_use">Maximum number of open cameras reached (error 2)</string>
+    <string name="err_camera_disabled_policy">Camera is disabled by device policy / Family Link (error 3)</string>
+    <string name="err_camera_disabled_background_locked">Camera blocked by Android while tablet is asleep or locked — wake/unlock the tablet and try again (error 3)</string>
+    <string name="err_camera_disabled_os">Camera blocked by Android (background restriction, Camera privacy toggle, or device policy, error 3)</string>
+    <string name="err_camera_fatal_device">Camera device encountered an internal error (error 4)</string>
+    <string name="err_camera_service_error">Android camera service temporarily unavailable (error 5)</string>
 
     <!-- Auto-Updater Strings -->
     <string name="update_dialog_title">Update Available 🚀</string>

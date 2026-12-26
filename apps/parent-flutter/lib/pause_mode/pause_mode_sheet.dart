@@ -502,14 +502,15 @@ class _PauseModeModalSheetState extends State<_PauseModeModalSheet> {
                         const SizedBox(height: 12),
 
                         // 4. Switches container
-                        Container(
-                          decoration: BoxDecoration(
-                            color: colorScheme.surfaceContainerLow,
+                        Material(
+                          color: colorScheme.surfaceContainerLow,
+                          shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
+                            side: BorderSide(
                               color: colorScheme.outlineVariant,
                             ),
                           ),
+                          clipBehavior: Clip.antiAlias,
                           child: Column(
                             children: [
                               SwitchListTile.adaptive(

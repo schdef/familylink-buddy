@@ -276,4 +276,84 @@ class ScreenshotLogicTest {
         assertEquals(720, scaledW3)
         assertEquals(1280, scaledH3)
     }
+
+    @Test
+    fun testClassifyPreScreenshotBlock() {
+        assertEquals(
+            "screen_off",
+            com.familylink.buddy.child.service.WifiAccessibilityHelperService.classifyPreScreenshotBlock(
+                screenInteractive = false,
+                displayOn = true
+            )
+        )
+        assertEquals(
+            "screen_off",
+            com.familylink.buddy.child.service.WifiAccessibilityHelperService.classifyPreScreenshotBlock(
+                screenInteractive = true,
+                displayOn = false
+            )
+        )
+        assertEquals(
+            null,
+            com.familylink.buddy.child.service.WifiAccessibilityHelperService.classifyPreScreenshotBlock(
+                screenInteractive = true,
+                displayOn = true
+            )
+        )
+    }
+
+    @Test
+    fun testDescribeScreenshotFailureDiagnostics() {
+        val internal = android.accessibilityservice.AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR
+        val screenOff = com.familylink.buddy.child.service.WifiAccessibilityHelperService.describeScreenshotFailure(
+            errorCode = internal,
+            screenInteractive = false,
+            keyguardLocked = false
+        )
+        assertTrue(screenOff.contains("off or asleep"))
+
+        val locked = com.familylink.buddy.child.service.WifiAccessibilityHelperService.describeScreenshotFailure(
+            errorCode = internal,
+            screenInteractive = true,
+            keyguardLocked = true
+        )
+        assertTrue(locked.contains("locked or showing a protected view"))
+        assertTrue(locked.contains("errorCode=$internal"))
+
+        val active = com.familylink.buddy.child.service.WifiAccessibilityHelperService.describeScreenshotFailure(
+            errorCode = internal,
+            screenInteractive = true,
+            keyguardLocked = false
+        )
+        assertTrue(active.contains("internal system error"))
+        assertTrue(active.contains("errorCode=$internal"))
+
+        val secure = com.familylink.buddy.child.service.WifiAccessibilityHelperService.describeScreenshotFailure(
+            errorCode = android.accessibilityservice.AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW
+        )
+        assertTrue(secure.contains("Protected/secure"))
+
+        val noAccess = com.familylink.buddy.child.service.WifiAccessibilityHelperService.describeScreenshotFailure(
+            errorCode = android.accessibilityservice.AccessibilityService.ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS
+        )
+        assertTrue(noAccess.contains("access denied"))
+
+        val rateLimited = com.familylink.buddy.child.service.WifiAccessibilityHelperService.describeScreenshotFailure(
+            errorCode = android.accessibilityservice.AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
+        )
+        assertTrue(rateLimited.contains("rate-limited"))
+
+        val invalidDisplay = com.familylink.buddy.child.service.WifiAccessibilityHelperService.describeScreenshotFailure(
+            errorCode = android.accessibilityservice.AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY
+        )
+        assertTrue(invalidDisplay.contains("Invalid display"))
+
+        val invalidWindow = com.familylink.buddy.child.service.WifiAccessibilityHelperService.describeScreenshotFailure(
+            errorCode = android.accessibilityservice.AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_WINDOW
+        )
+        assertTrue(invalidWindow.contains("Invalid window"))
+
+        val unknown = com.familylink.buddy.child.service.WifiAccessibilityHelperService.describeScreenshotFailure(99)
+        assertEquals("Take screenshot failed (errorCode=99)", unknown)
+    }
 }

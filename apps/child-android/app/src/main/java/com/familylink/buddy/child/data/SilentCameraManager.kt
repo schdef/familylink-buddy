@@ -2,6 +2,7 @@ package com.familylink.buddy.child.data
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.ImageFormat
@@ -18,6 +19,7 @@ import android.util.Log
 import android.util.Size
 import androidx.core.content.ContextCompat
 import com.familylink.buddy.child.R
+import com.familylink.buddy.child.service.WifiAccessibilityHelperService
 import org.json.JSONObject
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -106,6 +108,60 @@ object SilentCameraManager {
     fun selectCameraId(cameras: List<Pair<String, Int?>>, targetFacing: Int): String? {
         if (cameras.isEmpty()) return null
         return cameras.firstOrNull { it.second == targetFacing }?.first ?: cameras.first().first
+    }
+
+    /**
+     * Checks whether device policy / Family Link has disabled the camera.
+     */
+    fun isCameraDisabledByPolicy(context: Context): Boolean {
+        return try {
+            val dpm = context.applicationContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+            dpm?.getCameraDisabled(null) ?: false
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to query DevicePolicyManager.getCameraDisabled", e)
+            false
+        }
+    }
+
+    /**
+     * Maps CameraDevice.StateCallback error codes (1..5) to descriptive localized messages.
+     */
+    fun describeCameraDeviceError(
+        error: Int,
+        context: Context? = null,
+        cameraDisabledByPolicy: Boolean = false,
+        screenInteractive: Boolean = true,
+        keyguardLocked: Boolean = false
+    ): String {
+        return when (error) {
+            CameraDevice.StateCallback.ERROR_CAMERA_IN_USE ->
+                context?.getString(R.string.err_camera_in_use)
+                    ?: "Camera is currently in use by another app (error 1)"
+            CameraDevice.StateCallback.ERROR_MAX_CAMERAS_IN_USE ->
+                context?.getString(R.string.err_camera_max_in_use)
+                    ?: "Maximum number of open cameras reached (error 2)"
+            CameraDevice.StateCallback.ERROR_CAMERA_DISABLED ->
+                when {
+                    cameraDisabledByPolicy ->
+                        context?.getString(R.string.err_camera_disabled_policy)
+                            ?: "Camera is disabled by device policy / Family Link (error 3)"
+                    !screenInteractive || keyguardLocked ->
+                        context?.getString(R.string.err_camera_disabled_background_locked)
+                            ?: "Camera blocked by Android while tablet is asleep or locked — wake/unlock the tablet and try again (error 3)"
+                    else ->
+                        context?.getString(R.string.err_camera_disabled_os)
+                            ?: "Camera blocked by Android (background restriction, Camera privacy toggle, or device policy, error 3)"
+                }
+            CameraDevice.StateCallback.ERROR_CAMERA_DEVICE ->
+                context?.getString(R.string.err_camera_fatal_device)
+                    ?: "Camera device encountered an internal error (error 4)"
+            CameraDevice.StateCallback.ERROR_CAMERA_SERVICE ->
+                context?.getString(R.string.err_camera_service_error)
+                    ?: "Android camera service temporarily unavailable (error 5)"
+            else ->
+                context?.getString(R.string.err_camera_device_error, error)
+                    ?: "Camera device error: $error"
+        }
     }
 
     /**
@@ -326,11 +382,39 @@ object SilentCameraManager {
                 }
 
                 override fun onError(camera: CameraDevice, error: Int) {
-                    Log.e(TAG, "Camera device error: $error")
-                    finishWith(Result.failure(Exception(context.getString(R.string.err_camera_device_error, error))))
+                    val policyDisabled = isCameraDisabledByPolicy(context)
+                    val interactive = WifiAccessibilityHelperService.isScreenInteractive(context)
+                    val locked = WifiAccessibilityHelperService.isKeyguardLocked(context)
+                    val description = describeCameraDeviceError(
+                        error = error,
+                        context = context,
+                        cameraDisabledByPolicy = policyDisabled,
+                        screenInteractive = interactive,
+                        keyguardLocked = locked
+                    )
+                    Log.e(TAG, "Camera device error=$error (policyDisabled=$policyDisabled, interactive=$interactive, locked=$locked): $description")
+                    finishWith(Result.failure(Exception(description)))
                 }
             }, backgroundHandler)
 
+        } catch (e: CameraAccessException) {
+            if (e.reason == CameraAccessException.CAMERA_DISABLED) {
+                val policyDisabled = isCameraDisabledByPolicy(context)
+                val interactive = WifiAccessibilityHelperService.isScreenInteractive(context)
+                val locked = WifiAccessibilityHelperService.isKeyguardLocked(context)
+                val description = describeCameraDeviceError(
+                    error = CameraDevice.StateCallback.ERROR_CAMERA_DISABLED,
+                    context = context,
+                    cameraDisabledByPolicy = policyDisabled,
+                    screenInteractive = interactive,
+                    keyguardLocked = locked
+                )
+                Log.e(TAG, "CameraAccessException CAMERA_DISABLED (policyDisabled=$policyDisabled, interactive=$interactive, locked=$locked): $description", e)
+                finishWith(Result.failure(Exception(description, e)))
+            } else {
+                Log.e(TAG, "CameraAccessException starting camera capture flow (reason=${e.reason})", e)
+                finishWith(Result.failure(e))
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start camera capture flow", e)
             finishWith(Result.failure(e))
