@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_glance_surface">#F8FAFC</color>
+    <color name="widget_glance_surface_variant">#EEF2F6</color>
+    <color name="widget_glance_chip_bg">#E2E8F0</color>
+    <color name="widget_glance_stroke">#CBD5E1</color>
+    <color name="widget_glance_text_primary">#0F172A</color>
+    <color name="widget_glance_text_secondary">#475569</color>
+    <color name="widget_glance_text_muted">#64748B</color>
+    <color name="widget_glance_accent">#2563EB</color>
+    <color name="widget_glance_online">#15803D</color>
+    <color name="widget_glance_bedtime">#6D28D9</color>
+    <color name="widget_glance_offline">#64748B</color>
+    <color name="widget_glance_battery_high">#15803D</color>
+    <color name="widget_glance_battery_medium">#B45309</color>
+    <color name="widget_glance_battery_low">#DC2626</color>
+    <color name="widget_glance_audio">#0284C7</color>
+    <color name="widget_glance_btn_capture_bg">#DBEAFE</color>
+    <color name="widget_glance_btn_capture_fg">#1D4ED8</color>
+</resources>

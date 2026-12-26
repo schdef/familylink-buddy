@@ -898,6 +898,62 @@ abstract class AppStrings {
   String resumeResultAllSuccess(int succeeded, int total);
   String resumeResultPartial(int succeeded, int total, int failed);
   String get resumeResultAllFailed;
+
+  // ===========================================================================
+  // BATTERY TELEMETRY (#1)
+  // ===========================================================================
+  String get batteryLabel;
+  String get batteryCharging;
+  String get batteryLow;
+  String get batteryUnknown;
+  String batteryPercentLabel(int pct);
+  String batteryChargingPercentLabel(int pct);
+
+  // ===========================================================================
+  // USAGE SUMMARY (#12)
+  // ===========================================================================
+  String get usageSummaryTitle;
+  String get usageSummaryPrivacyBadge;
+  String get usagePeriodToday;
+  String get usagePeriod7Days;
+  String get usagePeriod30Days;
+  String get usageBaselineTitle;
+  String get usageBaselineBody;
+  String get usageNoData;
+  String usageSummaryTotalScreenTime(String dur);
+  String usageSummaryDeltaUp(String pct, String period);
+  String usageSummaryDeltaDown(String pct, String period);
+  String get usageSummaryDeltaFlat;
+  String usageSummaryTopRisingCategory(String cat, String delta);
+  String usageSummaryTopFallingCategory(String cat, String delta);
+  String usageSummaryTopApp(String app, String dur);
+  String usageSummaryLimitPressure(String cat, int hits);
+  String usageSummaryBlockedAttempts(int count);
+  String usageSummaryWeekdayWeekend(String weekdayDur, String weekendDur);
+  String usageSummaryPeakTime(String bucketLabel, String pct);
+  String get usageBucketMorning;
+  String get usageBucketAfternoon;
+  String get usageBucketEvening;
+  String get usageBucketNight;
+  String get usageSummaryRefresh;
+  String get usageSummaryViewCategories;
+  String get usageSummaryViewHistory;
+  String usageSummaryLastUpdated(String time);
+  String get usageSummaryOfflineCache;
+
+  // ===========================================================================
+  // GLANCE WIDGET CARD
+  // ===========================================================================
+  String get glanceCardTitle;
+  String get glanceLastScreenshot;
+  String get glanceNoScreenshot;
+  String get glanceCaptureNow;
+  String get glanceCapturing;
+  String get glanceOpenGallery;
+  String get glanceAudioPlaying;
+  String get glanceBedtimeActive;
+  String get glanceOffline;
+  String get glanceOnline;
 }
 
 /// English localization implementation.
@@ -2401,6 +2457,116 @@ class AppStringsEn extends AppStrings {
   @override
   String get resumeResultAllFailed =>
       'Could not resume device (unreachable)';
+
+  // ===========================================================================
+  // BATTERY TELEMETRY (#1)
+  // ===========================================================================
+  @override
+  String get batteryLabel => 'Battery';
+  @override
+  String get batteryCharging => 'Charging';
+  @override
+  String get batteryLow => 'Low battery';
+  @override
+  String get batteryUnknown => 'Battery --';
+  @override
+  String batteryPercentLabel(int pct) => '$pct%';
+  @override
+  String batteryChargingPercentLabel(int pct) => '$pct% charging';
+
+  // ===========================================================================
+  // USAGE SUMMARY (#12)
+  // ===========================================================================
+  @override
+  String get usageSummaryTitle => 'Usage Summary';
+  @override
+  String get usageSummaryPrivacyBadge => '100% Local';
+  @override
+  String get usagePeriodToday => 'Today';
+  @override
+  String get usagePeriod7Days => '7 Days';
+  @override
+  String get usagePeriod30Days => '30 Days';
+  @override
+  String get usageBaselineTitle => 'Collecting baseline';
+  @override
+  String get usageBaselineBody =>
+      'At least 2 days of usage data are needed to compare trends locally.';
+  @override
+  String get usageNoData => 'No usage data recorded yet.';
+  @override
+  String usageSummaryTotalScreenTime(String dur) => '$dur screen time';
+  @override
+  String usageSummaryDeltaUp(String pct, String period) =>
+      '+$pct% vs. $period';
+  @override
+  String usageSummaryDeltaDown(String pct, String period) =>
+      '-$pct% vs. $period';
+  @override
+  String get usageSummaryDeltaFlat => 'Unchanged vs. prior period';
+  @override
+  String usageSummaryTopRisingCategory(String cat, String delta) =>
+      '$cat is up by $delta';
+  @override
+  String usageSummaryTopFallingCategory(String cat, String delta) =>
+      '$cat is down by $delta';
+  @override
+  String usageSummaryTopApp(String app, String dur) =>
+      'Top app: $app ($dur)';
+  @override
+  String usageSummaryLimitPressure(String cat, int hits) =>
+      '$cat hit its limit $hits×';
+  @override
+  String usageSummaryBlockedAttempts(int count) =>
+      '$count blocked ${count == 1 ? 'attempt' : 'attempts'}';
+  @override
+  String usageSummaryWeekdayWeekend(String weekdayDur, String weekendDur) =>
+      'Mon–Fri avg $weekdayDur · Sat–Sun avg $weekendDur';
+  @override
+  String usageSummaryPeakTime(String bucketLabel, String pct) =>
+      'Peak time: $bucketLabel ($pct%)';
+  @override
+  String get usageBucketMorning => 'Morning';
+  @override
+  String get usageBucketAfternoon => 'Afternoon';
+  @override
+  String get usageBucketEvening => 'Evening';
+  @override
+  String get usageBucketNight => 'Night';
+  @override
+  String get usageSummaryRefresh => 'Refresh summary';
+  @override
+  String get usageSummaryViewCategories => 'View limits';
+  @override
+  String get usageSummaryViewHistory => 'View history';
+  @override
+  String usageSummaryLastUpdated(String time) => 'Updated $time';
+  @override
+  String get usageSummaryOfflineCache => 'Offline cache';
+
+  // ===========================================================================
+  // GLANCE WIDGET CARD
+  // ===========================================================================
+  @override
+  String get glanceCardTitle => 'Tablet Glance';
+  @override
+  String get glanceLastScreenshot => 'Latest screenshot';
+  @override
+  String get glanceNoScreenshot => 'No screenshot yet';
+  @override
+  String get glanceCaptureNow => 'Capture';
+  @override
+  String get glanceCapturing => 'Capturing…';
+  @override
+  String get glanceOpenGallery => 'Open gallery';
+  @override
+  String get glanceAudioPlaying => 'Audio playing';
+  @override
+  String get glanceBedtimeActive => 'Bedtime active';
+  @override
+  String get glanceOffline => 'Offline';
+  @override
+  String get glanceOnline => 'Online';
 }
 
 /// German localization implementation (Default).
@@ -3909,4 +4075,114 @@ class AppStringsDe extends AppStrings {
   @override
   String get resumeResultAllFailed =>
       'Gerät konnte nicht fortgesetzt werden (nicht erreichbar)';
+
+  // ===========================================================================
+  // BATTERY TELEMETRY (#1)
+  // ===========================================================================
+  @override
+  String get batteryLabel => 'Akku';
+  @override
+  String get batteryCharging => 'Lädt';
+  @override
+  String get batteryLow => 'Akku schwach';
+  @override
+  String get batteryUnknown => 'Akku --';
+  @override
+  String batteryPercentLabel(int pct) => '$pct %';
+  @override
+  String batteryChargingPercentLabel(int pct) => '$pct % lädt';
+
+  // ===========================================================================
+  // USAGE SUMMARY (#12)
+  // ===========================================================================
+  @override
+  String get usageSummaryTitle => 'Nutzungsübersicht';
+  @override
+  String get usageSummaryPrivacyBadge => '100 % Lokal';
+  @override
+  String get usagePeriodToday => 'Heute';
+  @override
+  String get usagePeriod7Days => '7 Tage';
+  @override
+  String get usagePeriod30Days => '30 Tage';
+  @override
+  String get usageBaselineTitle => 'Basis wird gesammelt';
+  @override
+  String get usageBaselineBody =>
+      'Mindestens 2 Tage Nutzungsdaten sind nötig, um Trends lokal zu vergleichen.';
+  @override
+  String get usageNoData => 'Noch keine Nutzungsdaten vorhanden.';
+  @override
+  String usageSummaryTotalScreenTime(String dur) => '$dur Bildschirmzeit';
+  @override
+  String usageSummaryDeltaUp(String pct, String period) =>
+      '+$pct % ggü. $period';
+  @override
+  String usageSummaryDeltaDown(String pct, String period) =>
+      '-$pct % ggü. $period';
+  @override
+  String get usageSummaryDeltaFlat => 'Unverändert ggü. Vorzeitraum';
+  @override
+  String usageSummaryTopRisingCategory(String cat, String delta) =>
+      '$cat stieg um $delta';
+  @override
+  String usageSummaryTopFallingCategory(String cat, String delta) =>
+      '$cat sank um $delta';
+  @override
+  String usageSummaryTopApp(String app, String dur) =>
+      'Top-App: $app ($dur)';
+  @override
+  String usageSummaryLimitPressure(String cat, int hits) =>
+      '$cat erreichte Limit $hits×';
+  @override
+  String usageSummaryBlockedAttempts(int count) =>
+      '$count blockierte ${count == 1 ? 'Versuch' : 'Versuche'}';
+  @override
+  String usageSummaryWeekdayWeekend(String weekdayDur, String weekendDur) =>
+      'Mo–Fr Ø $weekdayDur · Sa–So Ø $weekendDur';
+  @override
+  String usageSummaryPeakTime(String bucketLabel, String pct) =>
+      'Hauptzeit: $bucketLabel ($pct %)';
+  @override
+  String get usageBucketMorning => 'Morgens';
+  @override
+  String get usageBucketAfternoon => 'Nachmittags';
+  @override
+  String get usageBucketEvening => 'Abends';
+  @override
+  String get usageBucketNight => 'Nachts';
+  @override
+  String get usageSummaryRefresh => 'Übersicht aktualisieren';
+  @override
+  String get usageSummaryViewCategories => 'Limits ansehen';
+  @override
+  String get usageSummaryViewHistory => 'Verlauf ansehen';
+  @override
+  String usageSummaryLastUpdated(String time) => 'Aktualisiert $time';
+  @override
+  String get usageSummaryOfflineCache => 'Offline-Cache';
+
+  // ===========================================================================
+  // GLANCE WIDGET CARD
+  // ===========================================================================
+  @override
+  String get glanceCardTitle => 'Tablet-Blick';
+  @override
+  String get glanceLastScreenshot => 'Letzter Screenshot';
+  @override
+  String get glanceNoScreenshot => 'Noch kein Screenshot';
+  @override
+  String get glanceCaptureNow => 'Aufnehmen';
+  @override
+  String get glanceCapturing => 'Aufnahme…';
+  @override
+  String get glanceOpenGallery => 'Galerie öffnen';
+  @override
+  String get glanceAudioPlaying => 'Audio läuft';
+  @override
+  String get glanceBedtimeActive => 'Nachtruhe aktiv';
+  @override
+  String get glanceOffline => 'Offline';
+  @override
+  String get glanceOnline => 'Online';
 }

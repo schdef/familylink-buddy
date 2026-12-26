@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import '../pairing/device_rediscovery_coordinator.dart';
 import '../pairing/lan_discovery_service.dart';
 import '../pairing/device_list_screen.dart';
 import '../bedtime/bedtime_schedule_screen.dart';
+import '../screenshot/screenshot_repository.dart';
 import '../screenshot/screenshot_screen.dart';
 import '../app_limits/app_limits_screen.dart';
 import '../time_bank/time_bank_screen.dart';
@@ -24,9 +26,13 @@ import '../health/protection_health_screen.dart';
 import '../pause_mode/pause_mode_model.dart';
 import '../pause_mode/pause_mode_repository.dart';
 import '../pause_mode/pause_mode_sheet.dart';
+import '../usage_summary/usage_summary_card.dart';
+import '../usage_summary/usage_telemetry_repository.dart';
 import '../updater/p2p_updater_service.dart';
 import '../updater/updater_service.dart';
+import '../widget/parent_widget_service.dart';
 import '../l10n/app_strings.dart';
+import 'battery_badge.dart';
 import 'volume_repository.dart';
 
 class VolumeControlScreen extends StatefulWidget {
@@ -64,6 +70,10 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
   bool _bgNotificationsEnabled = true;
   bool _isOpeningChat = false;
   PauseModeRepository? _fallbackPauseRepo;
+  UsageTelemetryRepository? _fallbackUsageRepo;
+  ScreenshotRepository? _fallbackScreenshotRepo;
+  CachedWidgetScreenshot? _cachedGlanceScreenshot;
+  bool _isGlanceCapturing = false;
   bool _isPauseActionRunning = false;
 
   @override
@@ -98,6 +108,7 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     });
     _loadAllDevices();
     _loadBackgroundMonitoringPreference();
+    _loadGlanceCacheAndUsageTelemetry();
 
     unawaited(ChatNotificationService.instance.initialize());
     unawaited(ChatNotificationService.instance.requestNotificationPermission());
@@ -230,6 +241,9 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     );
     _volumeRepository.requestVolumeReport(newDevice.fcmToken);
     PairingRepository().savePairedDevice(newDevice);
+    _cachedGlanceScreenshot =
+        ParentWidgetService.instance.getMemoryCachedScreenshot(newDevice.id);
+    _loadGlanceCacheAndUsageTelemetry();
   }
 
   void _openAddKid() {
@@ -292,8 +306,135 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     _volumeRepository.removeListener(_onRepositoryUpdate);
     _volumeRepository.stopPolling();
     _fallbackPauseRepo?.dispose();
+    _fallbackUsageRepo?.dispose();
+    _fallbackScreenshotRepo?.dispose();
     _animController.dispose();
     super.dispose();
+  }
+
+  UsageTelemetryRepository? _resolveUsageRepo(
+    BuildContext context, {
+    bool listen = true,
+  }) {
+    try {
+      return Provider.of<UsageTelemetryRepository>(context, listen: listen);
+    } catch (_) {
+      return _fallbackUsageRepo;
+    }
+  }
+
+  ScreenshotRepository? _resolveScreenshotRepo(
+    BuildContext context, {
+    bool listen = true,
+  }) {
+    try {
+      return Provider.of<ScreenshotRepository>(context, listen: listen);
+    } catch (_) {
+      return _fallbackScreenshotRepo;
+    }
+  }
+
+  void _loadGlanceCacheAndUsageTelemetry({bool refreshTelemetry = false}) {
+    final device = _currentDevice;
+    final memCached =
+        ParentWidgetService.instance.getMemoryCachedScreenshot(device.id);
+    if (memCached != null && mounted) {
+      setState(() => _cachedGlanceScreenshot = memCached);
+    } else {
+      unawaited(
+        ParentWidgetService.instance
+            .loadCachedScreenshot(device.id)
+            .then((snap) {
+          if (mounted &&
+              snap != null &&
+              _currentDevice.id == device.id) {
+            setState(() => _cachedGlanceScreenshot = snap);
+          }
+        }),
+      );
+    }
+
+    final usageRepo = _resolveUsageRepo(context, listen: false);
+    if (usageRepo != null) {
+      final ip = _effectiveIp(_volumeRepository);
+      unawaited(
+        usageRepo.fetchTelemetry(
+          deviceId: device.id,
+          childToken: device.fcmToken,
+          localIpAddress: ip,
+          port: device.port,
+          days: 30,
+          loadCacheFirst: !refreshTelemetry,
+        ),
+      );
+    }
+  }
+
+  Uint8List? _decodeScreenshotBytes(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final commaIdx = trimmed.indexOf(',');
+    final payload = (trimmed.startsWith('data:') && commaIdx >= 0)
+        ? trimmed.substring(commaIdx + 1).trim()
+        : trimmed;
+    try {
+      return base64Decode(payload);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _captureGlanceScreenshot(VolumeRepository repo) async {
+    if (_isGlanceCapturing) return;
+    final screenRepo = _resolveScreenshotRepo(context, listen: false) ??
+        (_fallbackScreenshotRepo ??= ScreenshotRepository());
+    final ip = _effectiveIp(repo);
+    screenRepo.setDiscoveryDependencies(
+      deviceId: _currentDevice.id,
+      rediscoveryCoordinator: DeviceRediscoveryCoordinator.instance,
+    );
+    setState(() => _isGlanceCapturing = true);
+    try {
+      final item = await screenRepo.captureScreenshot(
+        _currentDevice.fcmToken,
+        localIpAddress: ip,
+      );
+      if (!mounted) return;
+      if (item != null && item.base64Image.isNotEmpty) {
+        final cached = await ParentWidgetService.instance
+            .loadCachedScreenshot(_currentDevice.id);
+        if (mounted && cached != null) {
+          setState(() => _cachedGlanceScreenshot = cached);
+        } else {
+          final bytes = _decodeScreenshotBytes(item.base64Image);
+          if (bytes != null && bytes.isNotEmpty && mounted) {
+            setState(() {
+              _cachedGlanceScreenshot = CachedWidgetScreenshot(
+                deviceId: _currentDevice.id,
+                imageBase64: item.base64Image,
+                bytes: bytes,
+                capturedAt: item.timestamp,
+              );
+            });
+          }
+        }
+      } else {
+        final strings = context.strings;
+        final err = screenRepo.lastError;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              err != null && err.isNotEmpty ? err : strings.glanceOffline,
+            ),
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isGlanceCapturing = false);
+      }
+    }
   }
 
   PauseModeRepository _resolvePauseRepo(
@@ -510,6 +651,7 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     });
 
     await _volumeRepository.requestVolumeReport(_currentDevice.fcmToken);
+    _loadGlanceCacheAndUsageTelemetry(refreshTelemetry: true);
   }
 
   // Using static utility from VolumeRepository instead
@@ -786,12 +928,13 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     );
   }
 
-  void _openAppLimitsScreen(VolumeRepository repo) {
+  void _openAppLimitsScreen(VolumeRepository repo, {int initialTabIndex = 0}) {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => AppLimitsScreen(
           device: _currentDevice,
           localIpAddress: _effectiveIp(repo),
+          initialTabIndex: initialTabIndex,
         ),
       ),
     );
@@ -1365,6 +1508,10 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     final alarmSummary = _resolveAlarmSummary(context, repo.volumeState, strings);
     final sharedPoolSummary = _resolveSharedPoolSummary(repo.volumeState, strings);
     final activePauseState = _resolveActivePauseState(repo, pauseRepo);
+    final usageRepo = _resolveUsageRepo(context, listen: true);
+    final isOnline = repo.isConnected &&
+        repo.lastSeen != null &&
+        DateTime.now().difference(repo.lastSeen!).inMinutes < 2;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1375,13 +1522,32 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
           _buildProtectionHealthBanner(context, repo, strings),
         if (repo.volumeState.isMusicActive) _buildActiveAudioCard(context, repo),
 
-        // 1. Live-Screenshot Hero Card
+        // 1. Live Tablet Glance Card (Battery + Screenshot Thumbnail + Quick Capture)
         _buildFocusHeroScreenshotCard(
           context: context,
+          repo: repo,
+          isOnline: isOnline,
           strings: strings,
           onTap: () => _openScreenshotScreen(repo),
         ),
         const SizedBox(height: 12),
+
+        // 1b. Grounded Local Usage Summary Card (#12)
+        if (usageRepo != null) ...[
+          UsageSummaryCard(
+            payload: usageRepo.payloadFor(_currentDevice.id),
+            isLoading: usageRepo.isLoadingFor(_currentDevice.id),
+            isFromCache: usageRepo.isFromCacheFor(_currentDevice.id),
+            lastUpdated: usageRepo.lastUpdatedFor(_currentDevice.id),
+            onRefresh: () =>
+                _loadGlanceCacheAndUsageTelemetry(refreshTelemetry: true),
+            onNavigateToCategories: () =>
+                _openAppLimitsScreen(repo, initialTabIndex: 1),
+            onNavigateToHistory: () =>
+                _openAppLimitsScreen(repo, initialTabIndex: 2),
+          ),
+          const SizedBox(height: 12),
+        ],
 
         // 2 & 3. Wecker-Check & Geteilte Apps Focus Cards
         IntrinsicHeight(
@@ -1448,87 +1614,234 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
 
   Widget _buildFocusHeroScreenshotCard({
     required BuildContext context,
+    required VolumeRepository repo,
+    required bool isOnline,
     required AppStrings strings,
     required VoidCallback onTap,
   }) {
-    const accent = Color(0xFF06B6D4);
-    return Container(
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final screenRepo = _resolveScreenshotRepo(context, listen: true);
+    final latestItem = screenRepo?.latestScreenshot;
+    Uint8List? thumbBytes;
+    DateTime? capturedAt;
+    if (_cachedGlanceScreenshot != null &&
+        _cachedGlanceScreenshot!.deviceId == _currentDevice.id &&
+        _cachedGlanceScreenshot!.bytes.isNotEmpty) {
+      thumbBytes = _cachedGlanceScreenshot!.bytes;
+      capturedAt = _cachedGlanceScreenshot!.capturedAt;
+    } else if (latestItem != null && latestItem.base64Image.isNotEmpty) {
+      thumbBytes = _decodeScreenshotBytes(latestItem.base64Image);
+      capturedAt = latestItem.timestamp;
+    }
+
+    final isCapturing =
+        _isGlanceCapturing || (screenRepo?.isCapturing ?? false);
+    final isAudioPlaying = repo.volumeState.isMusicActive;
+
+    return Card(
       key: const ValueKey('focus_screenshot_card'),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            accent.withValues(alpha: 0.18),
-            const Color(0xFF1E293B).withValues(alpha: 0.9),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+      elevation: 0,
+      color: colorScheme.surfaceContainerLow,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: accent.withValues(alpha: 0.45),
+        side: BorderSide(
+          color: colorScheme.primary.withValues(alpha: 0.4),
           width: 1.2,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: accent.withValues(alpha: 0.08),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
       ),
-      child: Material(
-        color: const Color(0xFF000000).withValues(alpha: 0.0),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(18),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.18),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: accent.withValues(alpha: 0.35)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Header row: title + status pill + BatteryBadge
+              Row(
+                children: [
+                  Icon(
+                    Icons.tablet_android_rounded,
+                    size: 18,
+                    color: colorScheme.primary,
                   ),
-                  child: const Icon(
-                    Icons.camera_alt_rounded,
-                    color: accent,
-                    size: 24,
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        strings.quickActionScreenshot,
-                        style: const TextStyle(
-                          color: Color(0xFFF8FAFC),
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          strings.quickActionScreenshot,
+                          style: textTheme.titleSmall?.copyWith(
+                            color: colorScheme.onSurface,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        strings.takeScreenshotNow,
-                        style: const TextStyle(
-                          color: Color(0xFF94A3B8),
-                          fontSize: 12,
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isAudioPlaying
+                                ? colorScheme.tertiaryContainer
+                                : (isOnline
+                                    ? colorScheme.primaryContainer
+                                    : colorScheme.surfaceContainerHighest),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            isAudioPlaying
+                                ? strings.glanceAudioPlaying
+                                : (isOnline
+                                    ? strings.glanceOnline
+                                    : strings.glanceOffline),
+                            style: textTheme.labelSmall?.copyWith(
+                              color: isAudioPlaying
+                                  ? colorScheme.onTertiaryContainer
+                                  : (isOnline
+                                      ? colorScheme.onPrimaryContainer
+                                      : colorScheme.onSurfaceVariant),
+                              fontWeight: FontWeight.w600,
+                              fontSize: 10,
+                            ),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                const Icon(
-                  Icons.arrow_forward_ios_rounded,
-                  color: Color(0xFF94A3B8),
-                  size: 16,
-                ),
-              ],
-            ),
+                  const SizedBox(width: 8),
+                  BatteryBadge(
+                    key: const ValueKey('glance_battery_badge'),
+                    batteryLevel: repo.volumeState.batteryLevel,
+                    isCharging: repo.volumeState.isCharging,
+                    compact: true,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              // Body row: thumbnail preview + info + quick capture button
+              Row(
+                children: [
+                  Container(
+                    key: const ValueKey('glance_screenshot_thumbnail'),
+                    width: 88,
+                    height: 62,
+                    decoration: BoxDecoration(
+                      color: colorScheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: colorScheme.outlineVariant),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: thumbBytes != null
+                        ? Image.memory(
+                            thumbBytes,
+                            fit: BoxFit.cover,
+                            gaplessPlayback: true,
+                            errorBuilder: (context, error, stackTrace) => Icon(
+                              Icons.camera_alt_rounded,
+                              color: colorScheme.onSurfaceVariant,
+                              size: 24,
+                            ),
+                          )
+                        : Icon(
+                            Icons.camera_alt_outlined,
+                            color: colorScheme.onSurfaceVariant,
+                            size: 26,
+                          ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          thumbBytes != null
+                              ? strings.glanceLastScreenshot
+                              : strings.glanceNoScreenshot,
+                          style: textTheme.bodyMedium?.copyWith(
+                            color: colorScheme.onSurface,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          capturedAt != null
+                              ? VolumeRepository.getLastSeenText(
+                                  capturedAt,
+                                  strings: strings,
+                                )
+                              : strings.takeScreenshotNow,
+                          style: textTheme.bodySmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            FilledButton.tonalIcon(
+                              key: const ValueKey('glance_quick_capture_btn'),
+                              style: FilledButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              onPressed: isCapturing
+                                  ? null
+                                  : () => _captureGlanceScreenshot(repo),
+                              icon: isCapturing
+                                  ? SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: colorScheme.primary,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.camera_alt_rounded,
+                                      size: 15,
+                                    ),
+                              label: Text(
+                                isCapturing
+                                    ? strings.glanceCapturing
+                                    : strings.glanceCaptureNow,
+                                style: textTheme.labelSmall?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              strings.glanceOpenGallery,
+                              style: textTheme.labelSmall?.copyWith(
+                                color: colorScheme.primary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),
@@ -2537,6 +2850,16 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
                                         fontSize: 12,
                                       ),
                                     ),
+                                    if (repo.volumeState.batteryLevel != null)
+                                      BatteryBadge(
+                                        key: const ValueKey(
+                                          'header_battery_badge',
+                                        ),
+                                        batteryLevel:
+                                            repo.volumeState.batteryLevel,
+                                        isCharging: repo.volumeState.isCharging,
+                                        compact: true,
+                                      ),
                                   ],
                                 ),
                               ],

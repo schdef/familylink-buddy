@@ -5,7 +5,7 @@
 > FamilyLink Buddy gives parents real-time visibility, audio controls, silent camera checks, communication monitoring, bedtime Wi-Fi automation, category app limits, and screen controls for their children's Android tablets — **completely offline on your home Wi-Fi**, without cloud accounts, Firebase, subscriptions, or external servers.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/Version-v1.2.8-informational.svg)]()
+[![Version](https://img.shields.io/badge/Version-v1.2.9-informational.svg)]()
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen.svg)]()
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Flutter%20%7C%20Web%20PWA-blue.svg)]()
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local--First-green.svg)]()
@@ -74,49 +74,20 @@ Most third-party parental control apps upload private screenshots, camera photos
 
 ---
 
-## 🆕 What's New in v1.2.8
+## 🆕 What's New in 1.2.x (vs. v1.1)
 
-* **Daily Automatic Settings Backup & Protection Health Check:** Parent app now automatically saves daily rotating local backups (last 7 days via Storage Access Framework or app backup folder) alongside Android OS Auto Backup rules, with 1-tap manual export and validated restore (plus best-effort LAN sync to online child tablets). A new **Protection Health** monitor (`GET /health_status`) checks all 15 critical & recommended permissions on the child tablet (including Accessibility zombie detection) and surfaces actionable status banners and badges on the Focus tab, Overview tab, and Device List.
-* **Instant Household "Pause All / Homework & Dinner Mode":** Pause one child or **all paired children's devices simultaneously** with 1-tap presets (`Dinner 30m`, `Homework 60m` with optional Learning-app access, or custom duration/label) over LAN (`POST /pause_mode`, `POST /resume_mode`), stopping active media, enforcing strict essential-only exemptions on the tablet, and displaying a calm live countdown banner and floating pill until expiry or `Resume Now`.
+Compared to **v1.1**, the **1.2.x** release series introduces the following features and improvements (latest: **v1.2.9**):
 
-### Previous Release Highlights (v1.2.7)
-
-* **Android Edge-to-Edge & Virtual Navigation Bar Safe-Area Fixes (Parent App):** Pinned bottom sheet action bars (`Save`/`Cancel`, `Confirm`), all scrollable screens (`AppLimits`, `DeviceList`, `TimeBank`, `Calls`, `Chats`, `Volume`, `Screenshot`, `Bedtime`, `AlarmClock`), and system navigation bar styling now dynamically respect Android's 3-button virtual navigation bar and keyboard insets so controls are never overlaid on Android 15/16 devices.
-
-### Previous Release Highlights (v1.2.6)
-
-* **Per-Day Time Limits for App Categories (#7):** Configure different daily screen-time limits per weekday — choose **Every day**, **Weekdays & Weekend** (e.g., Mon–Fri 30 min & Sat–Sun 60 min), or **Custom per day** (Mon–Sun, including `0` min to block a category on specific days) with full EN/DE localization, automatic midnight rollover, and seamless coexistence with allowed time windows and Time Bank bonuses.
-
-### Previous Release Highlights (v1.2.5)
-
-* **WhatsApp-Style Delivery & Read Checkmarks:** Sent (`✓`), Delivered (`✓✓` grey), and Read (`✓✓` blue) receipts across both Child Android and Parent Flutter with live SSE updates and background delivery acknowledgements (`POST /comms/messages/delivered`).
-* **Active `MessagingStyle` Chat Notifications & Foreground Chimes:** Fresh `IMPORTANCE_HIGH` channels (`family_chat_messages_v2` / `family_chat_parent_v2`) with explicit sound, vibration (`VIBRATE` permission added on Parent Android), message stacking, and in-chat foreground chimes on both devices.
-* **Strict Rollback on Sync Failure (Parent App):** Bedtime schedules, App Limits, blacklist toggles, and Time Bank settings now cleanly roll back both UI/memory and local cache whenever the child tablet is unreachable or returns an error.
-
-### Previous Release Highlights (v1.2.4)
-
-* **Persistent Time Coin Wallet & Kid Activation:** Time Coins now persist indefinitely in the child's Time Account across days instead of resetting or activating automatically; children choose when and how many coins to redeem into daily screen time directly on the tablet.
-* **Coin Award Notification & Full-Screen Celebration:** Receiving new coins triggers a localized notification on the child tablet that launches an auto-dismissing full-screen golden coin animation with the awarded amount, task reason, and updated balance.
-* **Dismissible Countdown / Locked Overlay:** Added a close (`✕`) button with smart re-show suppression to the child's floating 3-minute countdown / `"Gesperrt"` overlay widget.
-
-### Previous Release Highlights (v1.2.3)
-
-* **Allowed Time Windows per App Category:** Parents can now restrict any shared category (e.g., *Games* from `15:00 – 19:00`) to specific daily allowed hours, supporting same-day and overnight windows, automatic Home kickout outside allowed hours (including mid-play boundary checks), localized status pills on both the Child Dashboard and Parent App, and priority enforcement that prevents bonuses from bypassing schedule restrictions.
-
-### Previous Release Highlights (v1.2.2)
-
-* **WLAN-Gated Background Chat Notifications (`Variante 1`):** Native Android `ChatMonitorForegroundService` (`TRANSPORT_WIFI`-gated) with a sleeping LAN SSE stream (`/comms/events`) on Parent Android so incoming child chat messages trigger notifications immediately in the home Wi-Fi while using zero polling/battery outside Wi-Fi, paired with Android 13+ `POST_NOTIFICATIONS` permission reliability, clock-skew-safe read cursors, and duplicate-open prevention.
-* **Focus & Overview Parent Dashboard (`Fokus` | `Übersicht`):** Reorganized `VolumeControlScreen` into a streamlined default `Fokus` tab (Live Screenshot, Live Alarm Check status, Shared Category remaining time, Media Volume + Active Audio Stop, expandable Ringtone/Alarm sliders) and an organized `Übersicht` tab for all remaining tools.
-
-### Previous Release Highlights (v1.2.1)
-
-* **Full EN & DE Localization (German Default):** Complete English and German translations across both Child Android (`values/strings.xml`, `values-de/strings.xml`, `values-en/strings.xml`) and Parent Flutter apps/PWA (`AppStringsDe`, `AppStringsEn`), with German (`de`) as the default fallback language.
-* **Accurate Shared Category Timer Fix:** Eliminated double-counting from zombie Accessibility ticker instances, paused tracking reliably on Lock Screen / Keyguard and unresolved foreground states, and prevented `UsageEvents`/`UsageStats` from resurrecting paused or stopped apps.
-
-### Previous Release Highlights (v1.2.0)
-* **Family Chat Enhancements:** Added text message editing (`"edited"` / `"bearbeitet"`), emoji reactions, direct-jump native chat notifications (`ChatNotificationService`), and live unread message badges across the dashboard, device list, child home screen, and `FamilyBuddyWidget`.
-* **Foreground Category Timer Resilience:** Introduced `ForegroundAppTracker` to keep active category countdowns running cleanly when transient system overlays (`SystemUI`, IME keyboards, permission dialogs, Play Games popups) appear.
-* **Multi-Kid & Home Control Expansion:** Added `TimeBankScreen`, `AlarmClockScreen`, and `DeviceListScreen` with direct AppBar Devices navigation and per-device shortcuts.
+* **Battery Telemetry, Local Usage Summaries & Parent Glance Widget (`v1.2.9`):**
+  * Live remote **battery percentage & charging state** (`#1`) on `/status` and `/volume_report`, rendered with color-coded badges on the dashboard and device list.
+  * **100% local grounded usage summaries** (`#12`): 30-day rolling daily telemetry ledger on the child tablet (`GET /usage_telemetry?days=30`) paired with a deterministic offline Dart insight engine (`Today` / `7 Days` / `30 Days`, `"100% Local"` badge, tap-through links to App Limits).
+  * **Parent Glance Widget:** Upgraded in-app Glance card and a new native **4×2 Android Home Screen widget** (`TabletGlanceWidgetProvider`) displaying battery %, charging state, active audio/bedtime status, latest screenshot thumbnail, and 1-tap Refresh / Capture Screenshot shortcuts.
+  * **Family Chat fixes** (`#21`): Instant bottom-anchored jump to the newest message on open (both Parent & Child) and automatic **30-day rolling retention** (including `.m4a` voice clip cleanup).
+* **Household Pause, Protection Health & Auto Backups (`v1.2.8`):** Instant multi-device Pause Mode (`Dinner`, `Homework`, custom duration/label, live countdown pill), 15-check **Protection Health** monitor (incl. Accessibility zombie detection), and 7-day rotating daily local/SAF + Android OS Auto Backup with validated restore.
+* **Android Edge-to-Edge Safe Areas & Rollback Safety (`v1.2.7`, `v1.2.5`):** Full Android 15/16 3-button virtual navigation bar & keyboard inset handling across modals and scrollable screens, plus strict rollback of UI/cache state whenever a child LAN sync fails.
+* **Flexible Category Limits & Accurate Timers (`v1.2.6`, `v1.2.3`, `v1.2.1`, `v1.2.0`):** Per-day weekday/weekend/custom category limits (`#7`), allowed daily time windows (same-day & overnight), `ForegroundAppTracker` overlay resilience, and fixes eliminating double-ticking / lock-screen ghost usage.
+* **Family Chat Upgrade (`v1.2.5`, `v1.2.2`, `v1.2.0`):** WhatsApp-style Sent/Delivered/Read checkmarks, `MessagingStyle` notifications with sound & chimes, WLAN-gated SSE background notifications (`ChatMonitorForegroundService`), text editing, emoji reactions, and unread badges.
+* **Persistent Time Bank, Dashboard & Localization (`v1.2.4`, `v1.2.2`, `v1.2.1`):** Persistent Time Coin wallet with kid-initiated redemption and golden coin celebration animation, dismissible countdown/locked overlay, reorganized `Focus` / `Overview` dashboard tabs, and complete EN/DE localization (German default).
 
 ---
 
@@ -253,14 +224,16 @@ familylink-buddy/
 │   │   │   ├── values-de/    # German string resources
 │   │   │   └── values-en/    # English string resources
 │   │   └── app/src/main/java/com/familylink/buddy/child/
-│   │       ├── data/         # AppLimitsManager, ProtectionHealthChecker, ForegroundAppTracker, BedtimeWifiPolicy, CommunicationDatabaseHelper, TimeBankData, AlarmClockConfig, UpdateManager
+│   │       ├── data/         # AppLimitsManager, BatteryStatusHelper, UsageTelemetryManager, ProtectionHealthChecker, ForegroundAppTracker, BedtimeWifiPolicy, CommunicationDatabaseHelper, TimeBankData, AlarmClockConfig, UpdateManager
 │   │       ├── service/      # LocalHttpServer (Port 8085), Accessibility, WidgetUpdateService, Bedtime, CommsActivity, KidAlarmService
 │   │       ├── ui/           # SetupWizardScreen, SetupGuideDialog, ParentPinDialog, SharedPoolDashboard, CoinCelebrationActivity
 │   │       └── widget/       # FamilyBuddyWidget (Glance home widget with unread Chat badge)
 │   └── parent-flutter/       # Cross-Platform Parent App (Flutter Android & Web PWA, Material3)
-│       ├── android/          # Native SAF BackupStorageHelper, Auto Backup XML rules, WLAN SSE ChatMonitorForegroundService
+│       ├── android/          # Native TabletGlanceWidgetProvider (4x2), SAF BackupStorageHelper, Auto Backup XML rules, WLAN SSE ChatMonitorForegroundService
 │       ├── lib/
 │       │   ├── l10n/         # Reactive bilingual dictionary (DE default & EN)
+│       │   ├── usage_summary/# Local-first 30-day usage telemetry & deterministic insight engine (`UsageSummaryEngine`, `UsageSummaryCard`)
+│       │   ├── widget/       # Parent Android home-screen widget sync bridge (`ParentWidgetService`)
 │       │   ├── backup/       # Daily rotating local/SAF backup & validated restore (`SettingsBackupService`, `BackupSettingsScreen`)
 │       │   ├── health/       # Child protection health monitor (`ProtectionHealthRepository`, `ProtectionHealthScreen`)
 │       │   ├── pause_mode/   # Instant Household Pause / Dinner & Homework Mode (`PauseModeRepository`, `PauseModeSheet`)
@@ -290,7 +263,7 @@ familylink-buddy/
 
 ## 🚀 Installation & Setup
 
-### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.8)
+### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.9)
 Download the latest signed APKs or Web PWA bundle directly from the [GitHub Releases](../../releases) page or from the local `build/` directory:
 * **Child Tablet:** `child-app-release.apk`
 * **Parent Phone:** `parent-app-release.apk`

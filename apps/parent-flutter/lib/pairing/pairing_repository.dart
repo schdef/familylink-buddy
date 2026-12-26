@@ -261,6 +261,37 @@ class PairingRepository {
     return PauseModeState.fromJson(status);
   }
 
+  ({int? batteryLevel, bool isCharging}) getCachedBatteryInfo(
+    String ip,
+    int port,
+  ) {
+    final status = _lastStatusCache['$ip:$port'];
+    if (status == null) {
+      return (batteryLevel: null, isCharging: false);
+    }
+    int? parsedLevel;
+    final rawLevel = status['batteryLevel'];
+    if (rawLevel is num) {
+      parsedLevel = rawLevel.toInt();
+    } else if (rawLevel is String) {
+      parsedLevel = int.tryParse(rawLevel.trim()) ??
+          double.tryParse(rawLevel.trim())?.round();
+    }
+    if (parsedLevel != null && parsedLevel < 0) {
+      parsedLevel = null;
+    } else if (parsedLevel != null && parsedLevel > 100) {
+      parsedLevel = 100;
+    }
+    final rawCharging = status['isCharging'];
+    final isCharging = rawCharging is bool
+        ? rawCharging
+        : (rawCharging is num
+            ? rawCharging != 0
+            : (rawCharging?.toString().trim().toLowerCase() == 'true' ||
+                rawCharging?.toString().trim() == '1'));
+    return (batteryLevel: parsedLevel, isCharging: isCharging);
+  }
+
   Future<PairedDevice?> loadPairedDevice() async {
     final prefs = await SharedPreferences.getInstance();
     final single = _loadSinglePairedDevice(prefs);

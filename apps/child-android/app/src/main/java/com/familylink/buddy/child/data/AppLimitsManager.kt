@@ -44,6 +44,9 @@ class AppLimitsManager(
     }
     private var appContext: Context? = null
     private var hasLoadedFromPrefs: Boolean = false
+    private var telemetryManager: UsageTelemetryManager? = null
+    private val knownAppNames = mutableMapOf<String, String>()
+    private var ticksSinceLastTelemetryArchive: Int = 0
     private var rules = AppRules()
     private val categoryUsageTodaySeconds = mutableMapOf<String, Long>()
     private val packageUsageTodaySeconds = mutableMapOf<String, Long>()
@@ -62,6 +65,58 @@ class AppLimitsManager(
     @Synchronized
     fun setContext(context: Context) {
         this.appContext = context.applicationContext
+    }
+
+    private fun resolveTelemetryManager(): UsageTelemetryManager? {
+        telemetryManager?.let { return it }
+        val ctx = appContext ?: return null
+        return try {
+            UsageTelemetryManager.getInstance(ctx).also { telemetryManager = it }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    @Synchronized
+    fun setTelemetryManagerForTesting(manager: UsageTelemetryManager?) {
+        this.telemetryManager = manager
+    }
+
+    @Synchronized
+    fun getLastEvaluationDate(): String = lastEvaluationDate
+
+    @Synchronized
+    fun getKnownAppNamesSnapshot(): Map<String, String> = knownAppNames.toMap()
+
+    private fun archiveSnapshotForDate(
+        date: String,
+        catUsage: Map<String, Long>,
+        pkgUsage: Map<String, Long>,
+        bonus: Map<String, Int>,
+        globalDelta: Int,
+        rulesSnapshot: AppRules = rules,
+        appNamesSnapshot: Map<String, String> = knownAppNames.toMap(),
+        isoDayOfWeek: Int = resolveIsoDayOfWeek(date),
+        onlyIfHasData: Boolean = false
+    ) {
+        val tm = resolveTelemetryManager() ?: return
+        val hasActivity = catUsage.values.any { it > 0L } ||
+            pkgUsage.values.any { it > 0L } ||
+            bonus.values.any { it != 0 } ||
+            globalDelta != 0 ||
+            tm.hasSnapshot(date)
+        if (onlyIfHasData && !hasActivity) return
+        tm.archiveDay(
+            date = date,
+            categoryUsageSeconds = catUsage,
+            packageUsageSeconds = pkgUsage,
+            rules = rulesSnapshot,
+            bonusMinutes = bonus,
+            globalTimeBankDeltaMinutes = globalDelta,
+            isoDayOfWeek = isoDayOfWeek,
+            appNames = appNamesSnapshot
+        )
     }
 
     @Synchronized
@@ -265,10 +320,21 @@ class AppLimitsManager(
     fun checkMidnightReset(prefs: SharedPreferences? = null): Boolean {
         val today = currentDateProvider()
         if (today != lastEvaluationDate) {
+            val closingDate = lastEvaluationDate
+            archiveSnapshotForDate(
+                date = closingDate,
+                catUsage = categoryUsageTodaySeconds.toMap(),
+                pkgUsage = packageUsageTodaySeconds.toMap(),
+                bonus = bonusMinutes.toMap(),
+                globalDelta = globalTimeBankDeltaMinutes,
+                onlyIfHasData = true
+            )
             categoryUsageTodaySeconds.clear()
             packageUsageTodaySeconds.clear()
             bonusMinutes.clear()
+            knownAppNames.clear()
             globalTimeBankDeltaMinutes = 0
+            ticksSinceLastTelemetryArchive = 0
             lastEvaluationDate = today
             persistPreferences(prefs, "checkMidnightReset")
             return true
@@ -383,7 +449,10 @@ class AppLimitsManager(
     fun onPackageChanged(packageName: String, appName: String?): AppInterceptionResult {
         checkMidnightReset()
         activePackageName = packageName
-        val displayName = if (!appName.isNullOrBlank()) appName else packageName
+        if (!appName.isNullOrBlank()) {
+            knownAppNames[packageName] = appName
+        }
+        val displayName = if (!appName.isNullOrBlank()) appName else (knownAppNames[packageName] ?: packageName)
         activeAppName = displayName
 
         // 0. Pause Mode takes highest priority (unless learning apps are allowed and package is a learning app)
@@ -399,6 +468,13 @@ class AppLimitsManager(
         // 1. Blacklist check
         if (rules.blacklistedPackages.contains(packageName)) {
             activeCategoryId = null
+            resolveTelemetryManager()?.recordBlockedAttempt(
+                date = lastEvaluationDate,
+                reason = BLOCKED_REASON_BLACKLIST,
+                packageName = packageName,
+                appName = displayName,
+                nowMs = nowMillis
+            )
             val message = appContext?.getString(R.string.app_blocked_toast, displayName)
                 ?: AppInterceptionResult.formatBlacklistMessage(displayName)
             return AppInterceptionResult.BlockedBlacklist(
@@ -414,6 +490,16 @@ class AppLimitsManager(
             // Check allowed daily time window before per-app cap and category quota
             if (!isCategoryWithinAllowedTimeWindow(matchingCategory)) {
                 activeCategoryId = null
+                resolveTelemetryManager()?.recordBlockedAttempt(
+                    date = lastEvaluationDate,
+                    reason = BLOCKED_REASON_OUTSIDE_WINDOW,
+                    packageName = packageName,
+                    appName = displayName,
+                    categoryId = matchingCategory.id,
+                    categoryName = matchingCategory.name,
+                    limitMinutes = getBaseDailyLimitMinutes(matchingCategory),
+                    nowMs = nowMillis
+                )
                 return buildOutsideTimeWindowBlock(matchingCategory)
             }
 
@@ -423,6 +509,16 @@ class AppLimitsManager(
                 val appUsedSeconds = packageUsageTodaySeconds[packageName] ?: 0L
                 if (appUsedSeconds >= appCapMin * 60L) {
                     activeCategoryId = null
+                    resolveTelemetryManager()?.recordBlockedAttempt(
+                        date = lastEvaluationDate,
+                        reason = BLOCKED_REASON_APP_CAP,
+                        packageName = packageName,
+                        appName = displayName,
+                        categoryId = matchingCategory.id,
+                        categoryName = matchingCategory.name,
+                        limitMinutes = appCapMin,
+                        nowMs = nowMillis
+                    )
                     val message = appContext?.getString(R.string.app_limit_toast, displayName, appCapMin)
                         ?: AppInterceptionResult.formatAppLimitMessage(displayName, appCapMin)
                     return AppInterceptionResult.BlockedAppLimit(
@@ -441,6 +537,16 @@ class AppLimitsManager(
 
             if (usedSeconds >= totalAllowedSeconds) {
                 activeCategoryId = null
+                resolveTelemetryManager()?.recordBlockedAttempt(
+                    date = lastEvaluationDate,
+                    reason = BLOCKED_REASON_CATEGORY_CAP,
+                    packageName = packageName,
+                    appName = displayName,
+                    categoryId = matchingCategory.id,
+                    categoryName = matchingCategory.name,
+                    limitMinutes = getBaseDailyLimitMinutes(matchingCategory),
+                    nowMs = nowMillis
+                )
                 val message = appContext?.getString(R.string.category_limit_toast, matchingCategory.name)
                     ?: AppInterceptionResult.formatCategoryLimitMessage(matchingCategory.name)
                 return AppInterceptionResult.BlockedCategoryLimit(
@@ -490,6 +596,17 @@ class AppLimitsManager(
         // Check allowed time window before consuming any usage seconds
         if (!isCategoryWithinAllowedTimeWindow(cat)) {
             activeCategoryId = null
+            val displayName = knownAppNames[pkg] ?: activeAppName?.takeIf { it.isNotBlank() } ?: pkg
+            resolveTelemetryManager()?.recordBlockedAttempt(
+                date = lastEvaluationDate,
+                reason = BLOCKED_REASON_OUTSIDE_WINDOW,
+                packageName = pkg,
+                appName = displayName,
+                categoryId = cat.id,
+                categoryName = cat.name,
+                limitMinutes = getBaseDailyLimitMinutes(cat),
+                nowMs = nowMillis
+            )
             return buildOutsideTimeWindowBlock(cat)
         }
 
@@ -499,10 +616,37 @@ class AppLimitsManager(
         val currentPkgSeconds = (packageUsageTodaySeconds[pkg] ?: 0L) + 1L
         packageUsageTodaySeconds[pkg] = currentPkgSeconds
 
+        resolveTelemetryManager()?.recordTimeOfDayTick(
+            date = lastEvaluationDate,
+            minutesOfDay = currentMinutesOfDayProvider(),
+            seconds = 1L
+        )
+        ticksSinceLastTelemetryArchive++
+        if (ticksSinceLastTelemetryArchive >= TELEMETRY_ARCHIVE_TICK_INTERVAL) {
+            ticksSinceLastTelemetryArchive = 0
+            archiveSnapshotForDate(
+                date = lastEvaluationDate,
+                catUsage = categoryUsageTodaySeconds.toMap(),
+                pkgUsage = packageUsageTodaySeconds.toMap(),
+                bonus = bonusMinutes.toMap(),
+                globalDelta = globalTimeBankDeltaMinutes
+            )
+        }
+
         val appCapMin = cat.perAppLimitsMinutes[pkg]
         if (appCapMin != null && appCapMin > 0 && currentPkgSeconds >= appCapMin * 60L) {
             activeCategoryId = null
-            val displayName = activeAppName?.takeIf { it.isNotBlank() } ?: pkg
+            val displayName = knownAppNames[pkg] ?: activeAppName?.takeIf { it.isNotBlank() } ?: pkg
+            resolveTelemetryManager()?.recordBlockedAttempt(
+                date = lastEvaluationDate,
+                reason = BLOCKED_REASON_APP_CAP,
+                packageName = pkg,
+                appName = displayName,
+                categoryId = cat.id,
+                categoryName = cat.name,
+                limitMinutes = appCapMin,
+                nowMs = nowMillis
+            )
             val message = appContext?.getString(R.string.app_limit_toast, displayName, appCapMin)
                 ?: AppInterceptionResult.formatAppLimitMessage(displayName, appCapMin)
             return AppInterceptionResult.BlockedAppLimit(
@@ -519,6 +663,17 @@ class AppLimitsManager(
 
         if (currentCatSeconds >= totalAllowedSeconds) {
             activeCategoryId = null
+            val displayName = knownAppNames[pkg] ?: activeAppName?.takeIf { it.isNotBlank() } ?: pkg
+            resolveTelemetryManager()?.recordBlockedAttempt(
+                date = lastEvaluationDate,
+                reason = BLOCKED_REASON_CATEGORY_CAP,
+                packageName = pkg,
+                appName = displayName,
+                categoryId = cat.id,
+                categoryName = cat.name,
+                limitMinutes = getBaseDailyLimitMinutes(cat),
+                nowMs = nowMillis
+            )
             val message = appContext?.getString(R.string.category_limit_toast, cat.name)
                 ?: AppInterceptionResult.formatCategoryLimitMessage(cat.name)
             return AppInterceptionResult.BlockedCategoryLimit(
@@ -621,11 +776,40 @@ class AppLimitsManager(
             }
             globalTimeBankDeltaMinutes = prefs.getInt(KEY_GLOBAL_TIME_BANK_DELTA, 0)
         } else {
+            if (!savedDate.isNullOrBlank()) {
+                val savedCatUsage = mutableMapOf<String, Long>()
+                readLongMapFromJsonString(prefs.getString(KEY_CATEGORY_USAGE, null), savedCatUsage)
+                val savedPkgUsage = mutableMapOf<String, Long>()
+                readLongMapFromJsonString(prefs.getString(KEY_PACKAGE_USAGE, null), savedPkgUsage)
+                val savedBonus = mutableMapOf<String, Int>()
+                val bonusStr = prefs.getString(KEY_BONUS_MINUTES, null)
+                if (!bonusStr.isNullOrBlank()) {
+                    try {
+                        val obj = JSONObject(bonusStr)
+                        val keys = obj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            savedBonus[k] = obj.optInt(k, 0)
+                        }
+                    } catch (ignored: Exception) {}
+                }
+                val savedGlobalDelta = prefs.getInt(KEY_GLOBAL_TIME_BANK_DELTA, 0)
+                archiveSnapshotForDate(
+                    date = savedDate,
+                    catUsage = savedCatUsage,
+                    pkgUsage = savedPkgUsage,
+                    bonus = savedBonus,
+                    globalDelta = savedGlobalDelta,
+                    onlyIfHasData = true
+                )
+            }
             lastEvaluationDate = today
             categoryUsageTodaySeconds.clear()
             packageUsageTodaySeconds.clear()
             bonusMinutes.clear()
+            knownAppNames.clear()
             globalTimeBankDeltaMinutes = 0
+            ticksSinceLastTelemetryArchive = 0
             saveToPreferences(prefs)
         }
     }
@@ -645,6 +829,7 @@ class AppLimitsManager(
         private const val KEY_PAUSE_STARTS_AT_MS = "key_pause_starts_at_ms"
         private const val KEY_PAUSE_ENDS_AT_MS = "key_pause_ends_at_ms"
         private const val KEY_PAUSE_ALLOW_LEARNING = "key_pause_allow_learning"
+        private const val TELEMETRY_ARCHIVE_TICK_INTERVAL = 60
         private val LEARNING_NAME_KEYWORDS = listOf(
             "learn",
             "lernen",

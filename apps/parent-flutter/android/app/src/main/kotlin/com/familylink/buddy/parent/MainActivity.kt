@@ -30,6 +30,7 @@ class MainActivity: FlutterActivity() {
     private var audioHelper: WalkieTalkieAudioHelper? = null
     private var chatNotificationHelper: ChatNotificationHelper? = null
     private var backupStorageHelper: BackupStorageHelper? = null
+    private var widgetHelper: TabletGlanceWidgetHelper? = null
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -46,6 +47,13 @@ class MainActivity: FlutterActivity() {
             BackupStorageHelper.CHANNEL_NAME
         ).setMethodCallHandler { call, result ->
             backupStorageHelper?.handleMethodCall(call, result)
+        }
+        widgetHelper = TabletGlanceWidgetHelper(this)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            TabletGlanceWidgetHelper.CHANNEL_NAME
+        ).setMethodCallHandler { call, result ->
+            widgetHelper?.handleMethodCall(call, result)
         }
         val notificationChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -214,6 +222,8 @@ class MainActivity: FlutterActivity() {
         chatNotificationHelper = null
         backupStorageHelper?.destroy()
         backupStorageHelper = null
+        widgetHelper?.destroy()
+        widgetHelper = null
         super.onDestroy()
     }
 

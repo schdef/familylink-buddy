@@ -17,6 +17,7 @@ import 'alarm_clock/alarm_clock_repository.dart';
 import 'backup/settings_backup_service.dart';
 import 'health/protection_health_repository.dart';
 import 'pause_mode/pause_mode_repository.dart';
+import 'usage_summary/usage_telemetry_repository.dart';
 import 'l10n/app_strings.dart';
 
 const SystemUiOverlayStyle _systemUiOverlayStyle = SystemUiOverlayStyle(
@@ -44,6 +45,7 @@ void main() async {
         ChangeNotifierProvider(create: (_) => SettingsBackupService()),
         ChangeNotifierProvider(create: (_) => ProtectionHealthRepository()),
         ChangeNotifierProvider(create: (_) => PauseModeRepository()),
+        ChangeNotifierProvider(create: (_) => UsageTelemetryRepository()),
       ],
       child: const FamilyLinkBuddyParentApp(),
     ),

@@ -8,6 +8,7 @@ import '../pairing/device_rediscovery_coordinator.dart';
 import '../pairing/lan_discovery_service.dart';
 import '../pairing/pairing_repository.dart';
 import '../pause_mode/pause_mode_model.dart';
+import '../widget/parent_widget_service.dart';
 
 class VolumeState {
   final int mediaVolume;
@@ -45,6 +46,8 @@ class VolumeState {
   final int pauseEndsAtMillis;
   final int pauseRemainingSeconds;
   final bool pauseAllowLearning;
+  final int? batteryLevel;
+  final bool isCharging;
   final DateTime? timestamp;
 
   const VolumeState({
@@ -83,6 +86,8 @@ class VolumeState {
     this.pauseEndsAtMillis = 0,
     this.pauseRemainingSeconds = 0,
     this.pauseAllowLearning = false,
+    this.batteryLevel,
+    this.isCharging = false,
     this.timestamp,
   });
 
@@ -109,7 +114,25 @@ class VolumeState {
   static int? _parseNullableInt(dynamic value) {
     if (value == null) return null;
     if (value is num) return value.toInt();
-    return int.tryParse(value.toString());
+    final str = value.toString().trim();
+    if (str.isEmpty) return null;
+    return int.tryParse(str) ?? double.tryParse(str)?.round();
+  }
+
+  static int? parseBatteryLevel(dynamic value) {
+    final parsed = _parseNullableInt(value);
+    if (parsed == null || parsed < 0) return null;
+    return parsed > 100 ? 100 : parsed;
+  }
+
+  static bool parseBool(dynamic value) {
+    if (value is bool) return value;
+    if (value is num) return value != 0;
+    if (value is String) {
+      final lower = value.trim().toLowerCase();
+      return lower == 'true' || lower == '1';
+    }
+    return false;
   }
 
   static List<int> _parseIntList(dynamic value) {
@@ -158,6 +181,8 @@ class VolumeState {
       pauseEndsAtMillis: pauseParsed.endsAtMillis,
       pauseRemainingSeconds: pauseParsed.remainingSeconds,
       pauseAllowLearning: pauseParsed.allowLearningApps,
+      batteryLevel: parseBatteryLevel(json['batteryLevel']),
+      isCharging: parseBool(json['isCharging']),
       timestamp: json['timestamp'] != null
           ? DateTime.fromMillisecondsSinceEpoch(_parseInt(json['timestamp']))
           : null,
@@ -200,6 +225,8 @@ class VolumeState {
     int? pauseEndsAtMillis,
     int? pauseRemainingSeconds,
     bool? pauseAllowLearning,
+    int? batteryLevel,
+    bool? isCharging,
     DateTime? timestamp,
   }) {
     return VolumeState(
@@ -246,6 +273,8 @@ class VolumeState {
       pauseRemainingSeconds:
           pauseRemainingSeconds ?? this.pauseRemainingSeconds,
       pauseAllowLearning: pauseAllowLearning ?? this.pauseAllowLearning,
+      batteryLevel: batteryLevel ?? this.batteryLevel,
+      isCharging: isCharging ?? this.isCharging,
       timestamp: timestamp ?? this.timestamp,
     );
   }
@@ -290,7 +319,9 @@ class VolumeState {
         other.pausePreset == pausePreset &&
         other.pauseEndsAtMillis == pauseEndsAtMillis &&
         other.pauseRemainingSeconds == pauseRemainingSeconds &&
-        other.pauseAllowLearning == pauseAllowLearning;
+        other.pauseAllowLearning == pauseAllowLearning &&
+        other.batteryLevel == batteryLevel &&
+        other.isCharging == isCharging;
   }
 
   @override
@@ -330,6 +361,8 @@ class VolumeState {
         pauseEndsAtMillis,
         pauseRemainingSeconds,
         pauseAllowLearning,
+        batteryLevel,
+        isCharging,
       ]);
 }
 
@@ -342,6 +375,7 @@ class VolumeRepository extends ChangeNotifier {
   bool _isConnected = false;
   DateTime? _lastSeen;
   String? _localIpAddress;
+  int _port = 8085;
   Timer? _pollingTimer;
   Duration _currentPollingInterval = defaultPollingInterval;
   String? _activeChildToken;
@@ -370,6 +404,8 @@ class VolumeRepository extends ChangeNotifier {
   String? get localIpAddress => _localIpAddress;
   Duration get currentPollingInterval => _currentPollingInterval;
   bool get isRediscovering => _isRediscovering;
+  int? get batteryLevel => _volumeState.batteryLevel;
+  bool get isCharging => _volumeState.isCharging;
   int get unreadChatCount => _volumeState.unreadChatCount;
   String? get latestChildChatId => _volumeState.latestChildChatId;
   String? get latestChildChatType => _volumeState.latestChildChatType;
@@ -403,6 +439,7 @@ class VolumeRepository extends ChangeNotifier {
           (_activeChildToken != null && _activeChildToken == devId);
       if (matchesDevice && newIp.isNotEmpty && _localIpAddress != newIp) {
         _localIpAddress = newIp;
+        if (port > 0) _port = port;
         notifyListeners();
       }
     };
@@ -604,7 +641,7 @@ class VolumeRepository extends ChangeNotifier {
   Future<void> requestVolumeReport(String childFcmToken) async {
     final host = _resolveHost(childFcmToken);
     try {
-      final url = Uri.parse('http://$host:8085/volume_report');
+      final url = Uri.parse('http://$host:$_port/volume_report');
       final client = _httpClient;
       final response = client != null
           ? await client.get(url, headers: {'X-Buddy-Token': childFcmToken}).timeout(const Duration(seconds: 3))
@@ -617,6 +654,30 @@ class VolumeRepository extends ChangeNotifier {
         _lastSeen = DateTime.now();
         _updatePollingInterval(_volumeState.isMusicActive);
         notifyListeners();
+        final resolvedDeviceId = (_deviceId != null && _deviceId!.isNotEmpty)
+            ? _deviceId!
+            : childFcmToken;
+        final isBedtime = VolumeState.parseBool(
+          data['isBedtimeBlocked'] ?? data['isBedtime'] ?? data['bedtimeActive'],
+        );
+        unawaited(
+          ParentWidgetService.instance.syncStatus(
+            deviceId: resolvedDeviceId,
+            deviceName: (_deviceName != null && _deviceName!.isNotEmpty)
+                ? _deviceName!
+                : AppStrings.current.defaultChildDeviceName,
+            ip: host,
+            port: _port,
+            token: childFcmToken,
+            isOnline: true,
+            isBedtime: isBedtime,
+            batteryLevel: _volumeState.batteryLevel,
+            isCharging: _volumeState.isCharging,
+            isMusicActive: _volumeState.isMusicActive,
+            mediaTitle: _volumeState.mediaTitle,
+            updatedAtMillis: _lastSeen!.millisecondsSinceEpoch,
+          ),
+        );
         if (_volumeState.unreadChatCount > 0 &&
             _volumeState.latestChildChatId != null &&
             _volumeState.latestChildChatId!.isNotEmpty) {

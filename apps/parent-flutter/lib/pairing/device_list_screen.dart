@@ -11,6 +11,7 @@ import '../health/protection_health_screen.dart';
 import '../pause_mode/pause_mode_model.dart';
 import '../pause_mode/pause_mode_repository.dart';
 import '../pause_mode/pause_mode_sheet.dart';
+import '../volume/battery_badge.dart';
 import '../volume/volume_control_screen.dart';
 import '../time_bank/time_bank_screen.dart';
 import '../comms/chat_notification_service.dart';
@@ -48,6 +49,8 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
   final Map<String, int> _deviceHealthIssueCounts = {};
   final Map<String, int> _deviceHealthCriticalCounts = {};
   final Map<String, PauseModeState> _devicePauseStates = {};
+  final Map<String, int?> _deviceBatteryLevels = {};
+  final Map<String, bool> _deviceChargingStates = {};
   PauseModeRepository? _fallbackPauseRepo;
   bool _isPauseActionRunning = false;
   StreamSubscription<String>? _openChatSub;
@@ -318,6 +321,8 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
               final health = _repository.getCachedHealthSummary(ip, device.port);
               final pauseSummary =
                   _repository.getCachedPauseSummary(ip, device.port);
+              final batteryInfo =
+                  _repository.getCachedBatteryInfo(ip, device.port);
               final cachedStatus = _repository.getCachedStatus(ip, device.port);
               if (cachedStatus != null) {
                 _resolvePauseRepo(context, listen: false)
@@ -331,6 +336,8 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                 _deviceHealthIssueCounts[device.id] = health.issueCount;
                 _deviceHealthCriticalCounts[device.id] = health.criticalCount;
                 _devicePauseStates[device.id] = pauseSummary;
+                _deviceBatteryLevels[device.id] = batteryInfo.batteryLevel;
+                _deviceChargingStates[device.id] = batteryInfo.isCharging;
               });
             } else if (_shouldAutoRediscover) {
               _triggerRediscovery(device);
@@ -397,6 +404,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
       final unread = _repository.getCachedUnreadChatCount(newIp, device.port);
       final health = _repository.getCachedHealthSummary(newIp, device.port);
       final pauseSummary = _repository.getCachedPauseSummary(newIp, device.port);
+      final batteryInfo = _repository.getCachedBatteryInfo(newIp, device.port);
       final cachedStatus = _repository.getCachedStatus(newIp, device.port);
       if (cachedStatus != null) {
         _resolvePauseRepo(context, listen: false)
@@ -415,6 +423,8 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
         _deviceHealthIssueCounts[device.id] = health.issueCount;
         _deviceHealthCriticalCounts[device.id] = health.criticalCount;
         _devicePauseStates[device.id] = pauseSummary;
+        _deviceBatteryLevels[device.id] = batteryInfo.batteryLevel;
+        _deviceChargingStates[device.id] = batteryInfo.isCharging;
       });
       if (force) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1363,6 +1373,15 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
             overflow: TextOverflow.ellipsis,
           ),
         ),
+        if (isOnline == true && _deviceBatteryLevels[device.id] != null) ...[
+          const SizedBox(width: 8),
+          BatteryBadge(
+            key: ValueKey('device_battery_badge_${device.id}'),
+            batteryLevel: _deviceBatteryLevels[device.id],
+            isCharging: _deviceChargingStates[device.id] ?? false,
+            compact: true,
+          ),
+        ],
       ],
     );
   }

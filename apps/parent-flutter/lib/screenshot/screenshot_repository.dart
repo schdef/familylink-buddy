@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import '../l10n/app_strings.dart';
 import '../pairing/device_rediscovery_coordinator.dart';
 import '../pairing/pairing_repository.dart';
+import '../widget/parent_widget_service.dart';
 import 'screenshot_model.dart';
 
 class ScreenshotRepository extends ChangeNotifier {
@@ -290,6 +291,20 @@ class ScreenshotRepository extends ChangeNotifier {
         if (!_history.any((h) => h.id == item.id)) {
           _history.insert(0, item);
           notifyListeners();
+        }
+
+        if (base64Image.isNotEmpty) {
+          final resolvedId = (_deviceId != null && _deviceId!.isNotEmpty)
+              ? _deviceId!
+              : childFcmToken;
+          unawaited(
+            ParentWidgetService.instance.syncScreenshot(
+              deviceId: resolvedId,
+              deviceName: item.deviceModel ?? AppStrings.current.defaultChildDeviceName,
+              imageBase64: base64Image,
+              capturedAtMillis: item.timestamp.millisecondsSinceEpoch,
+            ),
+          );
         }
 
         return item;

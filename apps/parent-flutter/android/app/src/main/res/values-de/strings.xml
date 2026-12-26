@@ -10,4 +10,17 @@
     <string name="bg_monitor_channel_desc">Empfängt Familienchat-Nachrichten im Heim-WLAN</string>
     <string name="bg_monitor_notif_title">FamilyLink Buddy aktiv</string>
     <string name="bg_monitor_notif_text">Empfängt Familien-Chat im Heim-WLAN</string>
+    <string name="widget_glance_name">Tablet-Überblick</string>
+    <string name="widget_glance_description">Zeigt Akku, Status, Audio und den letzten Screenshot des gekoppelten Kindergeräts.</string>
+    <string name="widget_glance_not_paired">Nicht gekoppelt</string>
+    <string name="widget_glance_online">Online</string>
+    <string name="widget_glance_offline">Offline</string>
+    <string name="widget_glance_bedtime">Schlafenszeit</string>
+    <string name="widget_glance_battery_unknown" formatted="false">--%</string>
+    <string name="widget_glance_battery_charging">⚡ %1$d%%</string>
+    <string name="widget_glance_audio_playing">Audio läuft</string>
+    <string name="widget_glance_no_screenshot">Kein Screenshot</string>
+    <string name="widget_glance_refresh">Aktualisieren</string>
+    <string name="widget_glance_capture">Screenshot</string>
+    <string name="widget_glance_updated_at">· %1$s</string>
 </resources>

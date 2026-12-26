@@ -34,6 +34,8 @@ import com.familylink.buddy.child.data.AlarmClockConfig
 import com.familylink.buddy.child.data.AppLimitsManager
 import com.familylink.buddy.child.data.AppRules
 import com.familylink.buddy.child.data.AudioPlaybackManager
+import com.familylink.buddy.child.data.BatteryStatus
+import com.familylink.buddy.child.data.BatteryStatusHelper
 import com.familylink.buddy.child.data.BedtimeEnforcementStore
 import com.familylink.buddy.child.data.BedtimeSchedule
 import com.familylink.buddy.child.data.BedtimeWifiPolicy
@@ -54,6 +56,7 @@ import com.familylink.buddy.child.data.SilentCameraManager
 import com.familylink.buddy.child.data.TimeBankHelper
 import com.familylink.buddy.child.data.TimeBankState
 import com.familylink.buddy.child.data.UpdateManager
+import com.familylink.buddy.child.data.UsageTelemetryManager
 import com.familylink.buddy.child.data.VolumeState
 import com.familylink.buddy.child.data.WalkieTalkieAudioManager
 import com.familylink.buddy.child.data.WifiAction
@@ -1373,6 +1376,12 @@ class LocalHttpServer(
             raw?.toIntOrNull()?.coerceIn(1, 30) ?: 5
 
         /**
+         * Clamps `/usage_telemetry?days=...` into `1..30` with default `30`.
+         */
+        fun clampUsageTelemetryDays(raw: String?): Int =
+            raw?.toIntOrNull()?.coerceIn(1, 30) ?: 30
+
+        /**
          * Clamps log query limits into `1..[maxVal]` with [defaultVal] fallback.
          */
         fun clampLogsLimit(raw: String?, defaultVal: Int = 100, maxVal: Int = 500): Int =
@@ -1623,6 +1632,7 @@ class LocalHttpServer(
                 AudioPlaybackManager.refreshMediaInfo(context)
                 val state = readCurrentVolumeState()
                 val isMusicActive = AudioPlaybackManager.isMusicActive(context)
+                val schedule = repository.getBedtimeScheduleSync()
                 val responseJson = JSONObject().apply {
                     put("type", "VOLUME_REPORT")
                     put("mediaVolume", state.mediaVolume)
@@ -1638,7 +1648,15 @@ class LocalHttpServer(
                         put("mediaArtist", AudioPlaybackManager.currentMediaArtist ?: "")
                         put("mediaPackage", AudioPlaybackManager.currentMediaPackage ?: "")
                     }
+                    put("bedtimeEnabled", schedule.isEnabled)
+                    put("isBedtimeBlocked", schedule.isCurrentlyBlocked)
                     put("timestamp", System.currentTimeMillis())
+                    try {
+                        BatteryStatusHelper.read(context).appendTo(this)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed collecting battery status for /volume_report", e)
+                        BatteryStatus().appendTo(this)
+                    }
                     appendChatSummaryToStatusJson(this, CommunicationDatabaseHelper.getInstance(context))
                     val healthReport = try {
                         ProtectionHealthChecker.collect(context, repository)
@@ -1707,6 +1725,8 @@ class LocalHttpServer(
             } else if (path == "/app_history") {
                 val days = clampAppHistoryDays(queryParams["days"])
                 handleGetAppHistory(writer, days)
+            } else if (path == "/usage_telemetry" && method.equals("GET", ignoreCase = true)) {
+                handleGetUsageTelemetry(writer, queryParams)
             } else if (path == "/add_bonus_minutes") {
                 val bodyString = readBodyString(rawInput, contentLength)
                 val bodyJson = try {
@@ -2760,6 +2780,24 @@ class LocalHttpServer(
         }
     }
 
+    private fun handleGetUsageTelemetry(writer: PrintWriter, queryParams: Map<String, String>) {
+        try {
+            val days = clampUsageTelemetryDays(queryParams["days"])
+            val responseJson = UsageTelemetryManager.getInstance(context).buildTelemetryResponseJson(
+                daysRequested = days,
+                liveManager = AppLimitsManager.getInstance(context)
+            )
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error handling GET /usage_telemetry", e)
+            val errJson = JSONObject().apply {
+                put("status", "error")
+                put("message", e.message ?: "Failed to load usage telemetry")
+            }
+            sendHttpResponse(writer, 500, "Internal Server Error", errJson.toString())
+        }
+    }
+
     private fun handleStatus(writer: PrintWriter) {
         AudioPlaybackManager.refreshMediaInfo(context)
         val deviceId = repository.getDeviceIdSync()
@@ -2787,6 +2825,12 @@ class LocalHttpServer(
             put("alarmRinging", KidAlarmService.isCurrentlyRinging)
             put("accessibilityConnected", WifiAccessibilityHelperService.instance != null)
             put("accessibilityConfigured", SetupGuideHelper.isAccessibilityServiceConfiguredInSettings(context))
+            try {
+                BatteryStatusHelper.read(context).appendTo(this)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed collecting battery status for /status", e)
+                BatteryStatus().appendTo(this)
+            }
             appendChatSummaryToStatusJson(this, CommunicationDatabaseHelper.getInstance(context))
             try {
                 ProtectionHealthChecker.collect(context, repository).appendSummaryTo(this)

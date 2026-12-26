@@ -11,11 +11,13 @@ import '../l10n/app_strings.dart';
 class AppLimitsScreen extends StatefulWidget {
   final PairedDevice device;
   final String? localIpAddress;
+  final int initialTabIndex;
 
   const AppLimitsScreen({
     super.key,
     required this.device,
     this.localIpAddress,
+    this.initialTabIndex = 0,
   });
 
   @override
@@ -34,7 +36,11 @@ class _AppLimitsScreenState extends State<AppLimitsScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(
+      length: 3,
+      vsync: this,
+      initialIndex: widget.initialTabIndex.clamp(0, 2),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         final effectiveIp = _resolveEffectiveIp(context);

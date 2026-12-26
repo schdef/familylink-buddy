@@ -1331,7 +1331,7 @@ void main() {
           warningIssuesCount: 1,
           totalIssuesCount: 1,
           androidSdkInt: 34,
-          appVersion: '1.2.8',
+          appVersion: '1.2.9',
           checks: const ProtectionHealthChecks(
             accessibilityConnected: true,
             accessibilityConfigured: true,
