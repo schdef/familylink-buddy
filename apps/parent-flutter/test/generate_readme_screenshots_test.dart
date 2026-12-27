@@ -41,6 +41,7 @@ import 'package:parent_app/screenshot/screenshot_repository.dart';
 import 'package:parent_app/screenshot/screenshot_screen.dart';
 import 'package:parent_app/time_bank/time_bank_repository.dart';
 import 'package:parent_app/time_bank/time_bank_screen.dart';
+import 'package:parent_app/updater/updater_service.dart';
 import 'package:parent_app/volume/volume_control_screen.dart';
 import 'package:parent_app/volume/volume_repository.dart';
 
@@ -1331,7 +1332,7 @@ void main() {
           warningIssuesCount: 1,
           totalIssuesCount: 1,
           androidSdkInt: 34,
-          appVersion: '1.2.10',
+          appVersion: UpdaterService.currentVersion,
           checks: const ProtectionHealthChecks(
             accessibilityConnected: true,
             accessibilityConfigured: true,
