@@ -59,7 +59,7 @@
         android:paddingBottom="3dp"
         android:text="@string/widget_config_selected_badge"
         android:textColor="@color/widget_glance_accent"
-        android:textSize="11sp"
+        android:textSize="12sp"
         android:textStyle="bold"
         android:visibility="gone" />
 </LinearLayout>

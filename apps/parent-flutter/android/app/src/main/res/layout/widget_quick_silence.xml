@@ -11,8 +11,8 @@
 
     <ImageView
         android:id="@+id/quick_silence_status_dot"
-        android:layout_width="7dp"
-        android:layout_height="7dp"
+        android:layout_width="8dp"
+        android:layout_height="8dp"
         android:layout_gravity="top|end"
         android:layout_margin="3dp"
         android:importantForAccessibility="no"
@@ -26,13 +26,13 @@
         android:padding="2dp">
 
         <FrameLayout
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:background="@drawable/widget_glance_btn_stop_bg">
 
             <ImageView
-                android:layout_width="26dp"
-                android:layout_height="26dp"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
                 android:layout_gravity="center"
                 android:importantForAccessibility="no"
                 android:src="@drawable/ic_widget_stop_audio" />
@@ -42,14 +42,14 @@
             android:id="@+id/quick_silence_label"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="3dp"
             android:ellipsize="end"
             android:gravity="center"
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text="@string/widget_quick_silence_tap_label"
             android:textColor="@color/widget_glance_text_primary"
-            android:textSize="10sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>
 </FrameLayout>
