@@ -5,7 +5,7 @@
 > Pause tablets for dinner or homework, stop bedtime Spotify/YouTube playback in 1 tap, manage shared daily screen-time pools, run Time Coin chores, wake kids with a reliable alarm clock, and exchange local Family Chat messages & voice notes — **completely offline on your home Wi-Fi**, with no cloud accounts, Firebase, subscriptions, or external servers.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/Version-v1.2.12-informational.svg)](https://github.com/schdef/familylink-buddy/releases)
+[![Version](https://img.shields.io/badge/Version-v1.2.13-informational.svg)](https://github.com/schdef/familylink-buddy/releases)
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen.svg)]()
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Flutter%20%7C%20Web%20PWA-blue.svg)]()
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local--First-green.svg)]()
@@ -105,8 +105,11 @@ Most third-party parental control apps upload family data, screenshots, and acti
 
 ## 🆕 What's New in 1.2.x (vs. v1.1)
 
-Compared to **v1.1**, the **1.2.x** release series introduces the following features and improvements (latest: **v1.2.12**):
+Compared to **v1.1**, the **1.2.x** release series introduces the following features and improvements (latest: **v1.2.13**):
 
+* **Per-Category Scrollable Child Widget & Screenshot Sleep-Mode Fix (`v1.2.13`):**
+  * **Per-Category Child Widget & Scrollable App Overview** (`#25`): `FamilyBuddyWidget` now displays dedicated per-category cards with independent remaining/limit time and progress bars (e.g., Games `30 min` vs. Learning `60 min` instead of only a combined `90 min` sum), clamps each app's remaining time strictly to its own category pool (and optional per-app cap), replaces the static 3-app list with a scrollable Jetpack Glance `LazyColumn` showing all apps per category, and adds a **Most Used & Recent** highlights card backed by persistent recency tracking.
+  * **Screenshot Sleep-Mode False-Positive Fix** (`#26`): Removed the eager pre-flight screenshot abort introduced in `v1.2.11` so `AccessibilityService.takeScreenshot()` is always attempted on active tablets (preventing false `"screen is off or asleep"` rejections on `STATE_ON_SUSPEND` / `STATE_UNKNOWN` displays), classifying the display as off only on `onFailure` when both `!isInteractive` and a definitively off/dozing display state hold.
 * **WhatsApp-Style Chat Date Separators (`v1.2.12`):**
   * **Relative Day Dividers in Family Chat** (`#24`): Centered date separator pills above each local calendar day's messages in both Parent (`CommsScreen`) and Child (`CommsActivity`) apps showing **`Heute` / `Today`**, **`Gestern` / `Yesterday`**, and localized dates (`24.12.2026` / `Dec 24, 2026`) — handling month/year/leap/DST boundaries accurately and refreshing automatically on day rollover/resume while preserving bottom-anchored chat scrolling.
 * **Screenshot & Camera Diagnostics + Larger Parent Widget Buttons (`v1.2.11`):**
@@ -301,7 +304,7 @@ familylink-buddy/
 
 ## 🚀 Installation & Setup
 
-### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.12)
+### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.13)
 Download the latest signed APKs or Web PWA bundle directly from the [GitHub Releases](../../releases) page or from the local `build/` directory:
 * **Child Tablet:** `child-app-release.apk`
 * **Parent Phone:** `parent-app-release.apk`
