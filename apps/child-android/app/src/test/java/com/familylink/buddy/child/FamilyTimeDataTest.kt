@@ -212,4 +212,165 @@ class FamilyTimeDataTest {
         assertEquals(75, afterActivation.totalLimitMinutes)
         assertEquals(40, afterActivation.totalRemainingMinutes)
     }
+
+    @Test
+    fun testCategorySummaryAndExtendedAppUsageSerializationAndBackwardsCompat() {
+        val categories = listOf(
+            com.familylink.buddy.child.data.CategoryTimeSummary(
+                id = "cat-games",
+                name = "Games",
+                icon = "sports_esports",
+                usedMinutes = 12,
+                baseLimitMinutes = 30,
+                effectiveLimitMinutes = 35,
+                remainingMinutes = 23,
+                appCount = 7,
+                timeWindowEnabled = true,
+                allowedTimeWindowLabel = "15:00 – 19:00",
+                isOutsideTimeWindow = false
+            ),
+            com.familylink.buddy.child.data.CategoryTimeSummary(
+                id = "cat-learning",
+                name = "Learning",
+                usedMinutes = 10,
+                baseLimitMinutes = 60,
+                effectiveLimitMinutes = 60,
+                remainingMinutes = 50,
+                appCount = 3
+            )
+        )
+        val serializedCats = FamilyTimeRepository.serializeCategorySummaries(categories)
+        val restoredCats = FamilyTimeRepository.deserializeCategorySummaries(serializedCats)
+        assertEquals(categories, restoredCats)
+        assertTrue(FamilyTimeRepository.deserializeCategorySummaries("").isEmpty())
+        assertTrue(FamilyTimeRepository.deserializeCategorySummaries("[]").isEmpty())
+        assertTrue(FamilyTimeRepository.deserializeCategorySummaries("{broken").isEmpty())
+
+        val usages = listOf(
+            AppUsage(
+                packageName = "com.game.one",
+                appName = "Game 1",
+                usedMinutes = 12,
+                limitMinutes = 35,
+                categoryId = "cat-games",
+                categoryName = "Games",
+                categoryRemainingMinutes = 23,
+                hasIndividualCap = false,
+                lastUsedMillis = 1_700_000_500_000L
+            ),
+            AppUsage(
+                packageName = "com.game.capped",
+                appName = "Capped Game",
+                usedMinutes = 5,
+                limitMinutes = 15,
+                categoryId = "cat-games",
+                categoryName = "Games",
+                categoryRemainingMinutes = 23,
+                hasIndividualCap = true,
+                lastUsedMillis = 1_700_000_900_000L
+            )
+        )
+        val restoredUsages = FamilyTimeRepository.deserializeAppUsages(
+            FamilyTimeRepository.serializeAppUsages(usages)
+        )
+        assertEquals(usages, restoredUsages)
+
+        // Legacy JSON without new fields still deserializes cleanly with defaults
+        val legacyJson = """[{"pkg":"com.old","name":"Old App","used":7,"limit":30}]"""
+        val legacyRestored = FamilyTimeRepository.deserializeAppUsages(legacyJson)
+        assertEquals(1, legacyRestored.size)
+        assertEquals("", legacyRestored[0].categoryId)
+        assertEquals("", legacyRestored[0].categoryName)
+        assertEquals(-1, legacyRestored[0].categoryRemainingMinutes)
+        assertEquals(false, legacyRestored[0].hasIndividualCap)
+        assertEquals(0L, legacyRestored[0].lastUsedMillis)
+    }
+
+    @Test
+    fun testComputeSyncedFamilyTimeDataMultiCategoryAndLastUsedPersistence() {
+        var currentDay = "2026-12-27"
+        var nowMs = 1_700_000_000_000L
+        val prefs = ManagersAndServicesLogicTest.InMemorySharedPreferences()
+        val manager = AppLimitsManager(currentDateProvider = { currentDay }).apply {
+            setTimeMillisProvider { nowMs }
+        }
+        val gamePackages = (1..7).map { "com.game.g$it" }.toSet()
+        val learningPackages = (1..3).map { "com.learn.l$it" }.toSet()
+
+        val gamesCat = CategoryConfig(
+            id = "cat-games",
+            name = "Games",
+            dailyMinutes = 30,
+            packages = gamePackages,
+            perAppLimitsMinutes = mapOf("com.game.g2" to 12)
+        )
+        val learningCat = CategoryConfig(
+            id = "cat-learning",
+            name = "Learning",
+            dailyMinutes = 60,
+            packages = learningPackages
+        )
+        manager.updateRules(AppRules(categories = listOf(gamesCat, learningCat)), prefs)
+        manager.setCategoryUsageSeconds("cat-games", 20 * 60L) // 10 min left
+        manager.setCategoryUsageSeconds("cat-learning", 10 * 60L) // 50 min left
+        manager.setPackageUsageSeconds("com.game.g1", 15 * 60L)
+        manager.setPackageUsageSeconds("com.game.g2", 5 * 60L)
+        manager.setPackageUsageSeconds("com.learn.l1", 10 * 60L)
+
+        // Track last-used timestamp via onPackageChanged + onTick + SharedPreferences persistence
+        manager.onPackageChanged("com.game.g1", "Game 1")
+        nowMs += 5_000L
+        manager.onTick(isScreenInteractive = true)
+        val g1LastUsed = manager.getPackageLastUsedMillis("com.game.g1")
+        assertEquals(nowMs, g1LastUsed)
+        manager.saveToPreferences(prefs)
+
+        val synced = FamilyTimeRepository.computeSyncedFamilyTimeData(
+            appLimitsManager = manager,
+            lastUsedLookup = { pkg ->
+                when (pkg) {
+                    "com.learn.l1" -> nowMs - 2_000L
+                    else -> manager.getPackageLastUsedMillis(pkg)
+                }
+            }
+        )
+
+        assertEquals(90, synced.totalLimitMinutes)
+        assertEquals(60, synced.totalRemainingMinutes)
+        assertEquals(2, synced.categories.size)
+
+        val gamesSummary = synced.categories.first { it.id == "cat-games" }
+        assertEquals("Games", gamesSummary.name)
+        assertEquals(30, gamesSummary.effectiveLimitMinutes)
+        assertEquals(10, gamesSummary.remainingMinutes)
+        assertEquals(7, gamesSummary.appCount)
+
+        val learningSummary = synced.categories.first { it.id == "cat-learning" }
+        assertEquals("Learning", learningSummary.name)
+        assertEquals(60, learningSummary.effectiveLimitMinutes)
+        assertEquals(50, learningSummary.remainingMinutes)
+        assertEquals(3, learningSummary.appCount)
+
+        // Every game carries Games' remaining pool (10), never the 60m combined total
+        val syncedGames = synced.appUsages.filter { it.categoryId == "cat-games" }
+        assertEquals(7, syncedGames.size)
+        assertTrue(syncedGames.all { it.categoryRemainingMinutes == 10 })
+        val g1 = syncedGames.first { it.packageName == "com.game.g1" }
+        assertEquals(false, g1.hasIndividualCap)
+        assertEquals(nowMs, g1.lastUsedMillis)
+        val g2 = syncedGames.first { it.packageName == "com.game.g2" }
+        assertEquals(true, g2.hasIndividualCap)
+        assertEquals(12, g2.limitMinutes)
+
+        val l1 = synced.appUsages.first { it.packageName == "com.learn.l1" }
+        assertEquals(50, l1.categoryRemainingMinutes)
+        assertEquals(nowMs - 2_000L, l1.lastUsedMillis)
+
+        // Midnight rollover clears daily usage seconds but PRESERVES packageLastUsedMillis
+        currentDay = "2026-12-28"
+        val reloaded = AppLimitsManager(currentDateProvider = { currentDay })
+        reloaded.loadFromPreferences(prefs)
+        assertEquals(0L, reloaded.getPackageUsageSeconds("com.game.g1"))
+        assertEquals(nowMs, reloaded.getPackageLastUsedMillis("com.game.g1"))
+    }
 }

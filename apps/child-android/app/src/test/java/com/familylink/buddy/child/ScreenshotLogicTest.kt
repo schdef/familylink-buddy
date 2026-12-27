@@ -278,26 +278,51 @@ class ScreenshotLogicTest {
     }
 
     @Test
-    fun testClassifyPreScreenshotBlock() {
-        assertEquals(
-            "screen_off",
-            com.familylink.buddy.child.service.WifiAccessibilityHelperService.classifyPreScreenshotBlock(
-                screenInteractive = false,
-                displayOn = true
-            )
-        )
-        assertEquals(
-            "screen_off",
-            com.familylink.buddy.child.service.WifiAccessibilityHelperService.classifyPreScreenshotBlock(
-                screenInteractive = true,
-                displayOn = false
-            )
-        )
-        assertEquals(
-            null,
-            com.familylink.buddy.child.service.WifiAccessibilityHelperService.classifyPreScreenshotBlock(
-                screenInteractive = true,
-                displayOn = true
+    fun testDisplayStateDefinitivelyOffAndRetryLogic() {
+        val svc = com.familylink.buddy.child.service.WifiAccessibilityHelperService
+        val internal = android.accessibilityservice.AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR
+
+        // Definitively off states only
+        assertTrue(svc.isDisplayStateDefinitivelyOff(android.view.Display.STATE_OFF))
+        assertTrue(svc.isDisplayStateDefinitivelyOff(android.view.Display.STATE_DOZE))
+        assertTrue(svc.isDisplayStateDefinitivelyOff(android.view.Display.STATE_DOZE_SUSPEND))
+
+        // Active / ambiguous / unknown / null states must NOT be classified as off
+        assertFalse(svc.isDisplayStateDefinitivelyOff(android.view.Display.STATE_ON))
+        assertFalse(svc.isDisplayStateDefinitivelyOff(android.view.Display.STATE_ON_SUSPEND))
+        assertFalse(svc.isDisplayStateDefinitivelyOff(android.view.Display.STATE_VR))
+        assertFalse(svc.isDisplayStateDefinitivelyOff(android.view.Display.STATE_UNKNOWN))
+        assertFalse(svc.isDisplayStateDefinitivelyOff(null))
+
+        // isScreenDefinitivelyOff requires BOTH !screenInteractive AND definitively off displayState
+        assertTrue(svc.isScreenDefinitivelyOff(screenInteractive = false, displayState = android.view.Display.STATE_OFF))
+        assertTrue(svc.isScreenDefinitivelyOff(screenInteractive = false, displayState = android.view.Display.STATE_DOZE))
+        assertTrue(svc.isScreenDefinitivelyOff(screenInteractive = false, displayState = android.view.Display.STATE_DOZE_SUSPEND))
+
+        assertFalse(svc.isScreenDefinitivelyOff(screenInteractive = true, displayState = android.view.Display.STATE_OFF))
+        assertFalse(svc.isScreenDefinitivelyOff(screenInteractive = true, displayState = android.view.Display.STATE_ON))
+        assertFalse(svc.isScreenDefinitivelyOff(screenInteractive = true, displayState = android.view.Display.STATE_ON_SUSPEND))
+        assertFalse(svc.isScreenDefinitivelyOff(screenInteractive = true, displayState = android.view.Display.STATE_VR))
+        assertFalse(svc.isScreenDefinitivelyOff(screenInteractive = true, displayState = android.view.Display.STATE_UNKNOWN))
+        assertFalse(svc.isScreenDefinitivelyOff(screenInteractive = true, displayState = null))
+
+        assertFalse(svc.isScreenDefinitivelyOff(screenInteractive = false, displayState = android.view.Display.STATE_ON))
+        assertFalse(svc.isScreenDefinitivelyOff(screenInteractive = false, displayState = android.view.Display.STATE_ON_SUSPEND))
+        assertFalse(svc.isScreenDefinitivelyOff(screenInteractive = false, displayState = android.view.Display.STATE_VR))
+        assertFalse(svc.isScreenDefinitivelyOff(screenInteractive = false, displayState = android.view.Display.STATE_UNKNOWN))
+        assertFalse(svc.isScreenDefinitivelyOff(screenInteractive = false, displayState = null))
+
+        // Retry logic: retry once on transient internal error when not definitively off and not locked
+        assertTrue(svc.shouldRetryScreenshotError(internal, attempt = 0, screenDefinitivelyOff = false, keyguardLocked = false))
+        assertFalse(svc.shouldRetryScreenshotError(internal, attempt = 1, screenDefinitivelyOff = false, keyguardLocked = false))
+        assertFalse(svc.shouldRetryScreenshotError(internal, attempt = 0, screenDefinitivelyOff = true, keyguardLocked = false))
+        assertFalse(svc.shouldRetryScreenshotError(internal, attempt = 0, screenDefinitivelyOff = false, keyguardLocked = true))
+        assertFalse(
+            svc.shouldRetryScreenshotError(
+                android.accessibilityservice.AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW,
+                attempt = 0,
+                screenDefinitivelyOff = false,
+                keyguardLocked = false
             )
         )
     }
@@ -307,14 +332,14 @@ class ScreenshotLogicTest {
         val internal = android.accessibilityservice.AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR
         val screenOff = com.familylink.buddy.child.service.WifiAccessibilityHelperService.describeScreenshotFailure(
             errorCode = internal,
-            screenInteractive = false,
+            screenDefinitivelyOff = true,
             keyguardLocked = false
         )
         assertTrue(screenOff.contains("off or asleep"))
 
         val locked = com.familylink.buddy.child.service.WifiAccessibilityHelperService.describeScreenshotFailure(
             errorCode = internal,
-            screenInteractive = true,
+            screenDefinitivelyOff = false,
             keyguardLocked = true
         )
         assertTrue(locked.contains("locked or showing a protected view"))
@@ -322,7 +347,7 @@ class ScreenshotLogicTest {
 
         val active = com.familylink.buddy.child.service.WifiAccessibilityHelperService.describeScreenshotFailure(
             errorCode = internal,
-            screenInteractive = true,
+            screenDefinitivelyOff = false,
             keyguardLocked = false
         )
         assertTrue(active.contains("internal system error"))

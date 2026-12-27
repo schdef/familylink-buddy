@@ -410,9 +410,11 @@ class WidgetUpdateService : Service() {
 
                         val usageStats = usageStatsManager?.queryAndAggregateUsageStats(startTime, endTime)
                         currentData.appUsages.map { app ->
-                            val timeInForegroundMs = usageStats?.get(app.packageName)?.totalTimeInForeground ?: 0L
+                            val stats = usageStats?.get(app.packageName)
+                            val timeInForegroundMs = stats?.totalTimeInForeground ?: 0L
                             val usedMin = (timeInForegroundMs / (1000 * 60)).toInt()
-                            app.copy(usedMinutes = usedMin)
+                            val lastUsed = maxOf(app.lastUsedMillis, stats?.lastTimeUsed ?: 0L)
+                            app.copy(usedMinutes = usedMin, lastUsedMillis = lastUsed)
                         }
                     } catch (e: Exception) {
                         Log.e(TAG, "Error querying usage stats in ticker", e)

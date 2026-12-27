@@ -18,6 +18,14 @@
     <string name="widget_pool_breakdown">Basis %1$d Min. %2$s = %3$d Min.</string>
     <string name="widget_app_usage_cap">%1$d/%2$d Min. · %3$d Min. übrig</string>
     <string name="widget_app_pool_usage">%1$d Min. genutzt · %2$d Min. übrig</string>
+    <string name="widget_category_remaining">%1$d/%2$d Min. übrig</string>
+    <string name="widget_category_apps_count">%1$s (%2$d Apps)</string>
+    <string name="widget_category_outside_window">Pausiert (%1$s)</string>
+    <string name="widget_overview_most_used">🔥 Meistgenutzt: %1$s</string>
+    <string name="widget_overview_recent">🕒 Zuletzt: %1$s</string>
+    <string name="widget_app_not_used_today">0 Min. · %1$d Min. übrig</string>
+    <string name="widget_total_categories_hint">Gesamt: %1$d Min. (%2$d Kategorien)</string>
+    <string name="widget_category_bonus_suffix">(%1$s Bonus)</string>
     <string name="short_minute_unit">Min.</string>
 
     <!-- Widget Preview Layout Strings -->

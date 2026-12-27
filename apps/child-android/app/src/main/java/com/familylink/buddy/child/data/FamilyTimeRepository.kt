@@ -25,6 +25,7 @@ class FamilyTimeRepository(private val context: Context) {
             val usagesString = preferences[KEY_APP_USAGES] ?: ""
             val timeBankDelta = preferences[KEY_TIME_BANK_DELTA_MINUTES] ?: 0
             val baseLimit = preferences[KEY_BASE_LIMIT_MINUTES] ?: limit
+            val categoriesString = preferences[KEY_CATEGORY_SUMMARIES] ?: ""
 
             FamilyTimeData(
                 totalRemainingMinutes = remaining,
@@ -32,7 +33,8 @@ class FamilyTimeRepository(private val context: Context) {
                 lastUpdatedMillis = lastUpdated,
                 appUsages = deserializeAppUsages(usagesString),
                 timeBankDeltaMinutes = timeBankDelta,
-                baseLimitMinutes = baseLimit
+                baseLimitMinutes = baseLimit,
+                categories = deserializeCategorySummaries(categoriesString)
             )
         }
 
@@ -287,6 +289,7 @@ class FamilyTimeRepository(private val context: Context) {
             preferences[KEY_APP_USAGES] = serializeAppUsages(data.appUsages)
             preferences[KEY_TIME_BANK_DELTA_MINUTES] = data.timeBankDeltaMinutes
             preferences[KEY_BASE_LIMIT_MINUTES] = data.baseLimitMinutes
+            preferences[KEY_CATEGORY_SUMMARIES] = serializeCategorySummaries(data.categories)
         }
     }
 
@@ -313,7 +316,8 @@ class FamilyTimeRepository(private val context: Context) {
                     lastUpdatedMillis = System.currentTimeMillis(),
                     appUsages = emptyList(),
                     timeBankDeltaMinutes = 0,
-                    baseLimitMinutes = 0
+                    baseLimitMinutes = 0,
+                    categories = emptyList()
                 )
                 updateFamilyTimeData(cleared)
                 return cleared
@@ -331,10 +335,23 @@ class FamilyTimeRepository(private val context: Context) {
             return updated
         }
 
+        val recentHistoryByPkg: Map<String, Long> = try {
+            val sinceMs = System.currentTimeMillis() - 7L * 86_400_000L
+            CommunicationDatabaseHelper.getInstance(context)
+                .getAppHistorySince(sinceMs, limit = 200)
+                .groupBy { it.packageName }
+                .mapValues { (_, records) -> records.maxOfOrNull { it.timestamp } ?: 0L }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+
         val synced = computeSyncedFamilyTimeData(
             appLimitsManager = appLimitsManager,
             existingAppUsages = current.appUsages,
-            resolveLabel = { pkg, existing -> resolvePackageLabel(pkg, existing) }
+            resolveLabel = { pkg, existing -> resolvePackageLabel(pkg, existing) },
+            lastUsedLookup = { pkg ->
+                maxOf(appLimitsManager.getPackageLastUsedMillis(pkg), recentHistoryByPkg[pkg] ?: 0L)
+            }
         )
         updateFamilyTimeData(synced)
         return synced
@@ -447,6 +464,7 @@ class FamilyTimeRepository(private val context: Context) {
         private val KEY_APP_USAGES = stringPreferencesKey("app_usages")
         private val KEY_TIME_BANK_DELTA_MINUTES = intPreferencesKey("time_bank_delta_minutes")
         private val KEY_BASE_LIMIT_MINUTES = intPreferencesKey("base_limit_minutes")
+        private val KEY_CATEGORY_SUMMARIES = stringPreferencesKey("category_summaries_json")
         // Volume state
         private val KEY_VOLUME_MEDIA = intPreferencesKey("volume_media")
         private val KEY_VOLUME_RINGTONE = intPreferencesKey("volume_ringtone")
@@ -522,7 +540,8 @@ class FamilyTimeRepository(private val context: Context) {
             fallbackData: FamilyTimeData? = null,
             resolveLabel: (String, List<AppUsage>) -> String = { pkg, existing ->
                 existing.firstOrNull { it.packageName == pkg && it.appName.isNotBlank() && it.appName != pkg }?.appName ?: pkg
-            }
+            },
+            lastUsedLookup: (String) -> Long = { pkg -> appLimitsManager.getPackageLastUsedMillis(pkg) }
         ): FamilyTimeData {
             appLimitsManager.checkMidnightReset()
             val rules = appLimitsManager.getRules()
@@ -534,7 +553,8 @@ class FamilyTimeRepository(private val context: Context) {
                         lastUpdatedMillis = System.currentTimeMillis(),
                         appUsages = emptyList(),
                         timeBankDeltaMinutes = 0,
-                        baseLimitMinutes = 0
+                        baseLimitMinutes = 0,
+                        categories = emptyList()
                     )
                 }
                 return fallbackData
@@ -542,29 +562,56 @@ class FamilyTimeRepository(private val context: Context) {
 
             val baseLimit = rules.categories.sumOf { appLimitsManager.getBaseDailyLimitMinutes(it) }
             val effectiveLimit = rules.categories.sumOf { appLimitsManager.getEffectiveCategoryLimitMinutes(it) }
-            val totalRemaining = rules.categories.sumOf { cat ->
-                val catEff = appLimitsManager.getEffectiveCategoryLimitMinutes(cat)
-                val catUsedMin = (appLimitsManager.getCategoryUsageSeconds(cat.id) / 60L).toInt()
-                (catEff - catUsedMin).coerceAtLeast(0)
-            }
             val deltaMinutes = effectiveLimit - baseLimit
 
+            val categorySummaries = mutableListOf<CategoryTimeSummary>()
             val appUsages = mutableListOf<AppUsage>()
             val seenPackages = mutableSetOf<String>()
+            var totalRemaining = 0
+
             for (cat in rules.categories) {
+                val catBase = appLimitsManager.getBaseDailyLimitMinutes(cat)
                 val catEff = appLimitsManager.getEffectiveCategoryLimitMinutes(cat)
+                val catUsedMin = (appLimitsManager.getCategoryUsageSeconds(cat.id) / 60L).toInt()
+                val catRem = (catEff - catUsedMin).coerceAtLeast(0)
+                totalRemaining += catRem
+
+                categorySummaries.add(
+                    CategoryTimeSummary(
+                        id = cat.id,
+                        name = cat.name,
+                        icon = cat.icon,
+                        usedMinutes = catUsedMin,
+                        baseLimitMinutes = catBase,
+                        effectiveLimitMinutes = catEff,
+                        remainingMinutes = catRem,
+                        appCount = cat.packages.size,
+                        timeWindowEnabled = cat.timeWindowEnabled,
+                        allowedTimeWindowLabel = if (cat.timeWindowEnabled) cat.formatAllowedTimeWindow() else "",
+                        isOutsideTimeWindow = !appLimitsManager.isCategoryWithinAllowedTimeWindow(cat)
+                    )
+                )
+
                 for (pkg in cat.packages) {
                     if (!seenPackages.add(pkg)) continue
                     val usedMin = (appLimitsManager.getPackageUsageSeconds(pkg) / 60L).toInt()
                     val perAppCap = cat.perAppLimitsMinutes[pkg]
-                    val limitMin = if (perAppCap != null && perAppCap > 0) perAppCap else catEff
+                    val hasIndividualCap = perAppCap != null && perAppCap > 0
+                    val limitMin = if (hasIndividualCap) perAppCap!! else catEff
                     val label = resolveLabel(pkg, existingAppUsages)
+                    val existingLastUsed = existingAppUsages.firstOrNull { it.packageName == pkg }?.lastUsedMillis ?: 0L
+                    val lastUsed = maxOf(lastUsedLookup(pkg), existingLastUsed)
                     appUsages.add(
                         AppUsage(
                             packageName = pkg,
                             appName = label,
                             usedMinutes = usedMin,
-                            limitMinutes = limitMin
+                            limitMinutes = limitMin,
+                            categoryId = cat.id,
+                            categoryName = cat.name,
+                            categoryRemainingMinutes = catRem,
+                            hasIndividualCap = hasIndividualCap,
+                            lastUsedMillis = lastUsed
                         )
                     )
                 }
@@ -576,8 +623,56 @@ class FamilyTimeRepository(private val context: Context) {
                 lastUpdatedMillis = System.currentTimeMillis(),
                 appUsages = appUsages,
                 timeBankDeltaMinutes = deltaMinutes,
-                baseLimitMinutes = baseLimit
+                baseLimitMinutes = baseLimit,
+                categories = categorySummaries
             )
+        }
+
+        fun serializeCategorySummaries(categories: List<CategoryTimeSummary>): String {
+            val array = org.json.JSONArray()
+            categories.forEach { cat ->
+                val obj = org.json.JSONObject().apply {
+                    put("id", cat.id)
+                    put("name", cat.name)
+                    if (!cat.icon.isNullOrBlank()) put("icon", cat.icon)
+                    put("used", cat.usedMinutes)
+                    put("baseLimit", cat.baseLimitMinutes)
+                    put("effectiveLimit", cat.effectiveLimitMinutes)
+                    put("remaining", cat.remainingMinutes)
+                    put("appCount", cat.appCount)
+                    put("twEnabled", cat.timeWindowEnabled)
+                    put("twLabel", cat.allowedTimeWindowLabel)
+                    put("twOutside", cat.isOutsideTimeWindow)
+                }
+                array.put(obj)
+            }
+            return array.toString()
+        }
+
+        fun deserializeCategorySummaries(serialized: String): List<CategoryTimeSummary> {
+            if (serialized.isBlank() || serialized == "[]") return emptyList()
+            return try {
+                val array = org.json.JSONArray(serialized)
+                (0 until array.length()).map { i ->
+                    val obj = array.getJSONObject(i)
+                    val effLimit = obj.optInt("effectiveLimit", 0)
+                    CategoryTimeSummary(
+                        id = obj.optString("id", ""),
+                        name = obj.optString("name", ""),
+                        icon = obj.optString("icon", "").takeIf { it.isNotBlank() },
+                        usedMinutes = obj.optInt("used", 0),
+                        baseLimitMinutes = obj.optInt("baseLimit", effLimit),
+                        effectiveLimitMinutes = effLimit,
+                        remainingMinutes = obj.optInt("remaining", 0),
+                        appCount = obj.optInt("appCount", 0),
+                        timeWindowEnabled = obj.optBoolean("twEnabled", false),
+                        allowedTimeWindowLabel = obj.optString("twLabel", ""),
+                        isOutsideTimeWindow = obj.optBoolean("twOutside", false)
+                    )
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
         }
 
         fun serializeAppUsages(usages: List<AppUsage>): String {
@@ -588,6 +683,11 @@ class FamilyTimeRepository(private val context: Context) {
                     put("name", app.appName)
                     put("used", app.usedMinutes)
                     put("limit", app.limitMinutes)
+                    if (app.categoryId.isNotEmpty()) put("catId", app.categoryId)
+                    if (app.categoryName.isNotEmpty()) put("catName", app.categoryName)
+                    if (app.categoryRemainingMinutes >= 0) put("catRem", app.categoryRemainingMinutes)
+                    if (app.hasIndividualCap) put("indCap", true)
+                    if (app.lastUsedMillis > 0L) put("lastUsed", app.lastUsedMillis)
                 }
                 array.put(obj)
             }
@@ -608,7 +708,12 @@ class FamilyTimeRepository(private val context: Context) {
                         packageName = obj.optString("pkg", ""),
                         appName = obj.optString("name", ""),
                         usedMinutes = obj.optInt("used", 0),
-                        limitMinutes = obj.optInt("limit", 0)
+                        limitMinutes = obj.optInt("limit", 0),
+                        categoryId = obj.optString("catId", ""),
+                        categoryName = obj.optString("catName", ""),
+                        categoryRemainingMinutes = obj.optInt("catRem", -1),
+                        hasIndividualCap = obj.optBoolean("indCap", false),
+                        lastUsedMillis = obj.optLong("lastUsed", 0L)
                     )
                 }
             } catch (e: Exception) {

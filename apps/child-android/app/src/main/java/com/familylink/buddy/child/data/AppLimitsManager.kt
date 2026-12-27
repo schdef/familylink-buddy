@@ -50,6 +50,7 @@ class AppLimitsManager(
     private var rules = AppRules()
     private val categoryUsageTodaySeconds = mutableMapOf<String, Long>()
     private val packageUsageTodaySeconds = mutableMapOf<String, Long>()
+    private val packageLastUsedMillis = mutableMapOf<String, Long>()
     private val bonusMinutes = mutableMapOf<String, Int>()
     private var globalTimeBankDeltaMinutes: Int = 0
     private var pauseModeState: PauseModeState = PauseModeState.INACTIVE
@@ -137,6 +138,16 @@ class AppLimitsManager(
      */
     @Synchronized
     fun getAllPerAppUsageSeconds(): Map<String, Long> = packageUsageTodaySeconds.toMap()
+
+    @Synchronized
+    fun getPackageLastUsedMillis(packageName: String): Long = packageLastUsedMillis[packageName] ?: 0L
+
+    @Synchronized
+    fun setPackageLastUsedMillis(packageName: String, timestampMillis: Long) {
+        if (packageName.isNotBlank() && timestampMillis > 0L) {
+            packageLastUsedMillis[packageName] = timestampMillis
+        }
+    }
 
     @Synchronized
     fun getBonusMinutes(categoryId: String): Int = bonusMinutes[categoryId] ?: 0
@@ -457,6 +468,9 @@ class AppLimitsManager(
 
         // 0. Pause Mode takes highest priority (unless learning apps are allowed and package is a learning app)
         val nowMillis = currentTimeMillisProvider()
+        if (packageName.isNotBlank() && nowMillis > 0L) {
+            packageLastUsedMillis[packageName] = nowMillis
+        }
         val activePause = getPauseModeState()
         if (activePause.isCurrentlyActive(nowMillis)) {
             if (!(activePause.allowLearningApps && isPackageAllowedInLearningMode(packageName))) {
@@ -615,6 +629,9 @@ class AppLimitsManager(
 
         val currentPkgSeconds = (packageUsageTodaySeconds[pkg] ?: 0L) + 1L
         packageUsageTodaySeconds[pkg] = currentPkgSeconds
+        if (nowMillis > 0L) {
+            packageLastUsedMillis[pkg] = nowMillis
+        }
 
         resolveTelemetryManager()?.recordTimeOfDayTick(
             date = lastEvaluationDate,
@@ -693,6 +710,7 @@ class AppLimitsManager(
         editor.putString(KEY_LAST_DATE, lastEvaluationDate)
         editor.putString(KEY_CATEGORY_USAGE, longMapToJsonString(categoryUsageTodaySeconds))
         editor.putString(KEY_PACKAGE_USAGE, longMapToJsonString(packageUsageTodaySeconds))
+        editor.putString(KEY_PACKAGE_LAST_USED, longMapToJsonString(packageLastUsedMillis))
 
         val bonusJson = JSONObject()
         bonusMinutes.forEach { (k, v) -> bonusObjPut(bonusJson, k, v) }
@@ -756,6 +774,8 @@ class AppLimitsManager(
 
         val today = currentDateProvider()
         val savedDate = prefs.getString(KEY_LAST_DATE, null)
+        // Always load packageLastUsedMillis so recent-app history survives midnight rollover.
+        readLongMapFromJsonString(prefs.getString(KEY_PACKAGE_LAST_USED, null), packageLastUsedMillis)
 
         if (savedDate == today) {
             lastEvaluationDate = today
@@ -821,6 +841,7 @@ class AppLimitsManager(
         private const val KEY_LAST_DATE = "key_last_date"
         private const val KEY_CATEGORY_USAGE = "key_category_usage"
         private const val KEY_PACKAGE_USAGE = "key_package_usage"
+        private const val KEY_PACKAGE_LAST_USED = "key_package_last_used"
         private const val KEY_BONUS_MINUTES = "key_bonus_minutes"
         private const val KEY_GLOBAL_TIME_BANK_DELTA = "key_global_time_bank_delta"
         private const val KEY_PAUSE_ACTIVE = "key_pause_active"

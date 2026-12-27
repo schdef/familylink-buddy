@@ -1467,14 +1467,41 @@ class WifiAccessibilityHelperService : AccessibilityService() {
         }
 
         /**
-         * Returns `"screen_off"` when the tablet display is not interactive or off, otherwise null.
+         * Returns `true` ONLY when Android reports a display state that is definitively
+         * off or dozing (`STATE_OFF`, `STATE_DOZE`, `STATE_DOZE_SUSPEND`). Ambiguous or
+         * active states such as `STATE_ON`, `STATE_ON_SUSPEND`, `STATE_VR`, `STATE_UNKNOWN`,
+         * or `null` return `false` to prevent false-positive sleep rejections.
          */
-        fun classifyPreScreenshotBlock(
+        fun isDisplayStateDefinitivelyOff(displayState: Int?): Boolean {
+            return displayState == Display.STATE_OFF ||
+                displayState == Display.STATE_DOZE ||
+                displayState == Display.STATE_DOZE_SUSPEND
+        }
+
+        /**
+         * Returns `true` only when BOTH PowerManager reports non-interactive AND the default
+         * display reports a definitively off/dozing state.
+         */
+        fun isScreenDefinitivelyOff(
             screenInteractive: Boolean,
-            displayOn: Boolean
-        ): String? {
-            if (!screenInteractive || !displayOn) return "screen_off"
-            return null
+            displayState: Int?
+        ): Boolean {
+            return !screenInteractive && isDisplayStateDefinitivelyOff(displayState)
+        }
+
+        /**
+         * Determines whether a failed `takeScreenshot` call should be retried once after a short delay.
+         */
+        fun shouldRetryScreenshotError(
+            errorCode: Int,
+            attempt: Int,
+            screenDefinitivelyOff: Boolean,
+            keyguardLocked: Boolean
+        ): Boolean {
+            return errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR &&
+                attempt == 0 &&
+                !screenDefinitivelyOff &&
+                !keyguardLocked
         }
 
         /**
@@ -1483,13 +1510,13 @@ class WifiAccessibilityHelperService : AccessibilityService() {
         fun describeScreenshotFailure(
             errorCode: Int,
             context: Context? = null,
-            screenInteractive: Boolean = true,
+            screenDefinitivelyOff: Boolean = false,
             keyguardLocked: Boolean = false
         ): String {
             return when (errorCode) {
                 AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR ->
                     when {
-                        !screenInteractive ->
+                        screenDefinitivelyOff ->
                             context?.getString(R.string.err_screenshot_screen_off)
                                 ?: "Child tablet screen is off or asleep — display must be active to capture a screenshot"
                         keyguardLocked ->
@@ -1542,15 +1569,6 @@ class WifiAccessibilityHelperService : AccessibilityService() {
             } catch (t: Throwable) {
                 Log.w(TAG, "Failed to resolve foreground app info before screenshot", t)
                 Pair(resolvedContext.getString(R.string.unknown_app), "")
-            }
-
-            val screenInteractive = isScreenInteractive(resolvedContext)
-            val displayOn = isDisplayOn(resolvedContext)
-            if (classifyPreScreenshotBlock(screenInteractive, displayOn) == "screen_off") {
-                val screenOffMsg = resolvedContext.getString(R.string.err_screenshot_screen_off)
-                Log.i(TAG, "captureScreenshot skipped: screenInteractive=$screenInteractive displayOn=$displayOn")
-                callback(null, foregroundApp, foregroundPackage, screenOffMsg)
-                return
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1640,13 +1658,11 @@ class WifiAccessibilityHelperService : AccessibilityService() {
 
                                 override fun onFailure(errorCode: Int) {
                                     val nowInteractive = isScreenInteractive(resolvedContext)
+                                    val nowDisplayState = getDefaultDisplayState(resolvedContext)
                                     val nowLocked = isKeyguardLocked(resolvedContext)
-                                    if (errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR &&
-                                        attempt == 0 &&
-                                        nowInteractive &&
-                                        !nowLocked
-                                    ) {
-                                        Log.w(TAG, "takeScreenshot transient internal error (attempt 0); retrying in 250ms")
+                                    val screenDefinitivelyOff = isScreenDefinitivelyOff(nowInteractive, nowDisplayState)
+                                    if (shouldRetryScreenshotError(errorCode, attempt, screenDefinitivelyOff, nowLocked)) {
+                                        Log.w(TAG, "takeScreenshot transient internal error (attempt 0, interactive=$nowInteractive, displayState=$nowDisplayState); retrying in 250ms")
                                         Handler(Looper.getMainLooper()).postDelayed(
                                             { attemptTakeScreenshot(1) },
                                             250L
@@ -1656,10 +1672,10 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                                     val failureMessage = describeScreenshotFailure(
                                         errorCode,
                                         resolvedContext,
-                                        screenInteractive = nowInteractive,
+                                        screenDefinitivelyOff = screenDefinitivelyOff,
                                         keyguardLocked = nowLocked
                                     )
-                                    Log.e(TAG, "takeScreenshot failed (attempt=$attempt, interactive=$nowInteractive, locked=$nowLocked): $failureMessage")
+                                    Log.e(TAG, "takeScreenshot failed (attempt=$attempt, interactive=$nowInteractive, displayState=$nowDisplayState, locked=$nowLocked): $failureMessage")
                                     callback(null, foregroundApp, foregroundPackage, failureMessage)
                                 }
                             }
@@ -1675,17 +1691,21 @@ class WifiAccessibilityHelperService : AccessibilityService() {
             }
         }
 
-        fun isDisplayOn(context: Context): Boolean {
+        fun getDefaultDisplayState(context: Context): Int? {
             return try {
                 val displayManager = context.applicationContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-                val display = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
-                if (display != null) {
-                    display.state == Display.STATE_ON
-                } else {
-                    isScreenInteractive(context)
-                }
+                displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.state
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to query DisplayManager.getDisplay(DEFAULT_DISPLAY).state", e)
+                null
+            }
+        }
+
+        fun isDisplayOn(context: Context): Boolean {
+            val state = getDefaultDisplayState(context)
+            return if (state != null) {
+                !isDisplayStateDefinitivelyOff(state)
+            } else {
                 isScreenInteractive(context)
             }
         }

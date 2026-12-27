@@ -724,6 +724,99 @@ class WidgetAndUiLogicTest {
         assertEquals(FamilyBuddyWidget.Companion.WidgetProgressSeverity.CRITICAL, criticalCapped.severity)
     }
 
+    @Test
+    fun testFamilyBuddyWidget_categoriesHighlightsAndFullScrollableSections() {
+        val gamesSummary = com.familylink.buddy.child.data.CategoryTimeSummary(
+            id = "cat-games",
+            name = "Games",
+            usedMinutes = 20,
+            baseLimitMinutes = 30,
+            effectiveLimitMinutes = 30,
+            remainingMinutes = 10,
+            appCount = 7
+        )
+        val learningSummary = com.familylink.buddy.child.data.CategoryTimeSummary(
+            id = "cat-learning",
+            name = "Learning",
+            usedMinutes = 10,
+            baseLimitMinutes = 60,
+            effectiveLimitMinutes = 60,
+            remainingMinutes = 50,
+            appCount = 2,
+            timeWindowEnabled = true,
+            allowedTimeWindowLabel = "14:00 – 19:00",
+            isOutsideTimeWindow = true
+        )
+
+        val gamesCard = FamilyBuddyWidget.computeCategoryCardState(gamesSummary)
+        assertEquals(10, gamesCard.remainingMinutes)
+        assertEquals(30, gamesCard.limitMinutes)
+        assertEquals(10f / 30f, gamesCard.progressPercent, 0.001f)
+        assertEquals(FamilyBuddyWidget.Companion.WidgetProgressSeverity.WARNING, gamesCard.severity)
+
+        val learningCard = FamilyBuddyWidget.computeCategoryCardState(learningSummary)
+        assertEquals(50, learningCard.remainingMinutes)
+        assertEquals(FamilyBuddyWidget.Companion.WidgetProgressSeverity.WARNING, learningCard.severity) // outside window
+
+        // 7 games + 2 learning apps — NONE should be truncated
+        val allApps = listOf(
+            AppUsage("com.game.1", "Minecraft", usedMinutes = 12, limitMinutes = 30, categoryId = "cat-games", categoryName = "Games", categoryRemainingMinutes = 10, lastUsedMillis = 5000L),
+            AppUsage("com.game.2", "Roblox", usedMinutes = 8, limitMinutes = 30, categoryId = "cat-games", categoryName = "Games", categoryRemainingMinutes = 10, lastUsedMillis = 4000L),
+            AppUsage("com.game.3", "Brawl Stars", usedMinutes = 0, limitMinutes = 30, categoryId = "cat-games", categoryName = "Games", categoryRemainingMinutes = 10, lastUsedMillis = 9000L),
+            AppUsage("com.game.4", "CappedGame", usedMinutes = 10, limitMinutes = 12, categoryId = "cat-games", categoryName = "Games", categoryRemainingMinutes = 10, hasIndividualCap = true, lastUsedMillis = 1000L),
+            AppUsage("com.game.5", "Chess", usedMinutes = 0, limitMinutes = 30, categoryId = "cat-games", categoryName = "Games", categoryRemainingMinutes = 10, lastUsedMillis = 0L),
+            AppUsage("com.game.6", "Arcade", usedMinutes = 0, limitMinutes = 30, categoryId = "cat-games", categoryName = "Games", categoryRemainingMinutes = 10, lastUsedMillis = 0L),
+            AppUsage("com.game.7", "Puzzle", usedMinutes = 0, limitMinutes = 30, categoryId = "cat-games", categoryName = "Games", categoryRemainingMinutes = 10, lastUsedMillis = 0L),
+            AppUsage("com.learn.1", "Duolingo", usedMinutes = 10, limitMinutes = 60, categoryId = "cat-learning", categoryName = "Learning", categoryRemainingMinutes = 50, lastUsedMillis = 8000L),
+            AppUsage("com.learn.2", "Anton", usedMinutes = 0, limitMinutes = 60, categoryId = "cat-learning", categoryName = "Learning", categoryRemainingMinutes = 50, lastUsedMillis = 0L)
+        )
+
+        // Category-scoped remaining time: unplayed game shows Games' 10m left, NOT 30m and NOT 60m combined total!
+        val unplayedGameState = FamilyBuddyWidget.computeAppRowState(
+            app = allApps.first { it.packageName == "com.game.5" },
+            deviceRemainingMinutes = 60,
+            deviceRemainingPercent = 60f / 90f
+        )
+        assertFalse(unplayedGameState.isUnlimited)
+        assertEquals(10, unplayedGameState.actualRemainingMinutes)
+        assertEquals(10f / 30f, unplayedGameState.appPercent, 0.001f)
+        assertEquals(FamilyBuddyWidget.Companion.WidgetProgressSeverity.WARNING, unplayedGameState.severity)
+
+        // Per-app cap clamps to min(capRemaining=2, categoryRemaining=10) = 2 -> CRITICAL
+        val cappedGameState = FamilyBuddyWidget.computeAppRowState(
+            app = allApps.first { it.packageName == "com.game.4" },
+            deviceRemainingMinutes = 60,
+            deviceRemainingPercent = 60f / 90f
+        )
+        assertEquals(2, cappedGameState.actualRemainingMinutes)
+        assertEquals(2f / 12f, cappedGameState.appPercent, 0.001f)
+        assertEquals(FamilyBuddyWidget.Companion.WidgetProgressSeverity.CRITICAL, cappedGameState.severity)
+
+        // Highlights: most used by usedMinutes desc; recent by lastUsedMillis desc
+        val highlights = FamilyBuddyWidget.computeUsageHighlights(allApps, maxItems = 2)
+        assertEquals(listOf("Minecraft", "Duolingo"), highlights.mostUsed.map { it.appName })
+        assertEquals(listOf("Brawl Stars", "Duolingo"), highlights.recent.map { it.appName })
+
+        // Sections keep ALL 7 games and ALL 2 learning apps ordered by usedMinutes desc, lastUsedMillis desc, name asc
+        val sections = FamilyBuddyWidget.buildWidgetCategorySections(
+            FamilyTimeData(
+                totalRemainingMinutes = 60,
+                totalLimitMinutes = 90,
+                appUsages = allApps,
+                categories = listOf(gamesSummary, learningSummary)
+            )
+        )
+        assertEquals(2, sections.size)
+        assertEquals("cat-games", sections[0].category?.id)
+        assertEquals(7, sections[0].apps.size)
+        assertEquals(
+            listOf("Minecraft", "CappedGame", "Roblox", "Brawl Stars", "Arcade", "Chess", "Puzzle"),
+            sections[0].apps.map { it.appName }
+        )
+        assertEquals("cat-learning", sections[1].category?.id)
+        assertEquals(listOf("Duolingo", "Anton"), sections[1].apps.map { it.appName })
+    }
+
     // -------------------------------------------------------------------------
     // 7. SharedPoolDashboard & ParentPinDialog
     // -------------------------------------------------------------------------
