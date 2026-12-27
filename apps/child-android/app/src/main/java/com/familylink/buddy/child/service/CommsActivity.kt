@@ -24,6 +24,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -119,9 +120,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+
+sealed class ChatTimelineItem(val stableKey: String) {
+    data class DateHeader(val dayKey: String, val label: String) : ChatTimelineItem("date_$dayKey")
+    data class Message(val message: FamilyChatMessage) : ChatTimelineItem("msg_${message.id}")
+}
 
 /**
  * Full-screen WhatsApp-style Parent <-> Child text & `.m4a` voice chat activity.
@@ -188,6 +197,84 @@ class CommsActivity : ComponentActivity() {
         }
 
         /**
+         * Returns the ISO-8601 local calendar day key (`YYYY-MM-DD`) for [timestampMs] in [zoneId].
+         */
+        fun localDayKey(
+            timestampMs: Long,
+            zoneId: ZoneId = ZoneId.systemDefault()
+        ): String {
+            return Instant.ofEpochMilli(timestampMs).atZone(zoneId).toLocalDate().toString()
+        }
+
+        /**
+         * Formats a WhatsApp-style relative date separator label using local calendar-day comparison:
+         * today -> [todayLabel], yesterday -> [yesterdayLabel], older -> `dd.MM.yyyy` (DE) or `MMM d, yyyy` (EN).
+         */
+        fun formatDateSeparatorLabel(
+            timestampMs: Long,
+            nowMs: Long = System.currentTimeMillis(),
+            todayLabel: String = "Today",
+            yesterdayLabel: String = "Yesterday",
+            locale: Locale = Locale.getDefault(),
+            zoneId: ZoneId = ZoneId.systemDefault()
+        ): String {
+            val msgDate = Instant.ofEpochMilli(timestampMs).atZone(zoneId).toLocalDate()
+            val todayDate = Instant.ofEpochMilli(nowMs).atZone(zoneId).toLocalDate()
+            return when (msgDate) {
+                todayDate -> todayLabel
+                todayDate.minusDays(1) -> yesterdayLabel
+                else -> {
+                    val pattern = if (locale.language.equals("de", ignoreCase = true)) {
+                        "dd.MM.yyyy"
+                    } else {
+                        "MMM d, yyyy"
+                    }
+                    val formatLocale = if (locale.language.equals("de", ignoreCase = true)) {
+                        Locale.GERMAN
+                    } else {
+                        Locale.ENGLISH
+                    }
+                    msgDate.format(DateTimeFormatter.ofPattern(pattern, formatLocale))
+                }
+            }
+        }
+
+        /**
+         * Builds a reversed chat timeline (`reverseLayout = true`) where index `0` is the newest
+         * message and each [ChatTimelineItem.DateHeader] sits immediately after (visually above)
+         * the earliest message of that local calendar day.
+         */
+        fun buildReversedChatTimeline(
+            messages: List<FamilyChatMessage>,
+            nowMs: Long = System.currentTimeMillis(),
+            todayLabel: String = "Today",
+            yesterdayLabel: String = "Yesterday",
+            locale: Locale = Locale.getDefault(),
+            zoneId: ZoneId = ZoneId.systemDefault()
+        ): List<ChatTimelineItem> {
+            if (messages.isEmpty()) return emptyList()
+            val chronological = ArrayList<ChatTimelineItem>(messages.size + 8)
+            var lastDayKey: String? = null
+            for (msg in messages) {
+                val dayKey = localDayKey(msg.timestamp, zoneId)
+                if (dayKey != lastDayKey) {
+                    val label = formatDateSeparatorLabel(
+                        timestampMs = msg.timestamp,
+                        nowMs = nowMs,
+                        todayLabel = todayLabel,
+                        yesterdayLabel = yesterdayLabel,
+                        locale = locale,
+                        zoneId = zoneId
+                    )
+                    chronological.add(ChatTimelineItem.DateHeader(dayKey = dayKey, label = label))
+                    lastDayKey = dayKey
+                }
+                chronological.add(ChatTimelineItem.Message(msg))
+            }
+            return chronological.asReversed()
+        }
+
+        /**
          * Determines whether the chat list should animate back to index `0` (newest message) after
          * an update. Returns `false` for empty lists and initial load (`previousNewestId == null`)
          * since `reverseLayout = true` already starts anchored at the newest message.
@@ -241,6 +328,7 @@ class CommsActivity : ComponentActivity() {
 
     private lateinit var audioManager: WalkieTalkieAudioManager
     private lateinit var dbHelper: CommunicationDatabaseHelper
+    private val resumeEpochMs = mutableStateOf(System.currentTimeMillis())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -276,6 +364,7 @@ class CommsActivity : ComponentActivity() {
                 FamilyChatScreen(
                     dbHelper = dbHelper,
                     audioManager = audioManager,
+                    resumeEpochMs = resumeEpochMs.value,
                     onBack = { finish() }
                 )
             }
@@ -290,6 +379,7 @@ class CommsActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         isForegroundActive = true
+        resumeEpochMs.value = System.currentTimeMillis()
         val latestParentTs = dbHelper.getLatestMessageFromSender("parent")?.timestamp ?: 0L
         markChildChatRead(applicationContext, dbHelper, latestParentTs)
     }
@@ -333,12 +423,15 @@ class CommsActivity : ComponentActivity() {
 fun FamilyChatScreen(
     dbHelper: CommunicationDatabaseHelper,
     audioManager: WalkieTalkieAudioManager,
+    resumeEpochMs: Long = System.currentTimeMillis(),
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     var messages by remember { mutableStateOf(dbHelper.getFamilyMessages(200)) }
     var parentLastDeliveredTs by remember { mutableStateOf(dbHelper.getLastDeliveredTimestamp("parent")) }
     var parentLastReadTs by remember { mutableStateOf(dbHelper.getLastReadTimestamp("parent")) }
+    var currentNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var currentDayKey by remember { mutableStateOf(CommsActivity.localDayKey(currentNowMs)) }
     var composerText by remember { mutableStateOf("") }
     var activeRecordingId by remember { mutableStateOf<String?>(null) }
     var pendingRecordAfterPermission by remember { mutableStateOf(false) }
@@ -359,9 +452,32 @@ fun FamilyChatScreen(
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val reversedMessages = remember(messages) { CommsActivity.orderMessagesForReverseChat(messages) }
+    val todayLabel = stringResource(R.string.comms_date_today)
+    val yesterdayLabel = stringResource(R.string.comms_date_yesterday)
+    val currentLocale = remember(context) {
+        context.resources.configuration.locales.let { locales ->
+            if (!locales.isEmpty) locales[0] else Locale.getDefault()
+        }
+    }
+    val reversedTimeline = remember(messages, currentDayKey, todayLabel, yesterdayLabel, currentLocale) {
+        CommsActivity.buildReversedChatTimeline(
+            messages = messages,
+            nowMs = currentNowMs,
+            todayLabel = todayLabel,
+            yesterdayLabel = yesterdayLabel,
+            locale = currentLocale
+        )
+    }
     var previousNewestId by remember { mutableStateOf<String?>(null) }
     var previousCount by remember { mutableStateOf(0) }
+
+    LaunchedEffect(resumeEpochMs) {
+        val dayKey = CommsActivity.localDayKey(resumeEpochMs)
+        if (dayKey != currentDayKey) {
+            currentNowMs = resumeEpochMs
+            currentDayKey = dayKey
+        }
+    }
 
     val startVoiceRecording: () -> Unit = {
         val newId = FamilyChatMessage.sanitizeMessageId(
@@ -417,6 +533,12 @@ fun FamilyChatScreen(
             messages = dbHelper.getFamilyMessages(200)
             parentLastDeliveredTs = dbHelper.getLastDeliveredTimestamp("parent")
             parentLastReadTs = dbHelper.getLastReadTimestamp("parent")
+            val now = System.currentTimeMillis()
+            val dayKey = CommsActivity.localDayKey(now)
+            if (dayKey != currentDayKey) {
+                currentNowMs = now
+                currentDayKey = dayKey
+            }
         }
     }
 
@@ -481,50 +603,58 @@ fun FamilyChatScreen(
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(items = reversedMessages, key = { it.id }) { msg ->
-                            val receiptStatus = if (msg.sender == "child") {
-                                dbHelper.computeReceiptStatus(
-                                    msg.timestamp,
-                                    parentLastDeliveredTs,
-                                    parentLastReadTs
-                                )
-                            } else {
-                                null
-                            }
-                            FamilyChatBubbleItem(
-                                message = msg,
-                                receiptStatus = receiptStatus,
-                                isPlayingThis = playingMessageId == msg.id && isPlaybackPlaying,
-                                isActivePlayback = playingMessageId == msg.id,
-                                playbackPositionMs = if (playingMessageId == msg.id) playbackPositionMs else 0L,
-                                playbackDurationMs = if (playingMessageId == msg.id) playbackDurationMs else msg.durationMs,
-                                onTogglePlay = {
-                                    val audioFile = resolveAudioFileForMessage(context, msg)
-                                    if (audioFile == null || !audioFile.exists()) {
-                                        Toast.makeText(context, R.string.comms_audio_missing, Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        audioManager.playOrPause(msg.id, audioFile, msg.durationMs)
-                                    }
-                                },
-                                onOpenActions = {
-                                    messagePendingAction = msg
-                                },
-                                onRequestEdit = {
-                                    if (msg.sender == "child" && msg.type == "text") {
-                                        editDraftText = msg.text
-                                        messagePendingEdit = msg
-                                    }
-                                },
-                                onToggleReaction = { emoji ->
-                                    dbHelper.toggleFamilyMessageReaction(msg.id, "child", emoji)
-                                    messages = dbHelper.getFamilyMessages(200)
-                                },
-                                onRequestDelete = {
-                                    if (msg.sender == "child") {
-                                        messagePendingDelete = msg
-                                    }
+                        items(items = reversedTimeline, key = { it.stableKey }) { item ->
+                            when (item) {
+                                is ChatTimelineItem.DateHeader -> {
+                                    FamilyChatDateSeparator(label = item.label)
                                 }
-                            )
+                                is ChatTimelineItem.Message -> {
+                                    val msg = item.message
+                                    val receiptStatus = if (msg.sender == "child") {
+                                        dbHelper.computeReceiptStatus(
+                                            msg.timestamp,
+                                            parentLastDeliveredTs,
+                                            parentLastReadTs
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                    FamilyChatBubbleItem(
+                                        message = msg,
+                                        receiptStatus = receiptStatus,
+                                        isPlayingThis = playingMessageId == msg.id && isPlaybackPlaying,
+                                        isActivePlayback = playingMessageId == msg.id,
+                                        playbackPositionMs = if (playingMessageId == msg.id) playbackPositionMs else 0L,
+                                        playbackDurationMs = if (playingMessageId == msg.id) playbackDurationMs else msg.durationMs,
+                                        onTogglePlay = {
+                                            val audioFile = resolveAudioFileForMessage(context, msg)
+                                            if (audioFile == null || !audioFile.exists()) {
+                                                Toast.makeText(context, R.string.comms_audio_missing, Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                audioManager.playOrPause(msg.id, audioFile, msg.durationMs)
+                                            }
+                                        },
+                                        onOpenActions = {
+                                            messagePendingAction = msg
+                                        },
+                                        onRequestEdit = {
+                                            if (msg.sender == "child" && msg.type == "text") {
+                                                editDraftText = msg.text
+                                                messagePendingEdit = msg
+                                            }
+                                        },
+                                        onToggleReaction = { emoji ->
+                                            dbHelper.toggleFamilyMessageReaction(msg.id, "child", emoji)
+                                            messages = dbHelper.getFamilyMessages(200)
+                                        },
+                                        onRequestDelete = {
+                                            if (msg.sender == "child") {
+                                                messagePendingDelete = msg
+                                            }
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1493,5 +1623,29 @@ private fun MicIconCanvas(color: Color, modifier: Modifier = Modifier) {
             strokeWidth = stroke,
             cap = StrokeCap.Round
         )
+    }
+}
+
+@Composable
+private fun FamilyChatDateSeparator(label: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = Color(0xFF1F2833),
+            border = BorderStroke(1.dp, Color(0xFF334155))
+        ) {
+            Text(
+                text = label,
+                color = Color(0xFFCBD5E1),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            )
+        }
     }
 }

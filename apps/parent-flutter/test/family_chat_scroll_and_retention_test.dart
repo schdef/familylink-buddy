@@ -4,7 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:parent_app/comms/chat_date_formatter.dart';
 import 'package:parent_app/comms/chat_notification_service.dart';
+import 'package:parent_app/comms/comms_models.dart';
 import 'package:parent_app/comms/comms_repository.dart';
 import 'package:parent_app/comms/comms_screen.dart';
 import 'package:parent_app/comms/walkie_talkie_audio_service.dart';
@@ -679,6 +681,188 @@ void main() {
 
       expect(controller.offset, 0.0);
       expect(find.text('Dinner in 10 minutes!'), findsOneWidget);
+    });
+  });
+
+  group('ChatDateFormatter Unit Tests', () {
+    test('formats Today, Yesterday, and older dates in EN and DE including year and leap boundaries', () {
+      final en = AppStrings.getStrings('en');
+      final de = AppStrings.getStrings('de');
+
+      final now = DateTime(2026, 12, 26, 22, 0);
+      final dec26 = DateTime(2026, 12, 26, 9, 15).millisecondsSinceEpoch;
+      final dec25 = DateTime(2026, 12, 25, 10, 30).millisecondsSinceEpoch;
+      final dec24 = DateTime(2026, 12, 24, 18, 0).millisecondsSinceEpoch;
+
+      expect(ChatDateFormatter.formatDayLabel(dec26, strings: en, now: now), 'Today');
+      expect(ChatDateFormatter.formatDayLabel(dec25, strings: en, now: now), 'Yesterday');
+      expect(ChatDateFormatter.formatDayLabel(dec24, strings: en, now: now), 'Dec 24, 2026');
+
+      expect(ChatDateFormatter.formatDayLabel(dec26, strings: de, now: now), 'Heute');
+      expect(ChatDateFormatter.formatDayLabel(dec25, strings: de, now: now), 'Gestern');
+      expect(ChatDateFormatter.formatDayLabel(dec24, strings: de, now: now), '24.12.2026');
+
+      // Year boundary: 10 minutes apart across midnight -> Yesterday
+      final dec31Late = DateTime(2026, 12, 31, 23, 55).millisecondsSinceEpoch;
+      final jan1Early = DateTime(2027, 1, 1, 0, 5);
+      expect(ChatDateFormatter.formatDayLabel(dec31Late, strings: en, now: jan1Early), 'Yesterday');
+      expect(ChatDateFormatter.formatDayLabel(dec31Late, strings: de, now: jan1Early), 'Gestern');
+
+      // Leap-year boundary: Feb 29 -> Mar 1
+      final feb29 = DateTime(2028, 2, 29, 23, 0).millisecondsSinceEpoch;
+      final mar1 = DateTime(2028, 3, 1, 8, 0);
+      expect(ChatDateFormatter.formatDayLabel(feb29, strings: en, now: mar1), 'Yesterday');
+
+      // Dynamic day progression for the same message timestamp
+      final jan2 = DateTime(2027, 1, 2, 12, 0);
+      expect(ChatDateFormatter.formatDayLabel(dec31Late, strings: en, now: DateTime(2026, 12, 31, 23, 59)), 'Today');
+      expect(ChatDateFormatter.formatDayLabel(dec31Late, strings: en, now: jan1Early), 'Yesterday');
+      expect(ChatDateFormatter.formatDayLabel(dec31Late, strings: en, now: jan2), 'Dec 31, 2026');
+    });
+
+    test('buildReversedTimeline groups by calendar day with headers after earliest message of each day', () {
+      final en = AppStrings.getStrings('en');
+      final now = DateTime(2026, 12, 26, 20, 0);
+
+      expect(ChatDateFormatter.buildReversedTimeline(const [], strings: en, now: now), isEmpty);
+
+      final m1 = FamilyMessage(id: 'm1', sender: 'parent', type: 'text', text: '1', timestamp: DateTime(2026, 12, 24, 10, 0).millisecondsSinceEpoch);
+      final m2 = FamilyMessage(id: 'm2', sender: 'child', type: 'text', text: '2', timestamp: DateTime(2026, 12, 24, 14, 0).millisecondsSinceEpoch);
+      final m3 = FamilyMessage(id: 'm3', sender: 'parent', type: 'text', text: '3', timestamp: DateTime(2026, 12, 25, 11, 0).millisecondsSinceEpoch);
+      final m4 = FamilyMessage(id: 'm4', sender: 'child', type: 'text', text: '4', timestamp: DateTime(2026, 12, 26, 9, 0).millisecondsSinceEpoch);
+
+      final single = ChatDateFormatter.buildReversedTimeline([m4], strings: en, now: now);
+      expect(single.length, 2);
+      expect((single[0] as ChatMessageItem).message.id, 'm4');
+      expect((single[1] as ChatDateSeparatorItem).label, 'Today');
+
+      final multi = ChatDateFormatter.buildReversedTimeline([m1, m2, m3, m4], strings: en, now: now);
+      expect(multi.length, 7);
+      expect((multi[0] as ChatMessageItem).message.id, 'm4');
+      expect((multi[1] as ChatDateSeparatorItem).label, 'Today');
+      expect((multi[2] as ChatMessageItem).message.id, 'm3');
+      expect((multi[3] as ChatDateSeparatorItem).label, 'Yesterday');
+      expect((multi[4] as ChatMessageItem).message.id, 'm2');
+      expect((multi[5] as ChatMessageItem).message.id, 'm1');
+      expect((multi[6] as ChatDateSeparatorItem).label, 'Dec 24, 2026');
+    });
+  });
+
+  group('CommsScreen Date Separator Widget Tests (412x800 + 48dp nav bar)', () {
+    testWidgets('renders date pills visually above each day in EN/DE, dark/light themes, and flips Today to Yesterday on resume', (tester) async {
+      DateTime fakeNow = DateTime(2026, 12, 26, 20, 0);
+      final serverMessages = [
+        {
+          'id': 'day_old',
+          'sender': 'parent',
+          'type': 'text',
+          'text': 'Merry Christmas Eve!',
+          'timestamp': DateTime(2026, 12, 24, 18, 0).millisecondsSinceEpoch,
+        },
+        {
+          'id': 'day_yest',
+          'sender': 'child',
+          'type': 'text',
+          'text': 'Thanks!',
+          'timestamp': DateTime(2026, 12, 25, 11, 0).millisecondsSinceEpoch,
+        },
+        {
+          'id': 'day_today',
+          'sender': 'parent',
+          'type': 'text',
+          'text': 'Lunch ready!',
+          'timestamp': DateTime(2026, 12, 26, 12, 0).millisecondsSinceEpoch,
+        },
+      ];
+
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET' && req.url.path == '/comms/messages') {
+          return http.Response(
+            jsonEncode({'status': 'success', 'messages': serverMessages}),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response(jsonEncode({'status': 'success'}), 200);
+      });
+
+      final repo = CommsRepository(
+        httpClient: mockClient,
+        nowMs: () => fakeNow.millisecondsSinceEpoch,
+      );
+
+      await tester.binding.setSurfaceSize(const Size(viewportWidth, viewportHeight));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          home: MediaQuery(
+            data: phoneMediaQuery,
+            child: CommsScreen(
+              device: testDevice,
+              localIpAddress: testDevice.localIpAddress,
+              repository: repo,
+              audioService: _NoOpAudioService(),
+              nowProvider: () => fakeNow,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // EN pills rendered and positioned visually above each day's first message
+      expect(find.text('Today'), findsOneWidget);
+      expect(find.text('Yesterday'), findsOneWidget);
+      expect(find.text('Dec 24, 2026'), findsOneWidget);
+
+      expect(
+        tester.getBottomLeft(find.byKey(const ValueKey('chat_date_separator_2026-12-26'))).dy,
+        lessThanOrEqualTo(tester.getTopLeft(find.byKey(const ValueKey('msg_bubble_day_today'))).dy),
+      );
+      expect(
+        tester.getBottomLeft(find.byKey(const ValueKey('chat_date_separator_2026-12-25'))).dy,
+        lessThanOrEqualTo(tester.getTopLeft(find.byKey(const ValueKey('msg_bubble_day_yest'))).dy),
+      );
+      expect(
+        tester.getBottomLeft(find.byKey(const ValueKey('chat_date_separator_2026-12-24'))).dy,
+        lessThanOrEqualTo(tester.getTopLeft(find.byKey(const ValueKey('msg_bubble_day_old'))).dy),
+      );
+
+      // Advance clock by 1 day and simulate app resume -> Today becomes Yesterday, Yesterday becomes Dec 25, 2026
+      fakeNow = DateTime(2026, 12, 27, 8, 30);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Today'), findsNothing);
+      expect(find.text('Yesterday'), findsOneWidget);
+      expect(find.text('Dec 25, 2026'), findsOneWidget);
+      expect(find.text('Dec 24, 2026'), findsOneWidget);
+
+      // Render cleanly in DE + light theme
+      AppStrings.manualLocale = const Locale('de');
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.light(useMaterial3: true),
+          home: MediaQuery(
+            data: phoneMediaQuery,
+            child: CommsScreen(
+              key: const ValueKey('de_light_comms'),
+              device: testDevice,
+              localIpAddress: testDevice.localIpAddress,
+              repository: repo,
+              audioService: _NoOpAudioService(),
+              nowProvider: () => fakeNow,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Gestern'), findsOneWidget);
+      expect(find.text('25.12.2026'), findsOneWidget);
+      expect(find.text('24.12.2026'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }

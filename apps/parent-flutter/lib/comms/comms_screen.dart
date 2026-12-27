@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../l10n/app_strings.dart';
 import '../pairing/pairing_repository.dart';
 import '../volume/volume_repository.dart';
+import 'chat_date_formatter.dart';
 import 'chat_notification_service.dart';
 import 'comms_models.dart';
 import 'comms_repository.dart';
@@ -15,6 +16,7 @@ class CommsScreen extends StatefulWidget {
   final String? localIpAddress;
   final WalkieTalkieAudioService? audioService;
   final CommsRepository? repository;
+  final DateTime Function()? nowProvider;
 
   const CommsScreen({
     super.key,
@@ -22,6 +24,7 @@ class CommsScreen extends StatefulWidget {
     this.localIpAddress,
     this.audioService,
     this.repository,
+    this.nowProvider,
   });
 
   @override
@@ -29,7 +32,7 @@ class CommsScreen extends StatefulWidget {
 }
 
 class _CommsScreenState extends State<CommsScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const List<String> _quickEmojis = ['❤️', '😂', '👍', '😮', '😢', '🙏'];
 
   late final CommsRepository _commsRepository;
@@ -63,10 +66,15 @@ class _CommsScreenState extends State<CommsScreen>
   bool _hasLoadedInitialMessages = false;
   String? _lastChimedChildMessageId;
   FamilyMessage? _editingMessage;
+  late String _currentDayKey;
+
+  DateTime _now() => widget.nowProvider?.call() ?? DateTime.now();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _currentDayKey = ChatDateFormatter.dayKey(_now());
     _audioService = widget.audioService ??
         widget.repository?.audioService ??
         WalkieTalkieAudioService();
@@ -102,6 +110,23 @@ class _CommsScreenState extends State<CommsScreen>
       const Duration(milliseconds: 2500),
       (_) => _fetchMessages(silent: true),
     );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshCurrentDayIfNeeded();
+    }
+  }
+
+  void _refreshCurrentDayIfNeeded() {
+    if (!mounted) return;
+    final nextKey = ChatDateFormatter.dayKey(_now());
+    if (nextKey != _currentDayKey) {
+      setState(() {
+        _currentDayKey = nextKey;
+      });
+    }
   }
 
   String? _resolveEffectiveIp() {
@@ -183,6 +208,7 @@ class _CommsScreenState extends State<CommsScreen>
       silent: silent,
     );
     if (!mounted) return;
+    _refreshCurrentDayIfNeeded();
     _markMessagesReadIfNeeded();
   }
 
@@ -746,6 +772,7 @@ class _CommsScreenState extends State<CommsScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     if (ChatNotificationService.instance.activeChatDeviceId ==
         widget.device.id) {
       ChatNotificationService.instance.setActiveChatDevice(null);
@@ -915,16 +942,58 @@ class _CommsScreenState extends State<CommsScreen>
       );
     }
 
+    final timelineItems = ChatDateFormatter.buildReversedTimeline(
+      messages,
+      strings: strings,
+      now: _now(),
+    );
+
     return ListView.builder(
       key: const ValueKey('family_chat_list'),
       controller: _scrollController,
       reverse: true,
       padding: const EdgeInsets.fromLTRB(14, 16, 14, 6),
-      itemCount: messages.length,
+      itemCount: timelineItems.length,
       itemBuilder: (context, index) {
-        final msg = messages[messages.length - 1 - index];
-        return _buildMessageBubble(context, repo, msg, strings);
+        final item = timelineItems[index];
+        return switch (item) {
+          ChatDateSeparatorItem() => _buildDateSeparator(context, item),
+          ChatMessageItem() =>
+            _buildMessageBubble(context, repo, item.message, strings),
+        };
       },
+    );
+  }
+
+  Widget _buildDateSeparator(
+    BuildContext context,
+    ChatDateSeparatorItem item,
+  ) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Center(
+        child: Container(
+          key: ValueKey('chat_date_separator_${item.dayKey}'),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          decoration: BoxDecoration(
+            color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.92),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: colorScheme.outlineVariant.withValues(alpha: 0.5),
+            ),
+          ),
+          child: Text(
+            item.label,
+            style: textTheme.labelSmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.2,
+            ),
+          ),
+        ),
+      ),
     );
   }
 

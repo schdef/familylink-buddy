@@ -168,6 +168,8 @@
     <string name="chat_receipt_sent">Sent</string>
     <string name="chat_receipt_delivered">Delivered</string>
     <string name="chat_receipt_read">Read</string>
+    <string name="comms_date_today">Today</string>
+    <string name="comms_date_yesterday">Yesterday</string>
 
     <!-- Accessibility Service Strings -->
     <string name="accessibility_service_desc">Allows automated toggling of the Wi-Fi switch during bedtime</string>

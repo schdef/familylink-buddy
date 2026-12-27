@@ -168,6 +168,8 @@
     <string name="chat_receipt_sent">Gesendet</string>
     <string name="chat_receipt_delivered">Zugestellt</string>
     <string name="chat_receipt_read">Gelesen</string>
+    <string name="comms_date_today">Heute</string>
+    <string name="comms_date_yesterday">Gestern</string>
 
     <!-- Accessibility Service Strings -->
     <string name="accessibility_service_desc">Ermöglicht das automatische Umschalten des WLAN-Schalters zur Nachtruhe</string>

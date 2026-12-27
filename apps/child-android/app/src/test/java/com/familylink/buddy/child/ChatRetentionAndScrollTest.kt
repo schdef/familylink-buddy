@@ -335,4 +335,111 @@ class ChatRetentionAndScrollTest {
         assertFalse(CommsActivity.shouldScrollToNewestOnUpdate(previousNewestId = "m2", previousCount = 2, currentMessages = listOf(m1, m2)))
         assertFalse(CommsActivity.shouldScrollToNewestOnUpdate(previousNewestId = "m2", previousCount = 2, currentMessages = listOf(m2)))
     }
+
+    @Test
+    fun testFormatDateSeparatorLabelAndBoundaries() {
+        val zone = java.time.ZoneId.of("Europe/Berlin")
+        fun epochAt(y: Int, m: Int, d: Int, h: Int, min: Int): Long =
+            java.time.LocalDateTime.of(y, m, d, h, min).atZone(zone).toInstant().toEpochMilli()
+
+        val dec24 = epochAt(2026, 12, 24, 18, 0)
+        val dec25 = epochAt(2026, 12, 25, 10, 30)
+        val dec26 = epochAt(2026, 12, 26, 9, 15)
+        val nowDec26 = epochAt(2026, 12, 26, 22, 0)
+
+        // EN
+        assertEquals(
+            "Today",
+            CommsActivity.formatDateSeparatorLabel(dec26, nowDec26, "Today", "Yesterday", java.util.Locale.ENGLISH, zone)
+        )
+        assertEquals(
+            "Yesterday",
+            CommsActivity.formatDateSeparatorLabel(dec25, nowDec26, "Today", "Yesterday", java.util.Locale.ENGLISH, zone)
+        )
+        assertEquals(
+            "Dec 24, 2026",
+            CommsActivity.formatDateSeparatorLabel(dec24, nowDec26, "Today", "Yesterday", java.util.Locale.ENGLISH, zone)
+        )
+
+        // DE
+        assertEquals(
+            "Heute",
+            CommsActivity.formatDateSeparatorLabel(dec26, nowDec26, "Heute", "Gestern", java.util.Locale.GERMAN, zone)
+        )
+        assertEquals(
+            "Gestern",
+            CommsActivity.formatDateSeparatorLabel(dec25, nowDec26, "Heute", "Gestern", java.util.Locale.GERMAN, zone)
+        )
+        assertEquals(
+            "24.12.2026",
+            CommsActivity.formatDateSeparatorLabel(dec24, nowDec26, "Heute", "Gestern", java.util.Locale.GERMAN, zone)
+        )
+
+        // Year boundary: 2026-12-31 23:55 vs 2027-01-01 00:05 (10 min apart across midnight -> Yesterday)
+        val dec31Late = epochAt(2026, 12, 31, 23, 55)
+        val jan1Early = epochAt(2027, 1, 1, 0, 5)
+        assertEquals(
+            "Yesterday",
+            CommsActivity.formatDateSeparatorLabel(dec31Late, jan1Early, "Today", "Yesterday", java.util.Locale.ENGLISH, zone)
+        )
+        assertEquals(
+            "Gestern",
+            CommsActivity.formatDateSeparatorLabel(dec31Late, jan1Early, "Heute", "Gestern", java.util.Locale.GERMAN, zone)
+        )
+
+        // Dynamic progression across days
+        val jan2 = epochAt(2027, 1, 2, 12, 0)
+        assertEquals(
+            "Today",
+            CommsActivity.formatDateSeparatorLabel(dec31Late, dec31Late, "Today", "Yesterday", java.util.Locale.ENGLISH, zone)
+        )
+        assertEquals(
+            "Yesterday",
+            CommsActivity.formatDateSeparatorLabel(dec31Late, jan1Early, "Today", "Yesterday", java.util.Locale.ENGLISH, zone)
+        )
+        assertEquals(
+            "Dec 31, 2026",
+            CommsActivity.formatDateSeparatorLabel(dec31Late, jan2, "Today", "Yesterday", java.util.Locale.ENGLISH, zone)
+        )
+    }
+
+    @Test
+    fun testBuildReversedChatTimelineOrderAndKeys() {
+        val zone = java.time.ZoneId.of("Europe/Berlin")
+        fun epochAt(y: Int, m: Int, d: Int, h: Int, min: Int): Long =
+            java.time.LocalDateTime.of(y, m, d, h, min).atZone(zone).toInstant().toEpochMilli()
+
+        val now = epochAt(2026, 12, 26, 20, 0)
+
+        assertTrue(
+            CommsActivity.buildReversedChatTimeline(emptyList(), now, "Today", "Yesterday", java.util.Locale.ENGLISH, zone).isEmpty()
+        )
+
+        val m1 = FamilyChatMessage(id = "m1", sender = "parent", type = "text", text = "1", timestamp = epochAt(2026, 12, 24, 10, 0))
+        val m2 = FamilyChatMessage(id = "m2", sender = "child", type = "text", text = "2", timestamp = epochAt(2026, 12, 24, 14, 0))
+        val m3 = FamilyChatMessage(id = "m3", sender = "parent", type = "text", text = "3", timestamp = epochAt(2026, 12, 25, 11, 0))
+        val m4 = FamilyChatMessage(id = "m4", sender = "child", type = "text", text = "4", timestamp = epochAt(2026, 12, 26, 9, 0))
+
+        val single = CommsActivity.buildReversedChatTimeline(listOf(m4), now, "Today", "Yesterday", java.util.Locale.ENGLISH, zone)
+        assertEquals(listOf("msg_m4", "date_2026-12-26"), single.map { it.stableKey })
+
+        val multi = CommsActivity.buildReversedChatTimeline(listOf(m1, m2, m3, m4), now, "Today", "Yesterday", java.util.Locale.ENGLISH, zone)
+        assertEquals(
+            listOf(
+                "msg_m4",
+                "date_2026-12-26",
+                "msg_m3",
+                "date_2026-12-25",
+                "msg_m2",
+                "msg_m1",
+                "date_2026-12-24"
+            ),
+            multi.map { it.stableKey }
+        )
+        assertEquals("Today", (multi[1] as com.familylink.buddy.child.service.ChatTimelineItem.DateHeader).label)
+        assertEquals("Yesterday", (multi[3] as com.familylink.buddy.child.service.ChatTimelineItem.DateHeader).label)
+        assertEquals("Dec 24, 2026", (multi[6] as com.familylink.buddy.child.service.ChatTimelineItem.DateHeader).label)
+        // All stable keys must be unique
+        assertEquals(multi.size, multi.map { it.stableKey }.toSet().size)
+    }
 }
