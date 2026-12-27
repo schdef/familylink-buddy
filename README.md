@@ -5,7 +5,7 @@
 > Pause tablets for dinner or homework, stop bedtime Spotify/YouTube playback in 1 tap, manage shared daily screen-time pools, run Time Coin chores, wake kids with a reliable alarm clock, and exchange local Family Chat messages & voice notes — **completely offline on your home Wi-Fi**, with no cloud accounts, Firebase, subscriptions, or external servers.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/Version-v1.2.13-informational.svg)](https://github.com/schdef/familylink-buddy/releases)
+[![Version](https://img.shields.io/badge/Version-v1.2.14-informational.svg)](https://github.com/schdef/familylink-buddy/releases)
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen.svg)]()
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Flutter%20%7C%20Web%20PWA-blue.svg)]()
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local--First-green.svg)]()
@@ -105,8 +105,11 @@ Most third-party parental control apps upload family data, screenshots, and acti
 
 ## 🆕 What's New in 1.2.x (vs. v1.1)
 
-Compared to **v1.1**, the **1.2.x** release series introduces the following features and improvements (latest: **v1.2.13**):
+Compared to **v1.1**, the **1.2.x** release series introduces the following features and improvements (latest: **v1.2.14**):
 
+* **Parent Widget Typography Upgrade & In-App Version Sync Fix (`v1.2.14`):**
+  * **Improved Parent Home-Screen Widget Readability:** Upgraded the Material 3 typography hierarchy, icon scale, and contrast across the **4×2 Tablet Glance** (`17sp` title, `13sp` high-contrast screen-time readout, `12sp` status/battery/audio pills), **4×1 Quick Action Bar** (`16sp` title & `+15m`, `13sp` battery), **1×1 Quick Silence** (`12sp` label), and widget picker while keeping `>= 48dp` tap targets (`parent_widget_layout_test.dart`).
+  * **Accurate In-App Version Display & Parity Gates:** Fixed `UpdaterService.currentVersion` (previously stuck at `1.2.10` in `v1.2.11`–`v1.2.13`), derived `fallbackTagName`/`userAgent` from a single Dart constant, and added cross-platform automated version parity tests (`version_consistency_test.dart` & `VersionConsistencyTest.kt`) plus closed-bug regression guardrails in `AGENTS.md`.
 * **Per-Category Scrollable Child Widget & Screenshot Sleep-Mode Fix (`v1.2.13`):**
   * **Per-Category Child Widget & Scrollable App Overview** (`#25`): `FamilyBuddyWidget` now displays dedicated per-category cards with independent remaining/limit time and progress bars (e.g., Games `30 min` vs. Learning `60 min` instead of only a combined `90 min` sum), clamps each app's remaining time strictly to its own category pool (and optional per-app cap), replaces the static 3-app list with a scrollable Jetpack Glance `LazyColumn` showing all apps per category, and adds a **Most Used & Recent** highlights card backed by persistent recency tracking.
   * **Screenshot Sleep-Mode False-Positive Fix** (`#26`): Removed the eager pre-flight screenshot abort introduced in `v1.2.11` so `AccessibilityService.takeScreenshot()` is always attempted on active tablets (preventing false `"screen is off or asleep"` rejections on `STATE_ON_SUSPEND` / `STATE_UNKNOWN` displays), classifying the display as off only on `onFailure` when both `!isInteractive` and a definitively off/dozing display state hold.
@@ -304,7 +307,7 @@ familylink-buddy/
 
 ## 🚀 Installation & Setup
 
-### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.13)
+### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.14)
 Download the latest signed APKs or Web PWA bundle directly from the [GitHub Releases](../../releases) page or from the local `build/` directory:
 * **Child Tablet:** `child-app-release.apk`
 * **Parent Phone:** `parent-app-release.apk`
