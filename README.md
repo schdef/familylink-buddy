@@ -5,7 +5,7 @@
 > Pause tablets for dinner or homework, stop bedtime Spotify/YouTube playback in 1 tap, manage shared daily screen-time pools, run Time Coin chores, wake kids with a reliable alarm clock, and exchange local Family Chat messages & voice notes — **completely offline on your home Wi-Fi**, with no cloud accounts, Firebase, subscriptions, or external servers.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/Version-v1.2.14-informational.svg)](https://github.com/schdef/familylink-buddy/releases)
+[![Version](https://img.shields.io/badge/Version-v1.2.15-informational.svg)](https://github.com/schdef/familylink-buddy/releases)
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen.svg)]()
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Flutter%20%7C%20Web%20PWA-blue.svg)]()
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local--First-green.svg)]()
@@ -105,8 +105,12 @@ Most third-party parental control apps upload family data, screenshots, and acti
 
 ## 🆕 What's New in 1.2.x (vs. v1.1)
 
-Compared to **v1.1**, the **1.2.x** release series introduces the following features and improvements (latest: **v1.2.14**):
+Compared to **v1.1**, the **1.2.x** release series introduces the following features and improvements (latest: **v1.2.15**):
 
+* **Always-On Wi-Fi Lock & Tamper Alerts (`v1.2.15`):**
+  * **PIN-Protected Wi-Fi & Airplane Mode Lock** (`#10`): Optional Always-On Wi-Fi Lock prevents children from disabling Wi-Fi / WLAN or enabling Airplane Mode via System Settings or Quick Settings without the 4-digit Parent PIN (leaving Mobile Data / Cellular unrestricted).
+  * **Offline-Persistent Watchdog & Auto-Recovery:** Logs tamper events offline (up to 50 events), rate-limits automatic Wi-Fi re-enable to max 1× per 60 seconds, and strictly exempts scheduled bedtime blocks, manual parent Wi-Fi blocks, Airplane Mode episodes, parent PIN unlocks, and out-of-range Wi-Fi disconnects.
+  * **Live SSE Tamper Alerts & Parent Controls:** Pushes `tamper_alert` events over local WLAN SSE (plus catch-up probes) to high-importance Parent notifications, adds a dismissible alert banner on the Focus tab and a **Wi-Fi Lock** card (with badge) in the Overview tab, and opens a Material 3 safe-area settings sheet with strict rollback on sync failure (`WifiTamperLockTest.kt`, `tamper_lock_test.dart`).
 * **Parent Widget Typography Upgrade & In-App Version Sync Fix (`v1.2.14`):**
   * **Improved Parent Home-Screen Widget Readability:** Upgraded the Material 3 typography hierarchy, icon scale, and contrast across the **4×2 Tablet Glance** (`17sp` title, `13sp` high-contrast screen-time readout, `12sp` status/battery/audio pills), **4×1 Quick Action Bar** (`16sp` title & `+15m`, `13sp` battery), **1×1 Quick Silence** (`12sp` label), and widget picker while keeping `>= 48dp` tap targets (`parent_widget_layout_test.dart`).
   * **Accurate In-App Version Display & Parity Gates:** Fixed `UpdaterService.currentVersion` (previously stuck at `1.2.10` in `v1.2.11`–`v1.2.13`), derived `fallbackTagName`/`userAgent` from a single Dart constant, and added cross-platform automated version parity tests (`version_consistency_test.dart` & `VersionConsistencyTest.kt`) plus closed-bug regression guardrails in `AGENTS.md`.
@@ -307,7 +311,7 @@ familylink-buddy/
 
 ## 🚀 Installation & Setup
 
-### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.14)
+### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.15)
 Download the latest signed APKs or Web PWA bundle directly from the [GitHub Releases](../../releases) page or from the local `build/` directory:
 * **Child Tablet:** `child-app-release.apk`
 * **Parent Phone:** `parent-app-release.apk`
