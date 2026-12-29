@@ -5,7 +5,7 @@
 > Pause tablets for dinner or homework, stop bedtime Spotify/YouTube playback in 1 tap, manage shared daily screen-time pools, run Time Coin chores, wake kids with a reliable alarm clock, and exchange local Family Chat messages & voice notes — **completely offline on your home Wi-Fi**, with no cloud accounts, Firebase, subscriptions, or external servers.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/Version-v1.2.15-informational.svg)](https://github.com/schdef/familylink-buddy/releases)
+[![Version](https://img.shields.io/badge/Version-v1.2.16-informational.svg)](https://github.com/schdef/familylink-buddy/releases)
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen.svg)]()
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Flutter%20%7C%20Web%20PWA-blue.svg)]()
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local--First-green.svg)]()
@@ -105,8 +105,11 @@ Most third-party parental control apps upload family data, screenshots, and acti
 
 ## 🆕 What's New in 1.2.x (vs. v1.1)
 
-Compared to **v1.1**, the **1.2.x** release series introduces the following features and improvements (latest: **v1.2.15**):
+Compared to **v1.1**, the **1.2.x** release series introduces the following features and improvements (latest: **v1.2.16**):
 
+* **Security Audit Hardening (`v1.2.16`):**
+  * **Hardened Pairing, Auth & Logging** (`#27`): `GET /pair` no longer exposes tokens; `POST /pair` requires the current token for rotation (`401`/`403`) or a dedicated 6-digit numeric `pairingCode` (persisted via `SecureRandom`), rate-limited to 3 attempts / 30s per IP (`429`); `isAuthorizedRequest` now fails closed with constant-time comparison when tokens are missing/empty; query strings are redacted from logs; wildcard CORS (`*`) is removed in favor of validated loopback origins only.
+  * **Verified Updates, Non-Exported Receivers & Cloud-Backup Exclusion:** `/upload_update` enforces 1–50 MB `Content-Length` (`411`/`400`/`413`), signing-certificate SHA-256 matching, and `USER_ACTION_REQUIRED` (removed `UPDATE_PACKAGES_WITHOUT_USER_ACTION`); `/trigger_update` and `UpdateManager` enforce an HTTPS GitHub repo/CDN allowlist on every redirect; `BedtimeScheduleReceiver` and `AlarmClockReceiver` are now `exported="false"` (routed via `BootReceiver`); Parent `backup_rules.xml` & `data_extraction_rules.xml` exclude sensitive `SharedPreferences` (`SecurityAuditRegressionTest.kt`, `security_audit_test.dart`).
 * **Always-On Wi-Fi Lock & Tamper Alerts (`v1.2.15`):**
   * **PIN-Protected Wi-Fi & Airplane Mode Lock** (`#10`): Optional Always-On Wi-Fi Lock prevents children from disabling Wi-Fi / WLAN or enabling Airplane Mode via System Settings or Quick Settings without the 4-digit Parent PIN (leaving Mobile Data / Cellular unrestricted).
   * **Offline-Persistent Watchdog & Auto-Recovery:** Logs tamper events offline (up to 50 events), rate-limits automatic Wi-Fi re-enable to max 1× per 60 seconds, and strictly exempts scheduled bedtime blocks, manual parent Wi-Fi blocks, Airplane Mode episodes, parent PIN unlocks, and out-of-range Wi-Fi disconnects.
@@ -311,7 +314,7 @@ familylink-buddy/
 
 ## 🚀 Installation & Setup
 
-### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.15)
+### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.16)
 Download the latest signed APKs or Web PWA bundle directly from the [GitHub Releases](../../releases) page or from the local `build/` directory:
 * **Child Tablet:** `child-app-release.apk`
 * **Parent Phone:** `parent-app-release.apk`

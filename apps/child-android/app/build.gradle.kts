@@ -89,8 +89,8 @@ android {
         applicationId = "com.familylink.buddy.child"
         minSdk = 29
         targetSdk = 34
-        versionCode = 27
-        versionName = "1.2.15"
+        versionCode = 28
+        versionName = "1.2.16"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
