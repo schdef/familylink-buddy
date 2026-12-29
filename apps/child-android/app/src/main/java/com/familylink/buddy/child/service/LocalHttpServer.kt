@@ -2122,6 +2122,8 @@ class LocalHttpServer(
                 handleTakeScreenshot(writer)
             } else if (path == "/close_app") {
                 handleCloseApp(writer)
+            } else if (path == "/launch_app" && method.equals("POST", ignoreCase = true)) {
+                handleLaunchApp(writer, queryParams, parseOptionalJsonBody(rawInput, contentLength))
             } else if (path == "/lock_screen") {
                 handleLockScreen(writer)
             } else if (path == "/toggle_block_app") {
@@ -2579,6 +2581,67 @@ class LocalHttpServer(
             val responseJson = JSONObject().apply {
                 put("status", "error")
                 put("message", "Failed to close foreground app: ${e.message}")
+            }
+            sendHttpResponse(writer, 500, "Internal Server Error", responseJson.toString())
+        }
+    }
+
+    private fun handleLaunchApp(
+        writer: PrintWriter,
+        queryParams: Map<String, String>,
+        bodyJson: JSONObject?
+    ) {
+        try {
+            val packageName = parseStringParam(bodyJson, queryParams, "packageName").trim()
+            if (packageName.isBlank()) {
+                val responseJson = JSONObject().apply {
+                    put("status", "error")
+                    put("message", "Missing 'packageName' parameter")
+                }
+                sendHttpResponse(writer, 400, "Bad Request", responseJson.toString())
+                return
+            }
+
+            val manager = AppLimitsManager.getInstance(context)
+            if (manager.getRules().blacklistedPackages.contains(packageName)) {
+                Log.w(TAG, "Refusing to launch blacklisted app: $packageName")
+                val responseJson = JSONObject().apply {
+                    put("status", "blocked")
+                    put("packageName", packageName)
+                    put("message", "Package is blacklisted")
+                }
+                sendHttpResponse(writer, 403, "Forbidden", responseJson.toString())
+                return
+            }
+
+            // Null when the package is not installed or has no launchable activity. A bare
+            // "package:" data URI cannot be used here: it never resolves to the app's own activity.
+            val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+            if (launchIntent == null) {
+                Log.w(TAG, "Cannot launch app, package not found: $packageName")
+                val responseJson = JSONObject().apply {
+                    put("status", "error")
+                    put("message", "Package not found: $packageName")
+                }
+                sendHttpResponse(writer, 404, "Not Found", responseJson.toString())
+                return
+            }
+
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launchIntent)
+            Log.i(TAG, "Launched app over LAN: $packageName")
+
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("packageName", packageName)
+                put("message", "App launched")
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error launching app over LAN", e)
+            val responseJson = JSONObject().apply {
+                put("status", "error")
+                put("message", "Failed to launch app: ${e.message}")
             }
             sendHttpResponse(writer, 500, "Internal Server Error", responseJson.toString())
         }

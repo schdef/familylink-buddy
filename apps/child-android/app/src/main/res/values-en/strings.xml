@@ -509,4 +509,14 @@
     <string name="pause_mode_banner_subtitle">Tablet paused · see you soon!</string>
     <string name="pause_mode_learning_allowed_pill">📚 Learning apps allowed</string>
     <string name="pause_mode_remaining_label">Remaining</string>
+    <string name="child_dashboard_title">My Day</string>
+    <string name="child_dashboard_remaining_label">Time left today</string>
+    <string name="child_dashboard_remaining_minutes">%1$d min left</string>
+    <string name="child_dashboard_bonus_label">Bonus today</string>
+    <string name="child_dashboard_bonus_today">%1$d min</string>
+    <string name="child_dashboard_cap_hits_label">Limit reached</string>
+    <string name="child_dashboard_cap_hits_today">%1$d times</string>
+    <string name="child_dashboard_apps_title">Your apps</string>
+    <string name="child_dashboard_no_apps">No apps with time left today</string>
+    <string name="child_dashboard_open_btn">Mein Tag</string>
 </resources>

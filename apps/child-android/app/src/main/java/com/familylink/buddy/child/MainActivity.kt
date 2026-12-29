@@ -46,6 +46,7 @@ import com.familylink.buddy.child.service.CommsActivity
 import androidx.activity.compose.BackHandler
 import com.familylink.buddy.child.ui.SetupGuideCard
 import com.familylink.buddy.child.ui.SetupWizardScreen
+import com.familylink.buddy.child.ui.ChildDashboardGate
 import com.familylink.buddy.child.ui.ParentPinDialog
 import com.familylink.buddy.child.ui.ParentPinDialogMode
 import com.familylink.buddy.child.service.WifiAccessibilityHelperService
@@ -289,6 +290,7 @@ class MainActivity : ComponentActivity() {
 
                     var showParentMenu by remember { mutableStateOf(false) }
                     var showSetupWizard by remember { mutableStateOf(false) }
+                    var showChildDashboard by remember { mutableStateOf(false) }
                     var showPinDialog by remember { mutableStateOf(false) }
                     var showActivateCoinsDialog by remember { mutableStateOf(false) }
 
@@ -475,6 +477,29 @@ class MainActivity : ComponentActivity() {
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
                                                 text = stringResource(R.string.parent_menu_btn_desc),
+                                                fontSize = 11.sp,
+                                                color = Color(0xFFC5C6C7),
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                    }
+
+                                    // Child Dashboard (My Day) entry — PIN-gated (#36)
+                                    Surface(
+                                        modifier = Modifier
+                                            .clickable { showChildDashboard = true },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color(0xFF1F2833),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF45A29E).copy(alpha = 0.35f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(text = "🎨", fontSize = 14.sp)
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = stringResource(R.string.child_dashboard_open_btn),
                                                 fontSize = 11.sp,
                                                 color = Color(0xFFC5C6C7),
                                                 fontWeight = FontWeight.Medium
@@ -795,6 +820,16 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 }
+                            }
+
+                            // Child self dashboard overlay (#36) — drawn on top of the main UI
+                            if (showChildDashboard) {
+                                ChildDashboardGate(
+                                    context = LocalContext.current,
+                                    familyData = familyData,
+                                    timeBankState = timeBankState,
+                                    onDismiss = { showChildDashboard = false }
+                                )
                             }
                         }
                     }
