@@ -8,6 +8,7 @@ import '../pairing/device_rediscovery_coordinator.dart';
 import '../pairing/lan_discovery_service.dart';
 import '../pairing/pairing_repository.dart';
 import '../pause_mode/pause_mode_model.dart';
+import '../tamper/tamper_models.dart';
 import '../widget/parent_widget_service.dart';
 
 class VolumeState {
@@ -46,6 +47,14 @@ class VolumeState {
   final int pauseEndsAtMillis;
   final int pauseRemainingSeconds;
   final bool pauseAllowLearning;
+  final bool wifiLockEnabled;
+  final bool autoRecoverWifi;
+  final int unacknowledgedTamperCount;
+  final String latestTamperEventId;
+  final String latestTamperEventType;
+  final int latestTamperEventTs;
+  final int latestTamperOfflineSec;
+  final bool latestTamperAutoRecovered;
   final int? batteryLevel;
   final bool isCharging;
   final DateTime? timestamp;
@@ -86,6 +95,14 @@ class VolumeState {
     this.pauseEndsAtMillis = 0,
     this.pauseRemainingSeconds = 0,
     this.pauseAllowLearning = false,
+    this.wifiLockEnabled = false,
+    this.autoRecoverWifi = true,
+    this.unacknowledgedTamperCount = 0,
+    this.latestTamperEventId = '',
+    this.latestTamperEventType = '',
+    this.latestTamperEventTs = 0,
+    this.latestTamperOfflineSec = 0,
+    this.latestTamperAutoRecovered = false,
     this.batteryLevel,
     this.isCharging = false,
     this.timestamp,
@@ -98,6 +115,17 @@ class VolumeState {
         endsAtMillis: pauseEndsAtMillis,
         remainingSeconds: pauseRemainingSeconds,
         allowLearningApps: pauseAllowLearning,
+      );
+
+  TamperStatusSnapshot get tamperSnapshot => TamperStatusSnapshot(
+        wifiLockEnabled: wifiLockEnabled,
+        autoRecoverWifi: autoRecoverWifi,
+        unacknowledgedTamperCount: unacknowledgedTamperCount,
+        latestTamperEventId: latestTamperEventId,
+        latestTamperEventType: latestTamperEventType,
+        latestTamperEventTs: latestTamperEventTs,
+        latestTamperOfflineSec: latestTamperOfflineSec,
+        latestTamperAutoRecovered: latestTamperAutoRecovered,
       );
 
   static String? _normalizeString(dynamic value) {
@@ -144,6 +172,9 @@ class VolumeState {
     final pauseParsed = PauseModeState.hasPauseFields(json)
         ? PauseModeState.fromJson(json)
         : PauseModeState.inactive;
+    final tamperParsed = TamperStatusSnapshot.hasSummaryFields(json)
+        ? TamperStatusSnapshot.fromJson(json)
+        : const TamperStatusSnapshot();
     return VolumeState(
       mediaVolume: json['mediaVolume'] as int? ?? -1,
       ringtoneVolume: json['ringtoneVolume'] as int? ?? -1,
@@ -181,6 +212,14 @@ class VolumeState {
       pauseEndsAtMillis: pauseParsed.endsAtMillis,
       pauseRemainingSeconds: pauseParsed.remainingSeconds,
       pauseAllowLearning: pauseParsed.allowLearningApps,
+      wifiLockEnabled: tamperParsed.wifiLockEnabled,
+      autoRecoverWifi: tamperParsed.autoRecoverWifi,
+      unacknowledgedTamperCount: tamperParsed.unacknowledgedTamperCount,
+      latestTamperEventId: tamperParsed.latestTamperEventId,
+      latestTamperEventType: tamperParsed.latestTamperEventType,
+      latestTamperEventTs: tamperParsed.latestTamperEventTs,
+      latestTamperOfflineSec: tamperParsed.latestTamperOfflineSec,
+      latestTamperAutoRecovered: tamperParsed.latestTamperAutoRecovered,
       batteryLevel: parseBatteryLevel(json['batteryLevel']),
       isCharging: parseBool(json['isCharging']),
       timestamp: json['timestamp'] != null

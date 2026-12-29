@@ -38,6 +38,7 @@ import com.familylink.buddy.child.data.BedtimeEnforcementStore
 import com.familylink.buddy.child.data.BedtimeWifiPolicy
 import com.familylink.buddy.child.data.ChatMessageRecord
 import com.familylink.buddy.child.data.CommunicationDatabaseHelper
+import com.familylink.buddy.child.data.ConnectivityTamperManager
 import com.familylink.buddy.child.data.FamilyTimeRepository
 import com.familylink.buddy.child.data.ForegroundAppTracker
 import com.familylink.buddy.child.data.ForegroundWindowCandidate
@@ -254,27 +255,89 @@ class WifiAccessibilityHelperService : AccessibilityService() {
                 }
 
                 // Anti-tamper check: prevent child from disabling accessibility or uninstalling
-                if (AntiTamperDetector.isSettingsApp(pkg)) {
-                    val repository = FamilyTimeRepository(applicationContext)
-                    val pinConfigured = try {
-                        repository.isPinConfiguredSync()
-                    } catch (e: Exception) {
-                        false
-                    }
+                val isSettingsPkg = AntiTamperDetector.isSettingsApp(pkg)
+                val isSystemUiPkg = AntiTamperDetector.isSystemUiPackage(pkg)
+                if (isSettingsPkg || isSystemUiPkg) {
                     val isUnlocked = isParentUnlocked()
+                    val tamperPolicy = ConnectivityTamperManager.getInstance(applicationContext).getPolicy()
+                    val isRelevantSystemUiEvent =
+                        tamperPolicy.wifiLockEnabled &&
+                            !isUnlocked &&
+                            pendingTargetState == TARGET_STATE_NONE &&
+                            (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+                                event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
 
-                    val texts = mutableListOf<String>()
-                    event.text.forEach { if (it.isNotBlank()) texts.add(it.toString()) }
-                    rootInActiveWindow?.let { root ->
-                        collectNodeTexts(root, texts, maxDepth = 4)
-                    }
-                    val cls = event.className?.toString()
+                    if (isSettingsPkg || isRelevantSystemUiEvent) {
+                        val repository = FamilyTimeRepository(applicationContext)
+                        val cls = event.className?.toString()
+                        val eventTexts = mutableListOf<String>()
+                        event.text.forEach { if (it.isNotBlank()) eventTexts.add(it.toString()) }
+                        event.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let { eventTexts.add(it) }
 
-                    if (AntiTamperDetector.shouldEnforceTamperProtection(pkg, cls, texts, pinConfigured, isUnlocked)) {
-                        Log.w(TAG, "Anti-tamper: Accessibility settings access prevented for package $pkg ($cls)")
-                        performGlobalAction(GLOBAL_ACTION_BACK)
-                        showInterceptionToast(getString(R.string.pin_required_toast))
-                        return
+                        val texts = mutableListOf<String>()
+                        texts.addAll(eventTexts)
+                        rootInActiveWindow?.let { root ->
+                            collectNodeTexts(root, texts, maxDepth = 4)
+                        }
+
+                        if (isSettingsPkg) {
+                            val pinConfigured = try {
+                                repository.isPinConfiguredSync()
+                            } catch (e: Exception) {
+                                false
+                            }
+                            if (AntiTamperDetector.shouldEnforceTamperProtection(pkg, cls, texts, pinConfigured, isUnlocked)) {
+                                Log.w(TAG, "Anti-tamper: Accessibility settings access prevented for package $pkg ($cls)")
+                                performGlobalAction(GLOBAL_ACTION_BACK)
+                                showInterceptionToast(getString(R.string.pin_required_toast))
+                                return
+                            }
+                        }
+
+                        val isWifiLockEventType = if (isSystemUiPkg) {
+                            isRelevantSystemUiEvent
+                        } else {
+                            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                                event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                                event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED
+                        }
+                        if (isWifiLockEventType &&
+                            tamperPolicy.wifiLockEnabled &&
+                            !isUnlocked &&
+                            pendingTargetState == TARGET_STATE_NONE
+                        ) {
+                            val isAttempt = AntiTamperDetector.isWifiOrAirplaneTamperAttempt(
+                                packageName = pkg,
+                                className = cls,
+                                windowTexts = texts,
+                                eventTexts = eventTexts,
+                                isViewClicked = event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED
+                            )
+                            if (isAttempt) {
+                                val isBedtimeBlocked = try {
+                                    repository.isBedtimeCurrentlyBlockedSync()
+                                } catch (e: Exception) {
+                                    false
+                                }
+                                val shouldBlockWifi = AntiTamperDetector.shouldEnforceWifiLockProtection(
+                                    packageName = pkg,
+                                    className = cls,
+                                    windowTexts = texts,
+                                    eventTexts = eventTexts,
+                                    isViewClicked = event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED,
+                                    wifiLockEnabled = tamperPolicy.wifiLockEnabled,
+                                    isParentUnlocked = isUnlocked,
+                                    isAutomatedTogglePending = pendingTargetState != TARGET_STATE_NONE,
+                                    isBedtimeOrManualParentBlocked = isBedtimeBlocked
+                                )
+                                if (shouldBlockWifi) {
+                                    Log.w(TAG, "Wi-Fi lock: blocked toggle attempt in $pkg ($cls)")
+                                    performGlobalAction(GLOBAL_ACTION_BACK)
+                                    showInterceptionToast(getString(R.string.pin_required_toast))
+                                    return
+                                }
+                            }
+                        }
                     }
                 }
 

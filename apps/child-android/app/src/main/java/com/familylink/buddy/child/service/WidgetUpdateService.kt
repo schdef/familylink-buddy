@@ -28,10 +28,13 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
+import android.net.wifi.WifiManager
 import com.familylink.buddy.child.data.AppLimitsManager
 import com.familylink.buddy.child.data.AppUsage
 import com.familylink.buddy.child.data.AppRules
 import com.familylink.buddy.child.data.BedtimeSchedule
+import com.familylink.buddy.child.data.ConnectivityTamperEvent
+import com.familylink.buddy.child.data.ConnectivityTamperManager
 import com.familylink.buddy.child.data.InstalledAppsManager
 import com.familylink.buddy.child.data.PauseModeState
 import com.familylink.buddy.child.data.VolumeState
@@ -275,11 +278,71 @@ class WidgetUpdateService : Service() {
                     Log.d(TAG, "Screen ON: Starting ticker")
                     isScreenOn = true
                     startTicker()
+                    val tamperManager = ConnectivityTamperManager.getInstance(applicationContext)
+                    val wifiEnabled = WifiAccessibilityHelperService.isWifiEnabled(applicationContext)
+                    val isBedtimeBlocked = try {
+                        repository.isBedtimeCurrentlyBlockedSync()
+                    } catch (e: Exception) {
+                        false
+                    }
+                    val action = tamperManager.evaluatePendingAutoRecovery(
+                        isWifiStillDisabled = !wifiEnabled,
+                        isBedtimeOrManualParentBlocked = isBedtimeBlocked,
+                        isParentUnlocked = WifiAccessibilityHelperService.isParentUnlocked()
+                    )
+                    if (action.shouldTriggerWifiAutoRecovery) {
+                        Log.i(TAG, "Wi-Fi tamper watchdog: triggering pending auto-recovery on screen ON")
+                        WifiAccessibilityHelperService.requestToggle(applicationContext, turnOn = true)
+                    }
                 }
                 Intent.ACTION_SCREEN_OFF -> {
                     Log.d(TAG, "Screen OFF: Stopping ticker")
                     isScreenOn = false
                     stopTicker()
+                }
+            }
+        }
+    }
+
+    private val connectivityTamperReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val tamperManager = ConnectivityTamperManager.getInstance(applicationContext)
+            val isBedtimeBlocked = try {
+                repository.isBedtimeCurrentlyBlockedSync()
+            } catch (e: Exception) {
+                false
+            }
+            val isUnlocked = WifiAccessibilityHelperService.isParentUnlocked()
+
+            when (intent.action) {
+                WifiManager.WIFI_STATE_CHANGED_ACTION -> {
+                    val state = intent.getIntExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_UNKNOWN)
+                    if (state != WifiManager.WIFI_STATE_DISABLED && state != WifiManager.WIFI_STATE_ENABLED) {
+                        return
+                    }
+                    val action = tamperManager.onWifiRadioStateChanged(
+                        eventType = ConnectivityTamperEvent.TYPE_WIFI_DISABLED,
+                        isDisabled = state == WifiManager.WIFI_STATE_DISABLED,
+                        isBedtimeOrManualParentBlocked = isBedtimeBlocked,
+                        isParentUnlocked = isUnlocked
+                    )
+                    if (action.shouldTriggerWifiAutoRecovery) {
+                        Log.i(TAG, "Wi-Fi tamper watchdog: requesting Wi-Fi auto-recovery")
+                        WifiAccessibilityHelperService.requestToggle(applicationContext, turnOn = true)
+                    }
+                }
+                Intent.ACTION_AIRPLANE_MODE_CHANGED -> {
+                    val airplaneOn = intent.getBooleanExtra("state", false)
+                    val action = tamperManager.onWifiRadioStateChanged(
+                        eventType = ConnectivityTamperEvent.TYPE_AIRPLANE_MODE_ON,
+                        isDisabled = airplaneOn,
+                        isBedtimeOrManualParentBlocked = isBedtimeBlocked,
+                        isParentUnlocked = isUnlocked
+                    )
+                    if (action.shouldTriggerWifiAutoRecovery) {
+                        Log.i(TAG, "Wi-Fi tamper watchdog: requesting Wi-Fi auto-recovery after airplane mode")
+                        WifiAccessibilityHelperService.requestToggle(applicationContext, turnOn = true)
+                    }
                 }
             }
         }
@@ -301,6 +364,16 @@ class WidgetUpdateService : Service() {
             addAction(Intent.ACTION_SCREEN_OFF)
         }
         registerReceiver(screenReceiver, filter)
+
+        val tamperFilter = IntentFilter().apply {
+            addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+            addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(connectivityTamperReceiver, tamperFilter, Context.RECEIVER_EXPORTED)
+        } else {
+            registerReceiver(connectivityTamperReceiver, tamperFilter)
+        }
 
         startDatabaseObserver()
 
@@ -341,6 +414,11 @@ class WidgetUpdateService : Service() {
         getSharedPreferences("widget_service_prefs", Context.MODE_PRIVATE)
             .edit().putBoolean("service_running", false).apply()
         unregisterReceiver(screenReceiver)
+        try {
+            unregisterReceiver(connectivityTamperReceiver)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed unregistering connectivityTamperReceiver", e)
+        }
         hideOverlay()
         stopForegroundMonitor()
         unregisterVolumeObserver()

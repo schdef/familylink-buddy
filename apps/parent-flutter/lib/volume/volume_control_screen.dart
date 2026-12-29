@@ -26,6 +26,8 @@ import '../health/protection_health_screen.dart';
 import '../pause_mode/pause_mode_model.dart';
 import '../pause_mode/pause_mode_repository.dart';
 import '../pause_mode/pause_mode_sheet.dart';
+import '../tamper/tamper_lock_sheet.dart';
+import '../tamper/tamper_repository.dart';
 import '../usage_summary/usage_summary_card.dart';
 import '../usage_summary/usage_telemetry_repository.dart';
 import '../updater/p2p_updater_service.dart';
@@ -72,6 +74,7 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
   bool _isOpeningChat = false;
   bool _isOpeningScreen = false;
   PauseModeRepository? _fallbackPauseRepo;
+  TamperRepository? _fallbackTamperRepo;
   UsageTelemetryRepository? _fallbackUsageRepo;
   ScreenshotRepository? _fallbackScreenshotRepo;
   CachedWidgetScreenshot? _cachedGlanceScreenshot;
@@ -358,6 +361,16 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
           return repoVal >= 0 && repoVal == localVal.round();
         });
       });
+
+      final volState = _volumeRepository.volumeState;
+      final volTs = volState.timestamp;
+      if (volTs != null) {
+        final tamperRepo = _resolveTamperRepo(context, listen: false);
+        final lastUpdated = tamperRepo.lastUpdatedAtFor(_currentDevice.token);
+        if (lastUpdated == null || volTs.isAfter(lastUpdated)) {
+          tamperRepo.ingestSummary(_currentDevice.token, volState.tamperSnapshot);
+        }
+      }
     }
   }
 
@@ -370,6 +383,7 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     _volumeRepository.removeListener(_onRepositoryUpdate);
     _volumeRepository.stopPolling();
     _fallbackPauseRepo?.dispose();
+    _fallbackTamperRepo?.dispose();
     _fallbackUsageRepo?.dispose();
     _fallbackScreenshotRepo?.dispose();
     _animController.dispose();
@@ -511,6 +525,33 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
       _fallbackPauseRepo ??= PauseModeRepository();
       return _fallbackPauseRepo!;
     }
+  }
+
+  TamperRepository _resolveTamperRepo(
+    BuildContext context, {
+    bool listen = true,
+  }) {
+    try {
+      return Provider.of<TamperRepository>(context, listen: listen);
+    } catch (_) {
+      _fallbackTamperRepo ??= TamperRepository();
+      return _fallbackTamperRepo!;
+    }
+  }
+
+  int _resolveUnacknowledgedTamperCount(
+    VolumeRepository repo,
+    TamperRepository tamperRepo,
+  ) {
+    final token = _currentDevice.token;
+    final repoUpdatedAt = tamperRepo.lastUpdatedAtFor(token);
+    final volState = repo.volumeState;
+    if (repoUpdatedAt != null) {
+      if (volState.timestamp == null || repoUpdatedAt.isAfter(volState.timestamp!)) {
+        return tamperRepo.unacknowledgedCountFor(token);
+      }
+    }
+    return volState.unacknowledgedTamperCount;
   }
 
   PauseModeState _resolveActivePauseState(
@@ -1021,6 +1062,99 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
         builder: (_) => const BackupSettingsScreen(),
       ),
     ).then((_) => _loadAllDevices());
+  }
+
+  Widget _buildTamperAlertBanner(
+    BuildContext context,
+    TamperRepository tamperRepo,
+    int unackCount,
+    AppStrings strings,
+  ) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Container(
+      key: const ValueKey('tamper_alert_banner'),
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        color: colorScheme.errorContainer,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: colorScheme.error.withValues(alpha: 0.55),
+          width: 1.2,
+        ),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => showTamperLockSheet(
+            context: context,
+            device: _currentDevice,
+            repository: tamperRepo,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: colorScheme.error.withValues(alpha: 0.16),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.wifi_off_rounded,
+                    color: colorScheme.error,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        strings.tamperBannerTitle(unackCount),
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: colorScheme.onErrorContainer,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        strings.tamperBannerTapToInspect,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onErrorContainer
+                              .withValues(alpha: 0.85),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  key: const ValueKey('tamper_alert_dismiss_btn'),
+                  tooltip: strings.tamperBannerDismiss,
+                  onPressed: () async {
+                    final ok = await tamperRepo.acknowledgeEvents(_currentDevice);
+                    if (!context.mounted) return;
+                    if (!ok) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(strings.tamperSyncError)),
+                      );
+                    }
+                  },
+                  icon: Icon(
+                    Icons.close_rounded,
+                    color: colorScheme.onErrorContainer,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildProtectionHealthBanner(
@@ -1572,6 +1706,8 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     final alarmSummary = _resolveAlarmSummary(context, repo.volumeState, strings);
     final sharedPoolSummary = _resolveSharedPoolSummary(repo.volumeState, strings);
     final activePauseState = _resolveActivePauseState(repo, pauseRepo);
+    final tamperRepo = _resolveTamperRepo(context, listen: true);
+    final unackTamperCount = _resolveUnacknowledgedTamperCount(repo, tamperRepo);
     final usageRepo = _resolveUsageRepo(context, listen: true);
     final isOnline = repo.isConnected &&
         repo.lastSeen != null &&
@@ -1582,6 +1718,8 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
       children: [
         if (activePauseState.isCurrentlyActive())
           _buildActivePauseBanner(context, repo, activePauseState, strings),
+        if (unackTamperCount > 0)
+          _buildTamperAlertBanner(context, tamperRepo, unackTamperCount, strings),
         if (repo.volumeState.healthIssueCount > 0)
           _buildProtectionHealthBanner(context, repo, strings),
         if (repo.volumeState.isMusicActive) _buildActiveAudioCard(context, repo),
@@ -2212,6 +2350,8 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
     AppStrings strings,
   ) {
     final effectiveIp = _effectiveIp(repo);
+    final tamperRepo = _resolveTamperRepo(context, listen: true);
+    final unackTamperCount = _resolveUnacknowledgedTamperCount(repo, tamperRepo);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -2368,7 +2508,21 @@ class _VolumeControlScreenState extends State<VolumeControlScreen> with SingleTi
               ),
             ),
             const SizedBox(width: 10),
-            const Expanded(child: SizedBox.shrink()),
+            Expanded(
+              child: _buildQuickActionCard(
+                key: const ValueKey('action_wifi_lock_button'),
+                icon: Icons.wifi_lock_rounded,
+                label: strings.quickActionWifiLock,
+                accentColor: Theme.of(context).colorScheme.tertiary,
+                badgeCount: unackTamperCount,
+                badgeKey: const ValueKey('overview_tamper_badge'),
+                onTap: () => showTamperLockSheet(
+                  context: context,
+                  device: _currentDevice,
+                  repository: tamperRepo,
+                ),
+              ),
+            ),
           ],
         ),
 

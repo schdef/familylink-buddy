@@ -61,4 +61,12 @@
     <string name="bedtime_alert_action_stop_audio">Stop Audio</string>
     <string name="bedtime_alert_action_snooze_5m">Snooze 5 min</string>
     <string name="bedtime_alert_unknown_app">Unknown app</string>
+    <string name="tamper_alert_channel_name">Wi-Fi Lock &amp; Tamper</string>
+    <string name="tamper_alert_channel_desc">Alerts when Wi-Fi or Airplane Mode is toggled on the child device</string>
+    <string name="tamper_alert_notif_title">Connectivity alert: %1$s</string>
+    <string name="tamper_alert_body_wifi_disabled">Wi-Fi was turned off.</string>
+    <string name="tamper_alert_body_wifi_disabled_duration">Wi-Fi was off for %1$d sec.</string>
+    <string name="tamper_alert_body_airplane_mode">Airplane Mode was turned on.</string>
+    <string name="tamper_alert_body_airplane_mode_duration">Airplane Mode was on for %1$d sec.</string>
+    <string name="tamper_alert_auto_recovered_suffix">(Auto-recovered)</string>
 </resources>

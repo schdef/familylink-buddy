@@ -43,6 +43,9 @@ import com.familylink.buddy.child.data.BedtimeEnforcementStore
 import com.familylink.buddy.child.data.BedtimeSchedule
 import com.familylink.buddy.child.data.BedtimeWifiPolicy
 import com.familylink.buddy.child.data.CallLogManager
+import com.familylink.buddy.child.data.ConnectivityTamperEvent
+import com.familylink.buddy.child.data.ConnectivityTamperManager
+import com.familylink.buddy.child.data.ConnectivityTamperPolicy
 import com.familylink.buddy.child.data.CoinSoundPlayer
 import com.familylink.buddy.child.data.CommunicationDatabaseHelper
 import com.familylink.buddy.child.data.AccessibilityAutoRecovery
@@ -683,6 +686,81 @@ class LocalHttpServer(
             put("events", eventsArray)
             put("latestEventTs", latestEventTs)
             put("snoozedUntilMillis", snoozedUntilMillis)
+        }
+
+        /**
+         * Parses a `POST /set_tamper_policy` request body onto an existing policy baseline.
+         */
+        fun parseTamperPolicyUpdate(
+            bodyJson: JSONObject?,
+            currentPolicy: ConnectivityTamperPolicy
+        ): ConnectivityTamperPolicy {
+            if (bodyJson == null) return currentPolicy
+            val source = bodyJson.optJSONObject("policy") ?: bodyJson
+            return ConnectivityTamperPolicy(
+                wifiLockEnabled = if (source.has("wifiLockEnabled")) {
+                    source.optBoolean("wifiLockEnabled", currentPolicy.wifiLockEnabled)
+                } else {
+                    currentPolicy.wifiLockEnabled
+                },
+                autoRecoverWifi = if (source.has("autoRecoverWifi")) {
+                    source.optBoolean("autoRecoverWifi", currentPolicy.autoRecoverWifi)
+                } else {
+                    currentPolicy.autoRecoverWifi
+                }
+            )
+        }
+
+        /**
+         * Builds the JSON response for `GET /get_tamper_policy` and `POST /set_tamper_policy`.
+         */
+        fun buildTamperPolicyResponse(
+            policy: ConnectivityTamperPolicy,
+            unacknowledgedCount: Int
+        ): JSONObject = JSONObject().apply {
+            put("status", "success")
+            put("policy", policy.toJson())
+            put("wifiLockEnabled", policy.wifiLockEnabled)
+            put("autoRecoverWifi", policy.autoRecoverWifi)
+            put("unacknowledgedTamperCount", unacknowledgedCount)
+        }
+
+        /**
+         * Builds the JSON response for `GET /tamper_events`.
+         */
+        fun buildTamperEventsResponse(
+            events: List<ConnectivityTamperEvent>,
+            unacknowledgedCount: Int,
+            latestEventTs: Long
+        ): JSONObject = JSONObject().apply {
+            put("status", "success")
+            val eventsArray = JSONArray()
+            for (event in events.sortedByDescending { it.timestampMillis }) {
+                eventsArray.put(event.toJson())
+            }
+            put("events", eventsArray)
+            put("unacknowledgedTamperCount", unacknowledgedCount)
+            put("latestTamperEventTs", latestEventTs)
+        }
+
+        /**
+         * Parses a `POST /tamper_events/ack` request body returning `(upToTimestamp, eventIds)`.
+         */
+        fun parseTamperAckRequest(bodyJson: JSONObject?): Pair<Long, Set<String>?> {
+            if (bodyJson == null) return 0L to null
+            val upTo = bodyJson.optLong("upToTimestamp", 0L).coerceAtLeast(0L)
+            val idsArray = bodyJson.optJSONArray("eventIds")
+            val ids = if (idsArray != null && idsArray.length() > 0) {
+                buildSet {
+                    for (i in 0 until idsArray.length()) {
+                        val id = idsArray.optString(i, "").trim()
+                        if (id.isNotEmpty()) add(id)
+                    }
+                }.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+            return upTo to ids
         }
 
         /**
@@ -1775,6 +1853,11 @@ class LocalHttpServer(
                     } catch (e: Exception) {
                         Log.w(TAG, "Failed collecting bedtime alert summary for /volume_report", e)
                     }
+                    try {
+                        ConnectivityTamperManager.getInstance(context).appendSummaryTo(this)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed collecting tamper summary for /volume_report", e)
+                    }
                 }
 
                 sendHttpResponse(writer, 200, "OK", responseJson.toString())
@@ -1860,6 +1943,14 @@ class LocalHttpServer(
                 handleGetBedtimeAlertEvents(writer, queryParams)
             } else if (path == "/bedtime_alerts/snooze") {
                 handleSnoozeBedtimeAlerts(writer, queryParams, parseOptionalJsonBody(rawInput, contentLength))
+            } else if (path == "/get_tamper_policy" && method.equals("GET", ignoreCase = true)) {
+                handleGetTamperPolicy(writer)
+            } else if (path == "/set_tamper_policy") {
+                handleSetTamperPolicy(writer, parseOptionalJsonBody(rawInput, contentLength))
+            } else if (path == "/tamper_events" && method.equals("GET", ignoreCase = true)) {
+                handleGetTamperEvents(writer)
+            } else if (path == "/tamper_events/ack") {
+                handleAckTamperEvents(writer, parseOptionalJsonBody(rawInput, contentLength))
             } else if (path == "/time_bank/state") {
                 handleGetTimeBankState(writer)
             } else if (path == "/time_bank/adjust") {
@@ -2778,6 +2869,96 @@ class LocalHttpServer(
         }
     }
 
+    private fun handleGetTamperPolicy(writer: PrintWriter) {
+        try {
+            val manager = ConnectivityTamperManager.getInstance(context)
+            val responseJson = buildTamperPolicyResponse(
+                policy = manager.getPolicy(),
+                unacknowledgedCount = manager.getUnacknowledgedCount()
+            )
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error reading tamper policy", e)
+            val errJson = JSONObject().apply {
+                put("status", "error")
+                put("message", e.message ?: "Failed to read tamper policy")
+            }
+            sendHttpResponse(writer, 500, "Internal Server Error", errJson.toString())
+        }
+    }
+
+    private fun handleSetTamperPolicy(writer: PrintWriter, bodyJson: JSONObject?) {
+        try {
+            if (bodyJson == null) {
+                sendHttpResponse(
+                    writer,
+                    400,
+                    "Bad Request",
+                    "{\"status\":\"error\",\"message\":\"Missing JSON body\"}"
+                )
+                return
+            }
+            val manager = ConnectivityTamperManager.getInstance(context)
+            val updated = parseTamperPolicyUpdate(bodyJson, manager.getPolicy())
+            val saved = manager.updatePolicy(updated)
+            val responseJson = buildTamperPolicyResponse(
+                policy = saved,
+                unacknowledgedCount = manager.getUnacknowledgedCount()
+            )
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error saving tamper policy", e)
+            val errJson = JSONObject().apply {
+                put("status", "error")
+                put("message", e.message ?: "Failed to save tamper policy")
+            }
+            sendHttpResponse(writer, 500, "Internal Server Error", errJson.toString())
+        }
+    }
+
+    private fun handleGetTamperEvents(writer: PrintWriter) {
+        try {
+            val manager = ConnectivityTamperManager.getInstance(context)
+            val responseJson = buildTamperEventsResponse(
+                events = manager.getEvents(),
+                unacknowledgedCount = manager.getUnacknowledgedCount(),
+                latestEventTs = manager.getLatestUnacknowledgedEvent()?.timestampMillis ?: 0L
+            )
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error reading tamper events", e)
+            val errJson = JSONObject().apply {
+                put("status", "error")
+                put("message", e.message ?: "Failed to read tamper events")
+            }
+            sendHttpResponse(writer, 500, "Internal Server Error", errJson.toString())
+        }
+    }
+
+    private fun handleAckTamperEvents(writer: PrintWriter, bodyJson: JSONObject?) {
+        try {
+            val (upToTimestamp, eventIds) = parseTamperAckRequest(bodyJson)
+            val manager = ConnectivityTamperManager.getInstance(context)
+            val ackedCount = manager.acknowledgeEvents(
+                upToTimestamp = upToTimestamp,
+                eventIds = eventIds
+            )
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("acknowledgedCount", ackedCount)
+                put("unacknowledgedTamperCount", manager.getUnacknowledgedCount())
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error acknowledging tamper events", e)
+            val errJson = JSONObject().apply {
+                put("status", "error")
+                put("message", e.message ?: "Failed to acknowledge tamper events")
+            }
+            sendHttpResponse(writer, 500, "Internal Server Error", errJson.toString())
+        }
+    }
+
     private fun handleGetPauseMode(writer: PrintWriter) {
         try {
             val manager = AppLimitsManager.getInstance(context)
@@ -3088,6 +3269,11 @@ class LocalHttpServer(
             } catch (e: Exception) {
                 Log.w(TAG, "Failed collecting pause mode summary for /status", e)
             }
+            try {
+                ConnectivityTamperManager.getInstance(context).appendSummaryTo(this)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed collecting tamper summary for /status", e)
+            }
         }
         sendHttpResponse(writer, 200, "OK", responseJson.toString())
     }
@@ -3248,6 +3434,7 @@ class LocalHttpServer(
 
             val dbHelper = CommunicationDatabaseHelper.getInstance(context)
             val bedtimeAlertManager = BedtimeAlertManager.getInstance(context)
+            val tamperManager = ConnectivityTamperManager.getInstance(context)
 
             fun currentEventPayload(): String {
                 val unread = dbHelper.getUnreadCountForViewer("parent")
@@ -3265,7 +3452,24 @@ class LocalHttpServer(
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed collecting bedtime alert summary for SSE", e)
                 }
+                try {
+                    tamperManager.appendSummaryTo(json)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed collecting tamper summary for SSE", e)
+                }
                 return json.toString()
+            }
+
+            fun currentTamperPayloadIfPending(): Pair<Long, String>? {
+                return try {
+                    val json = JSONObject()
+                    tamperManager.appendSummaryTo(json)
+                    val ts = json.optLong("latestTamperEventTs", 0L)
+                    if (ts > 0L) ts to json.toString() else null
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed building tamper_alert SSE payload", e)
+                    null
+                }
             }
 
             runBlocking {
@@ -3280,6 +3484,11 @@ class LocalHttpServer(
                         updates.trySend(Unit)
                     }
                 }
+                val tamperCollectorJob = launch(Dispatchers.IO) {
+                    tamperManager.tamperUpdatedFlow.collect {
+                        updates.trySend(Unit)
+                    }
+                }
                 val stopWatcherJob = launch(Dispatchers.IO) {
                     isRunningFlow.first { !it }
                     updates.close()
@@ -3287,6 +3496,11 @@ class LocalHttpServer(
                 try {
                     var lastSentPayload = currentEventPayload()
                     out.write(formatSseEvent("chat_update", lastSentPayload))
+                    var lastSentTamperPayload = ""
+                    currentTamperPayloadIfPending()?.let { (_, tamperJson) ->
+                        out.write(formatSseEvent("tamper_alert", tamperJson))
+                        lastSentTamperPayload = tamperJson
+                    }
                     out.flush()
 
                     while (isRunning && !client.isClosed) {
@@ -3301,16 +3515,29 @@ class LocalHttpServer(
                             break
                         } else {
                             val nextPayload = currentEventPayload()
+                            var flushed = false
                             if (nextPayload != lastSentPayload) {
                                 out.write(formatSseEvent("chat_update", nextPayload))
-                                out.flush()
                                 lastSentPayload = nextPayload
+                                flushed = true
+                            }
+                            val tamperPending = currentTamperPayloadIfPending()
+                            if (tamperPending != null && tamperPending.second != lastSentTamperPayload) {
+                                out.write(formatSseEvent("tamper_alert", tamperPending.second))
+                                lastSentTamperPayload = tamperPending.second
+                                flushed = true
+                            } else if (tamperPending == null) {
+                                lastSentTamperPayload = ""
+                            }
+                            if (flushed) {
+                                out.flush()
                             }
                         }
                     }
                 } finally {
                     collectorJob.cancel()
                     bedtimeAlertCollectorJob.cancel()
+                    tamperCollectorJob.cancel()
                     stopWatcherJob.cancel()
                     updates.close()
                 }

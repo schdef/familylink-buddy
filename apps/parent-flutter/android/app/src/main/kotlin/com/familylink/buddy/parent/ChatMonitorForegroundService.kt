@@ -301,6 +301,11 @@ class ChatMonitorForegroundService : Service() {
                             device,
                             json
                         )
+                        TamperAlertNotificationManager.maybeNotifyFromPayload(
+                            this@ChatMonitorForegroundService,
+                            device,
+                            json
+                        )
                         maybeAckDeliveredFromSummary(json)
                     }
                 }
@@ -392,7 +397,15 @@ class ChatMonitorForegroundService : Service() {
                     )
                     handled = true
                 }
-                if (!handled && (eventType == "chat_update" || eventType == "summary" || eventType == "bedtime_alert" || eventType == "bedtime_alert_update")) {
+                if (json.has("latestTamperEventTs")) {
+                    TamperAlertNotificationManager.maybeNotifyFromPayload(
+                        this@ChatMonitorForegroundService,
+                        device,
+                        json
+                    )
+                    handled = true
+                }
+                if (!handled && (eventType == "chat_update" || eventType == "summary" || eventType == "bedtime_alert" || eventType == "bedtime_alert_update" || eventType == "tamper_alert")) {
                     performCatchUpProbe()
                 }
             } catch (e: Exception) {

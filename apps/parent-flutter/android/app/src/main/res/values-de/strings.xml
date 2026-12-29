@@ -61,4 +61,12 @@
     <string name="bedtime_alert_action_stop_audio">Audio stoppen</string>
     <string name="bedtime_alert_action_snooze_5m">5 Min. Schlummern</string>
     <string name="bedtime_alert_unknown_app">Unbekannte App</string>
+    <string name="tamper_alert_channel_name">WLAN-Sperre &amp; Manipulation</string>
+    <string name="tamper_alert_channel_desc">Hinweise, wenn WLAN oder Flugmodus auf dem Kindergerät geändert wird</string>
+    <string name="tamper_alert_notif_title">Verbindungs-Warnung: %1$s</string>
+    <string name="tamper_alert_body_wifi_disabled">WLAN wurde ausgeschaltet.</string>
+    <string name="tamper_alert_body_wifi_disabled_duration">WLAN war %1$d Sek. ausgeschaltet.</string>
+    <string name="tamper_alert_body_airplane_mode">Flugmodus wurde aktiviert.</string>
+    <string name="tamper_alert_body_airplane_mode_duration">Flugmodus war %1$d Sek. aktiviert.</string>
+    <string name="tamper_alert_auto_recovered_suffix">(Automatisch wiederhergestellt)</string>
 </resources>

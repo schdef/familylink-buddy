@@ -146,6 +146,12 @@ class FamilyTimeRepository(private val context: Context) {
         }
     }
 
+    fun isBedtimeCurrentlyBlockedSync(): Boolean {
+        return runBlocking {
+            context.dataStore.data.first()[KEY_BEDTIME_CURRENTLY_BLOCKED] ?: false
+        }
+    }
+
     suspend fun updateBedtimeSchedule(schedule: BedtimeSchedule) {
         context.dataStore.edit { preferences ->
             preferences[KEY_BEDTIME_ENABLED] = schedule.isEnabled

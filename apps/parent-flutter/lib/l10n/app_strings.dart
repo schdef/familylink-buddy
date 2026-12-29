@@ -902,6 +902,28 @@ abstract class AppStrings {
   String get resumeResultAllFailed;
 
   // ===========================================================================
+  // ALWAYS-ON WI-FI LOCK & TAMPER ALERTS (#10)
+  // ===========================================================================
+  String get quickActionWifiLock;
+  String get tamperSheetTitle;
+  String get tamperWifiLockTitle;
+  String get tamperWifiLockSubtitle;
+  String get tamperAutoRecoverTitle;
+  String get tamperAutoRecoverSubtitle;
+  String get tamperExemptionHint;
+  String get tamperEventsTitle;
+  String get tamperNoEvents;
+  String get tamperAckAllButton;
+  String get tamperEventWifiDisabled;
+  String get tamperEventAirplaneMode;
+  String get tamperAutoRecoveredBadge;
+  String tamperDurationSeconds(int seconds);
+  String get tamperSyncError;
+  String tamperBannerTitle(int count);
+  String get tamperBannerTapToInspect;
+  String get tamperBannerDismiss;
+
+  // ===========================================================================
   // BATTERY TELEMETRY (#1)
   // ===========================================================================
   String get batteryLabel;
@@ -2503,6 +2525,52 @@ class AppStringsEn extends AppStrings {
   @override
   String get resumeResultAllFailed =>
       'Could not resume device (unreachable)';
+
+  // ===========================================================================
+  // ALWAYS-ON WI-FI LOCK & TAMPER ALERTS (#10)
+  // ===========================================================================
+  @override
+  String get quickActionWifiLock => 'Wi-Fi Lock';
+  @override
+  String get tamperSheetTitle => 'Always-On Wi-Fi Lock';
+  @override
+  String get tamperWifiLockTitle => 'Lock Wi-Fi & Airplane Mode';
+  @override
+  String get tamperWifiLockSubtitle =>
+      'Require 4-digit Parent PIN to disable Wi-Fi or enable Airplane Mode';
+  @override
+  String get tamperAutoRecoverTitle => 'Auto-Recover Wi-Fi';
+  @override
+  String get tamperAutoRecoverSubtitle =>
+      'Automatically turn Wi-Fi back on (max once per 60s)';
+  @override
+  String get tamperExemptionHint =>
+      'Mobile Data stays unrestricted. Scheduled bedtime and manual parent Wi-Fi blocks never trigger tamper alerts.';
+  @override
+  String get tamperEventsTitle => 'Recent tamper events';
+  @override
+  String get tamperNoEvents => 'No tamper events recorded.';
+  @override
+  String get tamperAckAllButton => 'Mark all as read';
+  @override
+  String get tamperEventWifiDisabled => 'Wi-Fi was turned off';
+  @override
+  String get tamperEventAirplaneMode => 'Airplane Mode was turned on';
+  @override
+  String get tamperAutoRecoveredBadge => 'Auto-recovered';
+  @override
+  String tamperDurationSeconds(int seconds) => 'Offline ${seconds}s';
+  @override
+  String get tamperSyncError =>
+      'Could not reach child device. Changes were rolled back.';
+  @override
+  String tamperBannerTitle(int count) => count == 1
+      ? '1 connectivity tamper alert'
+      : '$count connectivity tamper alerts';
+  @override
+  String get tamperBannerTapToInspect => 'Tap to inspect & configure Wi-Fi Lock';
+  @override
+  String get tamperBannerDismiss => 'Dismiss';
 
   // ===========================================================================
   // BATTERY TELEMETRY (#1)
@@ -4209,6 +4277,53 @@ class AppStringsDe extends AppStrings {
   @override
   String get resumeResultAllFailed =>
       'Gerät konnte nicht fortgesetzt werden (nicht erreichbar)';
+
+  // ===========================================================================
+  // ALWAYS-ON WI-FI LOCK & TAMPER ALERTS (#10)
+  // ===========================================================================
+  @override
+  String get quickActionWifiLock => 'WLAN-Sperre';
+  @override
+  String get tamperSheetTitle => 'Dauerhafte WLAN-Sperre';
+  @override
+  String get tamperWifiLockTitle => 'WLAN & Flugmodus sperren';
+  @override
+  String get tamperWifiLockSubtitle =>
+      '4-stellige Eltern-PIN zum Ausschalten von WLAN oder Flugmodus erforderlich';
+  @override
+  String get tamperAutoRecoverTitle => 'WLAN automatisch reaktivieren';
+  @override
+  String get tamperAutoRecoverSubtitle =>
+      'Schaltet WLAN automatisch wieder ein (max. 1× pro 60 Sek.)';
+  @override
+  String get tamperExemptionHint =>
+      'Mobile Daten bleiben frei. Schlafenszeit-Pläne und manuelle Eltern-Sperren lösen keinen Manipulations-Alarm aus.';
+  @override
+  String get tamperEventsTitle => 'Letzte Manipulations-Ereignisse';
+  @override
+  String get tamperNoEvents => 'Keine Manipulations-Ereignisse aufgezeichnet.';
+  @override
+  String get tamperAckAllButton => 'Alle als gelesen markieren';
+  @override
+  String get tamperEventWifiDisabled => 'WLAN wurde ausgeschaltet';
+  @override
+  String get tamperEventAirplaneMode => 'Flugmodus wurde aktiviert';
+  @override
+  String get tamperAutoRecoveredBadge => 'Automatisch wiederhergestellt';
+  @override
+  String tamperDurationSeconds(int seconds) => 'Offline $seconds Sek.';
+  @override
+  String get tamperSyncError =>
+      'Kindergerät nicht erreichbar. Änderungen wurden zurückgesetzt.';
+  @override
+  String tamperBannerTitle(int count) => count == 1
+      ? '1 Verbindungs-Warnung'
+      : '$count Verbindungs-Warnungen';
+  @override
+  String get tamperBannerTapToInspect =>
+      'Tippen zum Prüfen & Einstellen der WLAN-Sperre';
+  @override
+  String get tamperBannerDismiss => 'Ausblenden';
 
   // ===========================================================================
   // BATTERY TELEMETRY (#1)
