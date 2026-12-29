@@ -942,7 +942,7 @@ void main() {
       );
       expect(await okService.triggerChildDirectUpdate(childLocalIp: '192.168.1.77'), isTrue);
       expect(capturedToken, 'direct-fallback-tok');
-      expect(capturedBody, isEmpty);
+      expect(capturedBody, '{}');
 
       for (final code in [401, 500]) {
         final errService = P2PUpdaterService(client: MockClient((_) async => http.Response('Err', code)));

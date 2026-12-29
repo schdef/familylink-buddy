@@ -952,8 +952,10 @@ class WidgetAndUiLogicTest {
 
         assertEquals("------", formatPairingCode(null))
         assertEquals("------", formatPairingCode(""))
-        assertEquals("123456", formatPairingCode("abc"))
-        assertEquals("AB12CD", formatPairingCode("ab12cd99"))
+        assertEquals("001234", formatPairingCode("001234"))
+        assertTrue(Regex("^\\d{6}$").matches(formatPairingCode("abc")))
+        assertEquals(formatPairingCode("ab12cd99"), formatPairingCode("ab12cd99"))
+        assertTrue(Regex("^\\d{6}$").matches(formatPairingCode("ab12cd99")))
 
         assertEquals(AlarmRepeatSummary.Once, classifyAlarmRepeatSummary(emptyList()))
         assertEquals(AlarmRepeatSummary.EveryDay, classifyAlarmRepeatSummary(listOf(1, 2, 3, 4, 5, 6, 7)))

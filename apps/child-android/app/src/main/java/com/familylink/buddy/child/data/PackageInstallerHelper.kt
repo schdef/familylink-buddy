@@ -171,12 +171,81 @@ object PackageInstallerHelper {
     private const val PREFS_INSTALL_SESSIONS = "package_installer_sessions"
     private const val KEY_ACTIVE_SESSION_IDS = "active_session_ids"
     private const val MIN_VALID_APK_BYTES = 1024L * 1024L
+    const val MAX_VALID_APK_BYTES = 50L * 1024L * 1024L
 
     /**
-     * Checks if the APK file exists and has a plausible size (> 1MB).
+     * Checks if the APK file exists and has a plausible size (> 1MB and <= 50MB).
      */
     fun isApkValid(apkFile: File?): Boolean {
-        return apkFile != null && apkFile.exists() && apkFile.isFile && apkFile.length() > MIN_VALID_APK_BYTES
+        return apkFile != null &&
+            apkFile.exists() &&
+            apkFile.isFile &&
+            apkFile.length() in (MIN_VALID_APK_BYTES + 1)..MAX_VALID_APK_BYTES
+    }
+
+    /**
+     * Pure helper verifying that both signing digest sets are non-empty and match identically.
+     */
+    fun hasMatchingSigningDigests(
+        installedDigests: Set<String>,
+        candidateDigests: Set<String>
+    ): Boolean {
+        if (installedDigests.isEmpty() || candidateDigests.isEmpty()) return false
+        return installedDigests == candidateDigests
+    }
+
+    /**
+     * Verifies that [apkFile] targets this app's package name and is signed by the exact same
+     * signing certificate(s) as the currently installed app.
+     */
+    fun verifyApkSignatureMatchesCurrentApp(context: Context, apkFile: File): Boolean {
+        return try {
+            val pm = context.packageManager
+            val flags = PackageManager.GET_SIGNING_CERTIFICATES
+            val archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            } ?: return false
+
+            if (archiveInfo.packageName != context.packageName) {
+                Log.w(TAG, "Rejected APK with mismatched packageName: ${archiveInfo.packageName}")
+                return false
+            }
+
+            val installedInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, flags)
+            }
+
+            val installedDigests = extractSigningDigests(installedInfo)
+            val candidateDigests = extractSigningDigests(archiveInfo)
+            val matches = hasMatchingSigningDigests(installedDigests, candidateDigests)
+            if (!matches) {
+                Log.w(TAG, "Rejected APK with mismatched signing certificate digests")
+            }
+            matches
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed verifying APK signature: ${e.message}", e)
+            false
+        }
+    }
+
+    private fun extractSigningDigests(packageInfo: android.content.pm.PackageInfo): Set<String> {
+        val signingInfo = packageInfo.signingInfo ?: return emptySet()
+        val signers = if (signingInfo.hasMultipleSigners()) {
+            signingInfo.apkContentsSigners
+        } else {
+            signingInfo.signingCertificateHistory
+        } ?: return emptySet()
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        return signers.mapTo(mutableSetOf()) { sig ->
+            md.reset()
+            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }
     }
 
     /**
@@ -325,10 +394,18 @@ object PackageInstallerHelper {
      */
     fun installApkWithResult(context: Context, apkFile: File): InstallAttemptResult {
         if (!isApkValid(apkFile)) {
-            Log.e(TAG, "Cannot install APK: file is invalid or too small (${apkFile.length()} bytes)")
+            Log.e(TAG, "Cannot install APK: file is invalid or out of allowed size range (${apkFile.length()} bytes)")
             return InstallAttemptResult(
                 status = InstallLaunchStatus.INVALID_APK,
                 errorMessage = context.getString(R.string.err_apk_invalid_size, apkFile.length())
+            )
+        }
+
+        if (!verifyApkSignatureMatchesCurrentApp(context, apkFile)) {
+            Log.w(TAG, "Cannot install APK: signature or package name mismatch")
+            return InstallAttemptResult(
+                status = InstallLaunchStatus.INVALID_APK,
+                errorMessage = "APK signature verification failed"
             )
         }
 
@@ -348,7 +425,7 @@ object PackageInstallerHelper {
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
             }
 
             sessionId = packageInstaller.createSession(params)

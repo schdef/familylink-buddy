@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -154,14 +153,12 @@ class P2PUpdaterService {
         headers['Authorization'] = 'Bearer $token';
       }
 
-      final body = downloadUrl != null && downloadUrl.isNotEmpty
-          ? jsonEncode({'downloadUrl': downloadUrl})
-          : null;
-
+      // Never send untrusted downloadUrl values; the child device always resolves
+      // updates exclusively from its allow-listed GitHub release endpoint (#27).
       final response = await client.post(
         url,
         headers: headers,
-        body: body,
+        body: '{}',
       ).timeout(const Duration(seconds: 10));
 
       return response.statusCode == 200;

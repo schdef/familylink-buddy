@@ -110,9 +110,19 @@ internal sealed class AlarmRepeatSummary {
     data class CustomDays(val isoDays: List<Int>) : AlarmRepeatSummary()
 }
 
-internal fun formatPairingCode(token: String?): String {
-    if (token.isNullOrEmpty()) return "------"
-    return if (token.length >= 6) token.take(6).uppercase(java.util.Locale.US) else "123456"
+internal fun formatPairingCode(codeOrToken: String?): String {
+    val trimmed = codeOrToken?.trim()
+    if (trimmed.isNullOrEmpty()) return "------"
+    if (trimmed.length == 6 && trimmed.all { it.isDigit() }) {
+        return trimmed
+    }
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(trimmed.toByteArray(Charsets.UTF_8))
+    val value = ((digest[0].toInt() and 0x7F) shl 24) or
+        ((digest[1].toInt() and 0xFF) shl 16) or
+        ((digest[2].toInt() and 0xFF) shl 8) or
+        (digest[3].toInt() and 0xFF)
+    return String.format(java.util.Locale.US, "%06d", value % 1_000_000)
 }
 
 private const val REQUEST_INITIAL_PERMISSIONS = 101
@@ -299,7 +309,8 @@ class MainActivity : ComponentActivity() {
                                 token = token
                             )
                             qrBitmap = QrCodeGenerator.generateQrCode(payload)
-                            pairingCode = formatPairingCode(token)
+                            val code = repository.getOrCreatePairingCode()
+                            pairingCode = formatPairingCode(code)
                         }
                     }
 

@@ -473,19 +473,29 @@ class PairingRepository {
     String ip,
     int port, {
     String? customToken,
+    String? pairingCode,
+    String? currentToken,
     http.Client? client,
     Duration timeout = const Duration(seconds: 4),
   }) async {
     final httpClient = client ?? http.Client();
     try {
       final url = Uri.parse('http://$ip:$port/pair');
-      final body = customToken != null && customToken.isNotEmpty
-          ? jsonEncode({'token': customToken})
-          : '{}';
+      final payload = <String, dynamic>{};
+      if (customToken != null && customToken.isNotEmpty) {
+        payload['token'] = customToken;
+      }
+      if (pairingCode != null && pairingCode.trim().isNotEmpty) {
+        payload['pairingCode'] = pairingCode.trim();
+      }
+      final headers = <String, String>{'Content-Type': 'application/json'};
+      if (currentToken != null && currentToken.isNotEmpty) {
+        headers['X-Buddy-Token'] = currentToken;
+      }
       final res = await httpClient.post(
         url,
-        headers: {'Content-Type': 'application/json'},
-        body: body,
+        headers: headers,
+        body: jsonEncode(payload),
       ).timeout(timeout);
 
       if (res.statusCode >= 200 && res.statusCode < 300) {

@@ -181,7 +181,8 @@ fun SetupWizardScreen(
         deviceId = repository.getDeviceIdSync()
         deviceName = QrCodeGenerator.getDeviceName(context)
         localIp = QrCodeGenerator.getLocalIpAddress(context)
-        pairingCode = formatPairingCode(token)
+        val code = repository.getOrCreatePairingCode()
+        pairingCode = formatPairingCode(code)
 
         val payload = QrCodeGenerator.createPairingPayload(
             deviceId = deviceId,

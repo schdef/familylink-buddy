@@ -8,16 +8,23 @@ import androidx.core.content.ContextCompat
 import com.familylink.buddy.child.data.AccessibilityAutoRecovery
 import com.familylink.buddy.child.data.FamilyTimeRepository
 import com.familylink.buddy.child.data.PackageInstallerHelper
+import com.familylink.buddy.child.service.AlarmClockReceiver
+import com.familylink.buddy.child.service.BedtimeScheduleReceiver
 import com.familylink.buddy.child.service.LocalHttpServer
 import com.familylink.buddy.child.service.WidgetUpdateService
 
 /**
- * Handles system boot and package-replacement recovery for background services and accessibility.
+ * Handles system boot and package-replacement recovery for background services, accessibility,
+ * and non-exported bedtime / alarm schedule receivers.
  */
 class BootReceiver : BroadcastReceiver() {
     companion object {
         private const val TAG = "BootReceiver"
         internal const val ACTION_QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
+        internal const val ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED =
+            "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
+        internal const val ACTION_TIME_CHANGED = "android.intent.action.TIME_SET"
+        internal const val ACTION_TIMEZONE_CHANGED = "android.intent.action.TIMEZONE_CHANGED"
 
         /**
          * Returns true if [action] should trigger background service and accessibility recovery.
@@ -26,6 +33,16 @@ class BootReceiver : BroadcastReceiver() {
             return action == Intent.ACTION_BOOT_COMPLETED ||
                 action == ACTION_QUICKBOOT_POWERON ||
                 action == Intent.ACTION_MY_PACKAGE_REPLACED
+        }
+
+        /**
+         * Returns true if [action] should trigger rescheduling of bedtime and kid alarm receivers.
+         */
+        fun isScheduleRescheduleAction(action: String?): Boolean {
+            return isSupportedAction(action) ||
+                action == ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED ||
+                action == ACTION_TIME_CHANGED ||
+                action == ACTION_TIMEZONE_CHANGED
         }
 
         /**
@@ -71,6 +88,27 @@ class BootReceiver : BroadcastReceiver() {
                 ContextCompat.startForegroundService(appContext, serviceIntent)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed starting WidgetUpdateService: ${e.message}", e)
+            }
+        }
+
+        if (action != null && isScheduleRescheduleAction(action)) {
+            try {
+                appContext.sendBroadcast(
+                    Intent(appContext, BedtimeScheduleReceiver::class.java).apply {
+                        this.action = action
+                    }
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed forwarding $action to BedtimeScheduleReceiver", e)
+            }
+            try {
+                appContext.sendBroadcast(
+                    Intent(appContext, AlarmClockReceiver::class.java).apply {
+                        this.action = action
+                    }
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed forwarding $action to AlarmClockReceiver", e)
             }
         }
     }

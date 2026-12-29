@@ -103,6 +103,8 @@ class LocalHttpServer(
         const val PORT = 8085
         const val MAX_JSON_BODY_BYTES = 10 * 1024 * 1024
         const val MAX_VOICE_AUDIO_BYTES = 8 * 1024 * 1024
+        const val MIN_APK_UPLOAD_BYTES = 1024L * 1024L
+        const val MAX_APK_UPLOAD_BYTES = 50L * 1024L * 1024L
         const val FAMILY_CHAT_CHANNEL_ID = "family_chat_messages_v2"
         const val FAMILY_CHAT_NOTIFICATION_ID = 2401
         const val TIME_COIN_CHANNEL_ID = "time_coin_awards"
@@ -113,9 +115,227 @@ class LocalHttpServer(
             "HTTP/1.1 200 OK\r\n" +
                 "Content-Type: text/event-stream\r\n" +
                 "Cache-Control: no-cache\r\n" +
-                "Connection: keep-alive\r\n" +
-                "Access-Control-Allow-Origin: *\r\n\r\n"
+                "Connection: keep-alive\r\n\r\n"
         @Volatile private var instance: LocalHttpServer? = null
+
+        data class PairRequestDecision(
+            val httpStatus: Int,
+            val httpStatusText: String,
+            val includeToken: Boolean = false,
+            val newTokenToPersist: String? = null,
+            val errorMessage: String? = null
+        )
+
+        data class UploadLengthValidationResult(
+            val isValid: Boolean,
+            val contentLength: Long = 0L,
+            val httpStatus: Int = 200,
+            val httpStatusText: String = "OK",
+            val errorMessage: String? = null
+        )
+
+        /**
+         * Thread-safe per-IP sliding-window rate limiter for `/pair` requests.
+         */
+        class PairRateLimiter(
+            private val maxAttempts: Int = 3,
+            private val windowMs: Long = 30_000L,
+            private val clock: () -> Long = { System.currentTimeMillis() }
+        ) {
+            private val attemptsByIp = mutableMapOf<String, MutableList<Long>>()
+
+            @Synchronized
+            fun allowAttempt(clientIp: String): Boolean {
+                val key = clientIp.trim().ifEmpty { "unknown" }
+                val now = clock()
+                val timestamps = attemptsByIp.getOrPut(key) { mutableListOf() }
+                timestamps.removeAll { now - it >= windowMs }
+                if (timestamps.size >= maxAttempts) {
+                    return false
+                }
+                timestamps.add(now)
+                return true
+            }
+        }
+
+        /**
+         * Constant-time string equality check using SHA-256 digests so length differences
+         * do not short-circuit.
+         */
+        fun constantTimeEquals(a: String?, b: String?): Boolean {
+            if (a == null || b == null) return false
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            val digestA = md.digest(a.toByteArray(Charsets.UTF_8))
+            md.reset()
+            val digestB = md.digest(b.toByteArray(Charsets.UTF_8))
+            return java.security.MessageDigest.isEqual(digestA, digestB)
+        }
+
+        /**
+         * Restricts CORS `Access-Control-Allow-Origin` strictly to loopback dev origins.
+         * Returns `null` for all other origins (never emits wildcard `*`).
+         */
+        fun resolveAllowedCorsOrigin(originHeader: String?): String? {
+            val trimmed = originHeader?.trim() ?: return null
+            if (trimmed.isEmpty() || trimmed == "*") return null
+            return try {
+                val uri = java.net.URI(trimmed)
+                val scheme = uri.scheme?.lowercase(Locale.US) ?: return null
+                if (scheme != "http" && scheme != "https") return null
+                val host = uri.host?.lowercase(Locale.US) ?: return null
+                if (host != "localhost" && host != "127.0.0.1") return null
+                if (uri.path.isNotEmpty() && uri.path != "/") return null
+                if (uri.query != null || uri.fragment != null || uri.userInfo != null) return null
+                trimmed
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        /**
+         * Builds SSE response headers, emitting CORS headers only for a validated loopback origin.
+         */
+        fun buildSseResponseHeaders(allowedOrigin: String? = null): String {
+            return if (allowedOrigin != null) {
+                "HTTP/1.1 200 OK\r\n" +
+                    "Content-Type: text/event-stream\r\n" +
+                    "Cache-Control: no-cache\r\n" +
+                    "Connection: keep-alive\r\n" +
+                    "Access-Control-Allow-Origin: $allowedOrigin\r\n" +
+                    "Vary: Origin\r\n\r\n"
+            } else {
+                SSE_RESPONSE_HEADERS
+            }
+        }
+
+        /**
+         * Redacts query parameters from an HTTP request line before writing to Logcat so tokens
+         * passed via `?token=...` never leak into logs.
+         */
+        fun sanitizeRequestLineForLog(firstLine: String): String {
+            if (firstLine.isEmpty()) return ""
+            val parts = firstLine.split(" ")
+            if (parts.size < 2) return firstLine
+            val target = parts[1]
+            val qIdx = target.indexOf('?')
+            if (qIdx < 0) return firstLine
+            val sanitizedTarget = target.substring(0, qIdx)
+            return buildString {
+                append(parts[0])
+                append(' ')
+                append(sanitizedTarget)
+                for (i in 2 until parts.size) {
+                    append(' ')
+                    append(parts[i])
+                }
+            }
+        }
+
+        /**
+         * Validates `Content-Length` strictly for `/upload_update` APK uploads (must be present,
+         * numeric, > 1MB, and <= 50MB).
+         */
+        fun validateUploadContentLength(contentLengthHeader: String?): UploadLengthValidationResult {
+            val raw = contentLengthHeader?.trim()
+            val parsed = raw?.toLongOrNull()
+            if (parsed == null || parsed <= 0L) {
+                return UploadLengthValidationResult(
+                    isValid = false,
+                    httpStatus = 411,
+                    httpStatusText = "Length Required",
+                    errorMessage = "Missing or invalid Content-Length header"
+                )
+            }
+            if (parsed > MAX_APK_UPLOAD_BYTES) {
+                return UploadLengthValidationResult(
+                    isValid = false,
+                    httpStatus = 413,
+                    httpStatusText = "Payload Too Large",
+                    errorMessage = "APK exceeds maximum allowed size of 50 MB"
+                )
+            }
+            if (parsed <= MIN_APK_UPLOAD_BYTES) {
+                return UploadLengthValidationResult(
+                    isValid = false,
+                    httpStatus = 400,
+                    httpStatusText = "Bad Request",
+                    errorMessage = "File size must be greater than 1MB"
+                )
+            }
+            return UploadLengthValidationResult(
+                isValid = true,
+                contentLength = parsed
+            )
+        }
+
+        /**
+         * Evaluates `/pair` requests without disclosing or overwriting the stored device token
+         * for unauthenticated callers.
+         */
+        fun evaluatePairRequest(
+            method: String,
+            storedToken: String,
+            storedPairingCode: String,
+            incomingAuthToken: String?,
+            requestedToken: String?,
+            providedPairingCode: String?
+        ): PairRequestDecision {
+            if (method.equals("GET", ignoreCase = true)) {
+                return PairRequestDecision(
+                    httpStatus = 200,
+                    httpStatusText = "OK",
+                    includeToken = false
+                )
+            }
+
+            val reqTok = requestedToken?.trim().orEmpty()
+            val authTok = incomingAuthToken?.trim().orEmpty()
+            val pairCode = providedPairingCode?.trim().orEmpty()
+
+            if (reqTok.isNotEmpty()) {
+                if (storedToken.isBlank()) {
+                    return PairRequestDecision(
+                        httpStatus = 403,
+                        httpStatusText = "Forbidden",
+                        errorMessage = "Initial token must be set via QR pairing on the child device"
+                    )
+                }
+                if (authTok.isEmpty() || !constantTimeEquals(authTok, storedToken)) {
+                    return PairRequestDecision(
+                        httpStatus = 401,
+                        httpStatusText = "Unauthorized",
+                        errorMessage = "Valid current X-Buddy-Token required to update token"
+                    )
+                }
+                return PairRequestDecision(
+                    httpStatus = 200,
+                    httpStatusText = "OK",
+                    includeToken = true,
+                    newTokenToPersist = reqTok
+                )
+            }
+
+            val hasValidToken = storedToken.isNotBlank() && authTok.isNotEmpty() &&
+                constantTimeEquals(authTok, storedToken)
+            val hasValidPairingCode = storedToken.isNotBlank() &&
+                storedPairingCode.isNotBlank() &&
+                pairCode.isNotEmpty() &&
+                constantTimeEquals(pairCode, storedPairingCode)
+
+            return if (hasValidToken || hasValidPairingCode) {
+                PairRequestDecision(
+                    httpStatus = 200,
+                    httpStatusText = "OK",
+                    includeToken = true
+                )
+            } else {
+                PairRequestDecision(
+                    httpStatus = 401,
+                    httpStatusText = "Unauthorized",
+                    errorMessage = "Valid pairingCode or X-Buddy-Token required"
+                )
+            }
+        }
 
         data class FamilyMessageValidationResult(
             val message: FamilyChatMessage? = null,
@@ -1007,7 +1227,12 @@ class LocalHttpServer(
         fun parseDownloadUrl(bodyJson: JSONObject?, queryParams: Map<String, String>): String {
             val fromBody = bodyJson?.optString("downloadUrl")?.takeIf { it.isNotBlank() }
             val fromQuery = queryParams["downloadUrl"]?.takeIf { it.isNotBlank() }
-            return fromBody ?: fromQuery ?: UpdateManager.FALLBACK_DOWNLOAD_URL
+            val candidate = fromBody ?: fromQuery
+            return if (candidate != null && UpdateManager.isAllowedDownloadUrl(candidate)) {
+                candidate.trim()
+            } else {
+                UpdateManager.FALLBACK_DOWNLOAD_URL
+            }
         }
 
         fun parseIntParam(
@@ -1344,8 +1569,10 @@ class LocalHttpServer(
          */
         fun isAuthorizedRequest(path: String, pairingToken: String, incomingToken: String?): Boolean {
             val isPublicPath = path == "/status" || path == "/pair"
-            if (pairingToken.isEmpty() || isPublicPath) return true
-            return incomingToken != null && incomingToken == pairingToken
+            if (isPublicPath) return true
+            if (pairingToken.isBlank()) return false
+            if (incomingToken.isNullOrBlank()) return false
+            return constantTimeEquals(incomingToken, pairingToken)
         }
 
         /**
@@ -1585,6 +1812,8 @@ class LocalHttpServer(
     private var isRunning = false
     private val isRunningFlow = MutableStateFlow(false)
     private val scope = CoroutineScope(Dispatchers.IO)
+    private val pairRateLimiter = PairRateLimiter()
+    private val currentAllowedOrigin = ThreadLocal<String?>()
 
     fun start() {
         if (isRunning) return
@@ -1656,7 +1885,7 @@ class LocalHttpServer(
             val writer = PrintWriter(client.getOutputStream())
 
             val firstLine = readLineFromStream(rawInput) ?: ""
-            Log.d(TAG, "Received request: $firstLine")
+            Log.d(TAG, "Received request: ${sanitizeRequestLineForLog(firstLine)}")
             if (firstLine.isEmpty()) {
                 client.close()
                 return
@@ -1675,7 +1904,10 @@ class LocalHttpServer(
                 }
             }
 
-            val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
+            currentAllowedOrigin.set(resolveAllowedCorsOrigin(headers["origin"]))
+            val contentLengthHeader = headers["content-length"]
+            val contentLength = contentLengthHeader?.toIntOrNull() ?: 0
+            val clientIp = client.inetAddress?.hostAddress ?: "unknown"
 
             val parts = firstLine.split(" ")
             val method = parts.getOrNull(0) ?: "GET"
@@ -1738,17 +1970,19 @@ class LocalHttpServer(
                 } catch (e: Exception) {
                     null
                 }
-                handlePair(writer, queryParams, bodyJson)
+                handlePair(
+                    writer = writer,
+                    method = method,
+                    clientIp = clientIp,
+                    incomingAuthToken = incomingToken,
+                    queryParams = queryParams,
+                    bodyJson = bodyJson
+                )
             } else if (path == "/upload_update" && method.equals("POST", ignoreCase = true)) {
-                handleUploadUpdate(rawInput, writer, contentLength)
+                handleUploadUpdate(rawInput, writer, contentLengthHeader)
             } else if (path == "/trigger_update" && method.equals("POST", ignoreCase = true)) {
-                val bodyString = readBodyString(rawInput, contentLength)
-                val bodyJson = try {
-                    if (bodyString.isNotBlank()) JSONObject(bodyString) else null
-                } catch (e: Exception) {
-                    null
-                }
-                handleTriggerUpdate(writer, queryParams, bodyJson)
+                readBodyString(rawInput, contentLength)
+                handleTriggerUpdate(writer)
             } else if (path == "/set_schedule") {
                 val bodyString = readBodyString(rawInput, contentLength)
                 val bodyJson = try {
@@ -2090,53 +2324,82 @@ class LocalHttpServer(
         } catch (e: Exception) {
             Log.e(TAG, "Error handling client request", e)
         } finally {
+            currentAllowedOrigin.remove()
             try { client.close() } catch (_: Exception) {}
         }
     }
 
-    private fun handleUploadUpdate(rawInput: InputStream, writer: PrintWriter, contentLength: Int) {
+    private fun handleUploadUpdate(
+        rawInput: InputStream,
+        writer: PrintWriter,
+        contentLengthHeader: String?
+    ) {
+        val lengthValidation = validateUploadContentLength(contentLengthHeader)
+        if (!lengthValidation.isValid) {
+            Log.w(TAG, "Rejected /upload_update Content-Length: ${lengthValidation.errorMessage}")
+            val errJson = JSONObject().apply {
+                put("status", "error")
+                put("message", lengthValidation.errorMessage ?: "Invalid Content-Length")
+            }
+            sendHttpResponse(writer, lengthValidation.httpStatus, lengthValidation.httpStatusText, errJson.toString())
+            return
+        }
+
         val apkFile = File(context.cacheDir, "update_p2p.apk")
+        if (apkFile.exists()) {
+            apkFile.delete()
+        }
         var fileOut: FileOutputStream? = null
         try {
             fileOut = FileOutputStream(apkFile)
             val buffer = ByteArray(8192)
-            var bytesRemaining = if (contentLength > 0) contentLength.toLong() else Long.MAX_VALUE
+            var bytesRemaining = lengthValidation.contentLength
             var totalRead = 0L
 
             while (bytesRemaining > 0) {
                 val toRead = if (bytesRemaining < buffer.size) bytesRemaining.toInt() else buffer.size
                 val read = rawInput.read(buffer, 0, toRead)
                 if (read == -1) break
-                fileOut.write(buffer, 0, read)
                 totalRead += read
-                if (contentLength > 0) {
-                    bytesRemaining -= read
+                if (totalRead > MAX_APK_UPLOAD_BYTES) {
+                    throw IllegalStateException("APK exceeds maximum allowed size of 50 MB")
                 }
+                fileOut.write(buffer, 0, read)
+                bytesRemaining -= read
             }
             fileOut.flush()
         } catch (e: Exception) {
+            apkFile.delete()
             Log.e(TAG, "Error saving uploaded APK", e)
-            sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"${e.message}\"}")
+            sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"Failed to save uploaded APK\"}")
             return
         } finally {
             try {
                 fileOut?.close()
-            } catch (ignored: Exception) {}
+            } catch (_: Exception) {}
         }
 
-        // Validate file size (> 1MB)
-        if (apkFile.length() <= 1024 * 1024) {
-            Log.w(TAG, "Uploaded APK validation failed: size is ${apkFile.length()} bytes, expected > 1MB")
-            sendHttpResponse(writer, 400, "Bad Request", "{\"status\":\"error\",\"message\":\"File size must be greater than 1MB\"}")
+        if (!PackageInstallerHelper.isApkValid(apkFile)) {
+            val size = apkFile.length()
+            apkFile.delete()
+            Log.w(TAG, "Uploaded APK validation failed: size is $size bytes")
+            sendHttpResponse(writer, 400, "Bad Request", "{\"status\":\"error\",\"message\":\"Invalid APK file size\"}")
+            return
+        }
+
+        if (!PackageInstallerHelper.verifyApkSignatureMatchesCurrentApp(context, apkFile)) {
+            apkFile.delete()
+            Log.w(TAG, "Uploaded APK rejected: signature or package name mismatch")
+            sendHttpResponse(writer, 403, "Forbidden", "{\"status\":\"error\",\"message\":\"APK signature verification failed\"}")
             return
         }
 
         try {
-            val success = PackageInstallerHelper.installApk(context, apkFile)
-            if (success) {
+            val result = PackageInstallerHelper.installApkWithResult(context, apkFile)
+            if (result.isSuccess) {
                 val responseJson = JSONObject().apply {
                     put("status", "success")
-                    put("message", "APK received, installer launched")
+                    put("message", "APK verified, installer launched")
                 }
                 sendHttpResponse(writer, 200, "OK", responseJson.toString())
             } else {
@@ -2144,20 +2407,21 @@ class LocalHttpServer(
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error launching package installer for uploaded APK", e)
-            sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"Failed to launch installer: ${e.message}\"}")
+            sendHttpResponse(writer, 500, "Internal Server Error", "{\"status\":\"error\",\"message\":\"Failed to launch installer\"}")
         }
     }
 
-    private fun handleTriggerUpdate(
-        writer: PrintWriter,
-        queryParams: Map<String, String>,
-        bodyJson: JSONObject?
-    ) {
-        val downloadUrl = parseDownloadUrl(bodyJson, queryParams)
+    private fun handleTriggerUpdate(writer: PrintWriter) {
         scope.launch(Dispatchers.IO) {
             try {
-                Log.i(TAG, "Triggering update download from: $downloadUrl")
-                UpdateManager.downloadAndInstallApk(context, downloadUrl)
+                val release = UpdateManager.checkLatestRelease()
+                val verifiedUrl = if (release != null && UpdateManager.isAllowedDownloadUrl(release.downloadUrl)) {
+                    release.downloadUrl
+                } else {
+                    UpdateManager.FALLBACK_DOWNLOAD_URL
+                }
+                Log.i(TAG, "Triggering verified repository update download")
+                UpdateManager.downloadAndInstallApk(context, verifiedUrl)
             } catch (e: Exception) {
                 Log.e(TAG, "Error downloading and installing update", e)
             }
@@ -3334,31 +3598,71 @@ class LocalHttpServer(
 
     private fun handlePair(
         writer: PrintWriter,
+        method: String,
+        clientIp: String,
+        incomingAuthToken: String?,
         queryParams: Map<String, String>,
         bodyJson: JSONObject?
     ) {
+        if (!pairRateLimiter.allowAttempt(clientIp)) {
+            Log.w(TAG, "Rate limit exceeded on /pair")
+            val errJson = JSONObject().apply {
+                put("status", "error")
+                put("error", "Too Many Requests")
+                put("message", "Too many pairing attempts; try again later")
+            }
+            sendHttpResponse(writer, 429, "Too Many Requests", errJson.toString())
+            return
+        }
+
         val deviceId = repository.getDeviceIdSync()
         val deviceName = getDeviceName()
-        val requestedToken = bodyJson?.optString("token")
-            ?: queryParams["token"]
-            ?: ""
+        val storedToken = repository.getOrCreateDeviceTokenSync()
+        val storedPairingCode = repository.getOrCreatePairingCodeSync()
+        val effectiveAuthToken = incomingAuthToken
+            ?: bodyJson?.optString("currentToken")?.takeIf { it.isNotBlank() }
+        val requestedToken = bodyJson?.optString("token")?.takeIf { it.isNotBlank() }
+            ?: queryParams["token"]?.takeIf { it.isNotBlank() }
+        val providedPairingCode = bodyJson?.optString("pairingCode")?.takeIf { it.isNotBlank() }
+            ?: queryParams["pairingCode"]?.takeIf { it.isNotBlank() }
 
-        val tokenToUse = if (requestedToken.isNotBlank()) {
-            scope.launch {
-                repository.updateDeviceToken(requestedToken)
+        val decision = evaluatePairRequest(
+            method = method,
+            storedToken = storedToken,
+            storedPairingCode = storedPairingCode,
+            incomingAuthToken = effectiveAuthToken,
+            requestedToken = requestedToken,
+            providedPairingCode = providedPairingCode
+        )
+
+        if (decision.httpStatus !in 200..299) {
+            val errJson = JSONObject().apply {
+                put("status", "error")
+                put("error", decision.httpStatusText)
+                put("message", decision.errorMessage ?: "Pairing request rejected")
             }
-            requestedToken
+            sendHttpResponse(writer, decision.httpStatus, decision.httpStatusText, errJson.toString())
+            return
+        }
+
+        val tokenToUse = if (!decision.newTokenToPersist.isNullOrBlank()) {
+            runBlocking {
+                repository.updateDeviceToken(decision.newTokenToPersist)
+            }
+            decision.newTokenToPersist
         } else {
-            repository.getOrCreateDeviceTokenSync()
+            storedToken
         }
 
         val responseJson = JSONObject().apply {
-            put("status", "paired")
+            put("status", if (method.equals("GET", ignoreCase = true)) "ready" else "paired")
             put("deviceId", deviceId)
             put("deviceName", deviceName)
-            put("token", tokenToUse)
+            if (decision.includeToken && tokenToUse.isNotBlank()) {
+                put("token", tokenToUse)
+            }
         }
-        sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        sendHttpResponse(writer, decision.httpStatus, decision.httpStatusText, responseJson.toString())
     }
 
     private fun handleGetCallLogs(writer: PrintWriter, queryParams: Map<String, String>) {
@@ -3429,7 +3733,7 @@ class LocalHttpServer(
         try {
             client.tcpNoDelay = true
             val out = BufferedWriter(OutputStreamWriter(client.getOutputStream(), Charsets.UTF_8))
-            out.write(SSE_RESPONSE_HEADERS)
+            out.write(buildSseResponseHeaders(currentAllowedOrigin.get()))
             out.flush()
 
             val dbHelper = CommunicationDatabaseHelper.getInstance(context)
@@ -4052,14 +4356,23 @@ class LocalHttpServer(
         } ?: context.getString(R.string.default_child_device_name)
     }
 
-    private fun sendHttpResponse(writer: PrintWriter, statusCode: Int, statusText: String, body: String) {
+    private fun sendHttpResponse(
+        writer: PrintWriter,
+        statusCode: Int,
+        statusText: String,
+        body: String,
+        allowedOrigin: String? = currentAllowedOrigin.get()
+    ) {
         writer.println("HTTP/1.1 $statusCode $statusText")
         writer.println("Content-Type: application/json")
         writer.println("Content-Length: ${body.toByteArray(Charsets.UTF_8).size}")
-        writer.println("Access-Control-Allow-Origin: *")
-        writer.println("Access-Control-Allow-Methods: GET, POST, OPTIONS, PUT, DELETE")
-        writer.println("Access-Control-Allow-Headers: X-Buddy-Token, Authorization, Content-Type, Accept, Origin")
-        writer.println("Access-Control-Max-Age: 86400")
+        if (allowedOrigin != null) {
+            writer.println("Access-Control-Allow-Origin: $allowedOrigin")
+            writer.println("Vary: Origin")
+            writer.println("Access-Control-Allow-Methods: GET, POST, OPTIONS, PUT, DELETE")
+            writer.println("Access-Control-Allow-Headers: X-Buddy-Token, Authorization, Content-Type, Accept, Origin")
+            writer.println("Access-Control-Max-Age: 86400")
+        }
         writer.println()
         writer.print(body)
         writer.flush()

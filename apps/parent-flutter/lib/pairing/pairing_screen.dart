@@ -355,6 +355,7 @@ class _PairingScreenState extends State<PairingScreen> {
         final pairData = await _repository.pairWithDevice(
           discoveredIp,
           port,
+          pairingCode: code,
           client: widget.httpClient,
         );
 

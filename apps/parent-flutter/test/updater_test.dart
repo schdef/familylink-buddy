@@ -602,7 +602,7 @@ void main() {
       }
     });
 
-    test('P2PUpdaterService.triggerChildDirectUpdate sends POST with token and downloadUrl', () async {
+    test('P2PUpdaterService.triggerChildDirectUpdate sends POST with token and omits untrusted downloadUrl', () async {
       String? capturedBody;
       String? capturedToken;
       final mockClient = MockClient((request) async {
@@ -622,7 +622,8 @@ void main() {
 
       expect(success, isTrue);
       expect(capturedToken, 'test_token');
-      expect(capturedBody, contains('https://example.com/child.apk'));
+      expect(capturedBody, '{}');
+      expect(capturedBody, isNot(contains('example.com')));
     });
 
     testWidgets('Tapping Update Child Tablet displays p2pTransferFailed and direct update button on P2P error', (tester) async {

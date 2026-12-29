@@ -418,6 +418,24 @@ class FamilyTimeRepository(private val context: Context) {
         }
     }
 
+    suspend fun getOrCreatePairingCode(): String {
+        val current = context.dataStore.data.first()[KEY_PAIRING_CODE]
+        if (current != null && PAIRING_CODE_REGEX.matches(current)) {
+            return current
+        }
+        val code = String.format(java.util.Locale.US, "%06d", java.security.SecureRandom().nextInt(1_000_000))
+        context.dataStore.edit { preferences ->
+            preferences[KEY_PAIRING_CODE] = code
+        }
+        return code
+    }
+
+    fun getOrCreatePairingCodeSync(): String {
+        return runBlocking {
+            getOrCreatePairingCode()
+        }
+    }
+
     fun getDeviceIdSync(): String {
         val androidId = try {
             Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
@@ -480,6 +498,8 @@ class FamilyTimeRepository(private val context: Context) {
         private val KEY_VOLUME_ALARM_MAX = intPreferencesKey("volume_alarm_max")
         private val KEY_VOLUME_MUTED = booleanPreferencesKey("volume_muted")
         private val KEY_DEVICE_TOKEN = stringPreferencesKey("device_token")
+        private val KEY_PAIRING_CODE = stringPreferencesKey("pairing_code")
+        private val PAIRING_CODE_REGEX = Regex("^\\d{6}$")
         private val KEY_DEVICE_ID = stringPreferencesKey("device_id")
         private val KEY_TIME_BANK_ENABLED = booleanPreferencesKey("time_bank_enabled")
         private val KEY_TIME_BANK_CHILD_VISIBLE = booleanPreferencesKey("time_bank_child_visible")

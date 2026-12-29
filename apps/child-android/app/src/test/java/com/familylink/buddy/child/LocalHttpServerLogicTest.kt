@@ -283,18 +283,25 @@ class LocalHttpServerLogicTest {
 
     @Test
     fun testTriggerUpdateDownloadUrlParsingFromBody() {
+        val allowedUrl = "https://github.com/schdef/familylink-buddy/releases/download/v1.2.15/child-app-release.apk"
         val bodyJson = JSONObject().apply {
+            put("downloadUrl", allowedUrl)
+        }
+        assertEquals(allowedUrl, LocalHttpServer.parseDownloadUrl(bodyJson, emptyMap()))
+
+        val untrustedBody = JSONObject().apply {
             put("downloadUrl", "https://example.com/builds/child-v2.apk")
         }
-        val parsedUrl = LocalHttpServer.parseDownloadUrl(bodyJson, emptyMap())
-        assertEquals("https://example.com/builds/child-v2.apk", parsedUrl)
+        assertEquals(UpdateManager.FALLBACK_DOWNLOAD_URL, LocalHttpServer.parseDownloadUrl(untrustedBody, emptyMap()))
     }
 
     @Test
     fun testTriggerUpdateDownloadUrlParsingFromQueryParams() {
-        val queryParams = mapOf("downloadUrl" to "https://example.com/query/child.apk")
-        val parsedUrl = LocalHttpServer.parseDownloadUrl(null, queryParams)
-        assertEquals("https://example.com/query/child.apk", parsedUrl)
+        val allowedUrl = "https://raw.githubusercontent.com/schdef/familylink-buddy/main/build/child-app-release.apk"
+        assertEquals(allowedUrl, LocalHttpServer.parseDownloadUrl(null, mapOf("downloadUrl" to allowedUrl)))
+
+        val untrustedQuery = mapOf("downloadUrl" to "https://example.com/query/child.apk")
+        assertEquals(UpdateManager.FALLBACK_DOWNLOAD_URL, LocalHttpServer.parseDownloadUrl(null, untrustedQuery))
     }
 
     @Test
@@ -432,7 +439,7 @@ class LocalHttpServerLogicTest {
         val token = "sec_123"
         assertTrue(LocalHttpServer.isAuthorizedRequest("/status", token, null))
         assertTrue(LocalHttpServer.isAuthorizedRequest("/pair", token, "wrong"))
-        assertTrue(LocalHttpServer.isAuthorizedRequest("/volume_report", "", null))
+        assertFalse(LocalHttpServer.isAuthorizedRequest("/volume_report", "", null))
         assertFalse(LocalHttpServer.isAuthorizedRequest("/volume_report", token, null))
         assertFalse(LocalHttpServer.isAuthorizedRequest("/volume_report", token, "wrong"))
         assertTrue(LocalHttpServer.isAuthorizedRequest("/volume_report", token, token))

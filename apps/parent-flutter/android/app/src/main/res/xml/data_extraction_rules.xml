@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Android 12+ Data Extraction Rules.
-  Declaring explicit <include> rules implicitly excludes all other domains
-  (files, external storage, APK downloads, and cache).
+  Exclude SharedPreferences containing pairing tokens, device IDs, and chat monitor credentials
+  to strictly uphold the zero-cloud principle (AGENTS.md §2.1).
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <include domain="sharedpref" path="FlutterSharedPreferences.xml" />
-        <include domain="sharedpref" path="familylink_chat_monitor_prefs.xml" />
+        <exclude domain="sharedpref" path="FlutterSharedPreferences.xml" />
+        <exclude domain="sharedpref" path="familylink_chat_monitor_prefs.xml" />
     </cloud-backup>
     <device-transfer>
-        <include domain="sharedpref" path="FlutterSharedPreferences.xml" />
-        <include domain="sharedpref" path="familylink_chat_monitor_prefs.xml" />
+        <exclude domain="sharedpref" path="FlutterSharedPreferences.xml" />
+        <exclude domain="sharedpref" path="familylink_chat_monitor_prefs.xml" />
     </device-transfer>
 </data-extraction-rules>

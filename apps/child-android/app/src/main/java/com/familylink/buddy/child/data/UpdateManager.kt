@@ -140,6 +140,31 @@ object UpdateManager {
     }
 
     /**
+     * Allowlist check ensuring self-updates only download over HTTPS from this repository's
+     * GitHub endpoints or GitHub Release CDN redirect hosts without embedded credentials.
+     */
+    fun isAllowedDownloadUrl(rawUrl: String?): Boolean {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) return false
+        return try {
+            val url = URL(trimmed)
+            if (!url.protocol.equals("https", ignoreCase = true)) return false
+            if (!url.userInfo.isNullOrEmpty()) return false
+            val host = url.host.lowercase(java.util.Locale.US)
+            val path = url.path
+            when (host) {
+                "github.com", "raw.githubusercontent.com" ->
+                    path.startsWith("/schdef/familylink-buddy/") && !path.contains("..")
+                "objects.githubusercontent.com", "release-assets.githubusercontent.com" ->
+                    path.startsWith("/") && !path.contains("..")
+                else -> false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
      * Resolves absolute or relative HTTP redirect Location headers against [currentUrl].
      */
     internal fun resolveRedirectUrl(currentUrl: String, location: String): String {
@@ -155,6 +180,14 @@ object UpdateManager {
         downloadUrl: String,
         onProgress: (Float) -> Unit = {}
     ): InstallAttemptResult = withContext(Dispatchers.IO) {
+        if (!isAllowedDownloadUrl(downloadUrl)) {
+            Log.e(TAG, "Rejected disallowed update URL")
+            return@withContext InstallAttemptResult(
+                status = InstallLaunchStatus.FAILED,
+                errorMessage = "Disallowed update URL"
+            )
+        }
+
         val cacheFile = File(context.cacheDir, "update.apk")
         if (cacheFile.exists()) {
             cacheFile.delete()
@@ -168,9 +201,16 @@ object UpdateManager {
 
             // Follow HTTP redirects (GitHub releases redirect to AWS S3/CDN)
             while (redirectCount < maxRedirects) {
+                if (!isAllowedDownloadUrl(currentUrl)) {
+                    Log.e(TAG, "Rejected disallowed redirect URL during update")
+                    return@withContext InstallAttemptResult(
+                        status = InstallLaunchStatus.FAILED,
+                        errorMessage = "Disallowed update redirect URL"
+                    )
+                }
                 val url = URL(currentUrl)
                 connection = (url.openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true
+                    instanceFollowRedirects = false
                     setRequestProperty("User-Agent", "FamilyLinkBuddy-Child")
                     connectTimeout = 15000
                     readTimeout = 30000
@@ -201,6 +241,14 @@ object UpdateManager {
             }
 
             val fileLength = connection.contentLengthLong.let { if (it > 0) it else connection.contentLength.toLong() }
+            if (fileLength > PackageInstallerHelper.MAX_VALID_APK_BYTES) {
+                connection.disconnect()
+                return@withContext InstallAttemptResult(
+                    status = InstallLaunchStatus.FAILED,
+                    errorMessage = "Update APK exceeds maximum allowed size"
+                )
+            }
+
             var lastReportedPercent = -1
             try {
                 connection.inputStream.use { inputStream ->
@@ -210,8 +258,11 @@ object UpdateManager {
                         var bytesRead: Int
 
                         while (inputStream.read(buffer).also { bytesRead = it } != -1) {
-                            outputStream.write(buffer, 0, bytesRead)
                             totalBytesRead += bytesRead
+                            if (totalBytesRead > PackageInstallerHelper.MAX_VALID_APK_BYTES) {
+                                throw IllegalStateException("Update APK exceeds maximum allowed size")
+                            }
+                            outputStream.write(buffer, 0, bytesRead)
                             if (fileLength > 0) {
                                 val progress = (totalBytesRead.toFloat() / fileLength.toFloat()).coerceIn(0f, 1f)
                                 val percent = (progress * 100).toInt()
@@ -239,7 +290,7 @@ object UpdateManager {
             Log.i(TAG, "Downloaded update APK successfully: ${cacheFile.length()} bytes. Triggering installation.")
             return@withContext PackageInstallerHelper.installApkWithResult(context, cacheFile)
         } catch (e: Exception) {
-            Log.e(TAG, "Exception downloading APK from $downloadUrl", e)
+            Log.e(TAG, "Exception downloading update APK", e)
             if (cacheFile.exists()) {
                 cacheFile.delete()
             }

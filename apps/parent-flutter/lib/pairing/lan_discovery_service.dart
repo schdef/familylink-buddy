@@ -94,24 +94,20 @@ class LanDiscoveryService {
           return body;
         }
 
-        // If expected is a 6-digit code or pairing code:
-        // Probe /pair to check if token prefix matches the 6-digit code
+        // If expected is a 6-digit numeric pairing code, verify via POST /pair
+        // using the dedicated pairingCode field (never unauthenticated token leak).
         if (expected.length == 6) {
           try {
             final pairUrl = Uri.parse('http://$ip:$port/pair');
             final pairRes = await httpClient.post(
               pairUrl,
               headers: {'Content-Type': 'application/json'},
-              body: '{}',
+              body: jsonEncode({'pairingCode': expected}),
             ).timeout(timeout);
             if (pairRes.statusCode == 200) {
               final pairData = jsonDecode(pairRes.body) as Map<String, dynamic>;
               final pToken = pairData['token'] as String? ?? '';
-              final pCode = pToken.length >= 6
-                  ? pToken.substring(0, 6).toUpperCase()
-                  : pToken.toUpperCase();
-              if (pCode == expected.toUpperCase() ||
-                  pToken.toUpperCase().contains(expected.toUpperCase())) {
+              if (pToken.isNotEmpty) {
                 return pairData;
               }
             }
