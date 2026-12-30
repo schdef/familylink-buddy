@@ -5,7 +5,7 @@
 > Pause tablets for dinner or homework, stop bedtime Spotify/YouTube playback in 1 tap, manage shared daily screen-time pools, run Time Coin chores, wake kids with a reliable alarm clock, and exchange local Family Chat messages & voice notes — **completely offline on your home Wi-Fi**, with no cloud accounts, Firebase, subscriptions, or external servers.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/Version-v1.2.16-informational.svg)](https://github.com/schdef/familylink-buddy/releases)
+[![Version](https://img.shields.io/badge/Version-v1.2.17-informational.svg)](https://github.com/schdef/familylink-buddy/releases)
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen.svg)]()
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Flutter%20%7C%20Web%20PWA-blue.svg)]()
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local--First-green.svg)]()
@@ -105,8 +105,11 @@ Most third-party parental control apps upload family data, screenshots, and acti
 
 ## 🆕 What's New in 1.2.x (vs. v1.1)
 
-Compared to **v1.1**, the **1.2.x** release series introduces the following features and improvements (latest: **v1.2.16**):
+Compared to **v1.1**, the **1.2.x** release series introduces the following features and improvements (latest: **v1.2.17**):
 
+* **PIN-Gated Child Dashboard & Remote App Launch API (`v1.2.17`):**
+  * **Child Self-Service Dashboard ("My Day" / "Mein Tag")** (`#36`): Added a separate 4-digit Child PIN-gated dashboard in the Child app (`ChildDashboardGate` / `ChildSelfDashboardScreen`) displaying remaining time, today's bonuses (preferring parent-granted category deltas), total cap-hit count (category + per-app, localized `<plurals>`), and a name-only list of installed, non-blacklisted apps still within their active time window and shared category pool. Includes a **Reset Child PIN** action in Parent Menu → Setup & Permissions, `BackHandler` navigation, Material 3 `Surface` touch blocking, 60s midnight rollover refresh, and full DE/EN localization.
+  * **Remote App Launch Endpoint (`POST /launch_app`)** (`#34`): Added a token-authenticated LAN endpoint to launch installed, non-blacklisted apps (`400`/`403`/`404` validation) with an explicit safe `intentFlags` allowlist (`ALLOWED_LAUNCH_APP_INTENT_FLAGS`) and Android 10+ `canDrawOverlays` BAL status reporting (Parent Flutter UI and persistent audit log follow-up tracked on `#34` / `#30`).
 * **Security Audit Hardening (`v1.2.16`):**
   * **Hardened Pairing, Auth & Logging** (`#27`): `GET /pair` no longer exposes tokens; `POST /pair` requires the current token for rotation (`401`/`403`) or a dedicated 6-digit numeric `pairingCode` (persisted via `SecureRandom`), rate-limited to 3 attempts / 30s per IP (`429`); `isAuthorizedRequest` now fails closed with constant-time comparison when tokens are missing/empty; query strings are redacted from logs; wildcard CORS (`*`) is removed in favor of validated loopback origins only.
   * **Verified Updates, Non-Exported Receivers & Cloud-Backup Exclusion:** `/upload_update` enforces 1–50 MB `Content-Length` (`411`/`400`/`413`), signing-certificate SHA-256 matching, and `USER_ACTION_REQUIRED` (removed `UPDATE_PACKAGES_WITHOUT_USER_ACTION`); `/trigger_update` and `UpdateManager` enforce an HTTPS GitHub repo/CDN allowlist on every redirect; `BedtimeScheduleReceiver` and `AlarmClockReceiver` are now `exported="false"` (routed via `BootReceiver`); Parent `backup_rules.xml` & `data_extraction_rules.xml` exclude sensitive `SharedPreferences` (`SecurityAuditRegressionTest.kt`, `security_audit_test.dart`).
@@ -314,7 +317,7 @@ familylink-buddy/
 
 ## 🚀 Installation & Setup
 
-### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.16)
+### 📥 1. Download Pre-Compiled Release Artifacts (v1.2.17)
 Download the latest signed APKs or Web PWA bundle directly from the [GitHub Releases](../../releases) page or from the local `build/` directory:
 * **Child Tablet:** `child-app-release.apk`
 * **Parent Phone:** `parent-app-release.apk`
