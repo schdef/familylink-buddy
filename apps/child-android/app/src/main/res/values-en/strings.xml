@@ -509,4 +509,25 @@
     <string name="pause_mode_banner_subtitle">Tablet paused · see you soon!</string>
     <string name="pause_mode_learning_allowed_pill">📚 Learning apps allowed</string>
     <string name="pause_mode_remaining_label">Remaining</string>
+    <string name="child_dashboard_title">My Day</string>
+    <string name="child_dashboard_remaining_label">Time left today</string>
+    <string name="child_dashboard_remaining_minutes">%1$d min left</string>
+    <string name="child_dashboard_bonus_label">Bonus today</string>
+    <string name="child_dashboard_bonus_today">%1$d min</string>
+    <string name="child_dashboard_cap_hits_label">Limit reached</string>
+    <plurals name="child_dashboard_cap_hits_today">
+        <item quantity="one">%1$d time</item>
+        <item quantity="other">%1$d times</item>
+    </plurals>
+    <string name="child_dashboard_apps_title">Your apps</string>
+    <string name="child_dashboard_no_apps">No apps with time left today</string>
+    <string name="child_dashboard_open_btn">My Day</string>
+    <string name="child_pin_dialog_title_enter">Enter Child PIN</string>
+    <string name="child_pin_dialog_title_set">Set New Child PIN</string>
+    <string name="child_pin_dialog_title_confirm">Confirm Child PIN</string>
+    <string name="child_pin_dialog_subtitle_enter">Enter your 4-digit PIN to open My Day.</string>
+    <string name="child_pin_dialog_subtitle_set">Choose a separate 4-digit PIN for My Day (independent of the Parent PIN).</string>
+    <string name="child_pin_dialog_subtitle_confirm">Re-enter the 4-digit child PIN to confirm.</string>
+    <string name="child_pin_reset_btn">Reset Child PIN</string>
+    <string name="child_pin_reset_toast">Child PIN has been reset</string>
 </resources>

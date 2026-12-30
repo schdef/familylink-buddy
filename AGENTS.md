@@ -140,16 +140,19 @@ cd apps/parent-flutter && flutter test --update-goldens test/generate_readme_scr
 
 ---
 
-## 6. Ticket-Driven Development & Bug-Fix Checklist
+## 6. Ticket-Driven Development & Ticket Update Checklist
 
-1. **Inspect / Create GitHub Ticket:** Read `gh issue view <n> --comments` (or clarify scope and create the ticket before coding).
+> **Applies to every ticket type** — feature, enhancement, bug, security, chore, and release tickets. The GitHub ticket is the source of truth throughout development: update it whenever scope, progress, code, or verification changes.
+
+1. **Inspect / Create GitHub Ticket:** Read `gh issue view <n> --comments` (or clarify scope and create the ticket before coding). Search existing open/closed tickets first to avoid duplicates.
 2. **Write Short PRD & Upfront Criteria:** Define testable `AC-1..AC-n` and note cross-platform JSON / `MethodChannel` contracts.
-3. **Keep Ticket Updated:** Post progress, target version, commit SHA, verification summary, and any open follow-ups.
+3. **Keep Any Ticket Updated During Development:** For **all ticket types** (feature, enhancement, bug, security, chore, release), post progress updates, target version, commit SHA, verification summary, and any open follow-ups via `gh issue comment <n>` / `gh issue edit <n>`. Keep labels, assignees, milestone, and the PRD/AC checklist current; update the ticket when scope changes, code is pushed, or verification results change.
 4. **Local-First & Security:** LAN HTTP port `8085` with `X-Buddy-Token`; zero cloud dependencies.
 5. **Localization Parity:** Update all 3 Android `strings.xml` files and both `AppStringsDe` / `AppStringsEn`.
 6. **Theme & Safe-Area Compliance:** Use `Theme.of(context).colorScheme` and protect modals/lists from the 48dp 3-button nav bar + IME.
-7. **Regression & Unit Tests (Mandatory for Bug Fixes):** Add deterministic tests that would have failed before the fix, plus a guardrail entry in **§2.7** when closing a bug rooted in an OS/lifecycle/parity/release pitfall.
+7. **Regression & Unit Tests (Mandatory for Bug Fixes):** Add deterministic tests that would have failed before the fix, plus a guardrail entry in **§2.7** when closing a bug rooted in an OS/lifecycle/parity/release pitfall. Feature/enhancement tickets must add unit/widget tests covering their acceptance criteria.
 8. **Independent QA Review & Verification:** Verify contract parity, localization, version consistency, and acceptance criteria via an independent Reviewer Sub-Agent; confirm Android `./gradlew test`, `flutter analyze`, Flutter tests, and `./build_release.sh` (incl. `:app:lintVitalRelease`) exit `0`.
+9. **Close Any Completed Ticket:** Close completed tickets of any type with a closing comment (release URL, commit SHA, CI run URL, verification summary, AC checklist) and leave partially implemented tickets open with a status comment.
 
 ---
 
@@ -160,4 +163,4 @@ cd apps/parent-flutter && flutter test --update-goldens test/generate_readme_scr
 - **Update All 5 Version Locations (§2.8):** `build.gradle.kts`, `pubspec.yaml`, `updater_service.dart` (`currentVersion` only — `fallbackTagName`/`userAgent` derive from it), `README.md` (badge, `latest:`, download heading, `What's New`), and `build/parent-app-web/` (via `./build_release.sh --web-only`).
 - **Automated Gate:** Both `version_consistency_test.dart` (Flutter) and `VersionConsistencyTest.kt` (Android) MUST pass before committing/tagging.
 - **Annotated Tag & Push:** Create `git tag -a vX.Y.Z -m "..."` summarizing shipped tickets/changes, then push `origin main` + `vX.Y.Z` to trigger `.github/workflows/release.yml`.
-- **Close Completed Tickets:** Update release notes, close completed GitHub issues (`gh issue close <n> --reason completed`) with release URL, commit SHA, CI run URL, and verification summary. Leave partially implemented tickets open.
+- **Close Completed Tickets (Any Type):** Update release notes, close completed GitHub issues of any type (`gh issue close <n> --reason completed`) with release URL, commit SHA, CI run URL, verification summary, and AC checklist. Leave partially implemented tickets open with a status comment.

@@ -1247,6 +1247,46 @@ class LocalHttpServer(
             return queryParams[key]?.toIntOrNull() ?: defaultValue
         }
 
+        fun parseLaunchAppRequest(
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String>
+        ): LaunchAppRequest {
+            val packageName = parseStringParam(bodyJson, queryParams, "packageName").trim()
+            val intentFlags = when {
+                bodyJson != null && bodyJson.has("intentFlags") && !bodyJson.isNull("intentFlags") ->
+                    bodyJson.optInt("intentFlags", -1).takeIf { it >= 0 }
+                queryParams["intentFlags"] != null ->
+                    queryParams["intentFlags"]?.toIntOrNull()?.takeIf { it >= 0 }
+                else -> null
+            }
+            return LaunchAppRequest(packageName = packageName, intentFlags = intentFlags)
+        }
+
+        /**
+         * Explicit allowlist of safe Activity launch flags accepted over `POST /launch_app`.
+         * Arbitrary flags (e.g. URI permission grants or recents/history overrides) are stripped.
+         */
+        val ALLOWED_LAUNCH_APP_INTENT_FLAGS: Int =
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+
+        fun resolveLaunchAppIntentFlags(requestedFlags: Int?): Int {
+            val sanitized = (requestedFlags?.takeIf { it >= 0 } ?: 0) and ALLOWED_LAUNCH_APP_INTENT_FLAGS
+            return Intent.FLAG_ACTIVITY_NEW_TASK or sanitized
+        }
+
+        fun evaluateLaunchAppDecision(
+            packageName: String,
+            blacklistedPackages: Set<String>
+        ): LaunchAppDecision = when {
+            packageName.isBlank() -> LaunchAppDecision.MISSING_PACKAGE
+            blacklistedPackages.contains(packageName) -> LaunchAppDecision.BLACKLISTED
+            else -> LaunchAppDecision.ALLOWED
+        }
+
         fun parseStringParam(
             bodyJson: JSONObject?,
             queryParams: Map<String, String>,
@@ -2122,6 +2162,8 @@ class LocalHttpServer(
                 handleTakeScreenshot(writer)
             } else if (path == "/close_app") {
                 handleCloseApp(writer)
+            } else if (path == "/launch_app" && method.equals("POST", ignoreCase = true)) {
+                handleLaunchApp(writer, queryParams, parseOptionalJsonBody(rawInput, contentLength))
             } else if (path == "/lock_screen") {
                 handleLockScreen(writer)
             } else if (path == "/toggle_block_app") {
@@ -2584,6 +2626,100 @@ class LocalHttpServer(
         }
     }
 
+    enum class LaunchAppDecision {
+        MISSING_PACKAGE,
+        BLACKLISTED,
+        ALLOWED
+    }
+
+    data class LaunchAppRequest(
+        val packageName: String,
+        val intentFlags: Int? = null
+    )
+
+    /**
+     * Launches an installed non-blacklisted package over LAN (`POST /launch_app`).
+     *
+     * Note: Only blacklisted packages are rejected here; active Pause Mode, allowed time windows,
+     * and exhausted daily limits continue to be enforced by [WifiAccessibilityHelperService].
+     * On Android 10+, background launches from this service rely on `SYSTEM_ALERT_WINDOW` to
+     * bypass BAL restrictions; the response reports `canDrawOverlays` so callers can detect risk.
+     */
+    private fun handleLaunchApp(
+        writer: PrintWriter,
+        queryParams: Map<String, String>,
+        bodyJson: JSONObject?
+    ) {
+        try {
+            val request = parseLaunchAppRequest(bodyJson, queryParams)
+            val packageName = request.packageName
+            val manager = AppLimitsManager.getInstance(context)
+
+            when (evaluateLaunchAppDecision(packageName, manager.getRules().blacklistedPackages)) {
+                LaunchAppDecision.MISSING_PACKAGE -> {
+                    val responseJson = JSONObject().apply {
+                        put("status", "error")
+                        put("message", "Missing 'packageName' parameter")
+                    }
+                    sendHttpResponse(writer, 400, "Bad Request", responseJson.toString())
+                    return
+                }
+                LaunchAppDecision.BLACKLISTED -> {
+                    Log.w(TAG, "Refusing to launch blacklisted app: $packageName")
+                    val responseJson = JSONObject().apply {
+                        put("status", "blocked")
+                        put("packageName", packageName)
+                        put("message", "Package is blacklisted")
+                    }
+                    sendHttpResponse(writer, 403, "Forbidden", responseJson.toString())
+                    return
+                }
+                LaunchAppDecision.ALLOWED -> Unit
+            }
+
+            // Null when the package is not installed or has no launchable activity. A bare
+            // "package:" data URI cannot be used here: it never resolves to the app's own activity.
+            val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+            if (launchIntent == null) {
+                Log.w(TAG, "Cannot launch app, package not found: $packageName")
+                val responseJson = JSONObject().apply {
+                    put("status", "error")
+                    put("message", "Package not found: $packageName")
+                }
+                sendHttpResponse(writer, 404, "Not Found", responseJson.toString())
+                return
+            }
+
+            val canDrawOverlays = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Settings.canDrawOverlays(context)
+            } else {
+                true
+            }
+            if (!canDrawOverlays) {
+                Log.w(TAG, "Launching $packageName from background without SYSTEM_ALERT_WINDOW; Android 10+ BAL may suppress the launch")
+            }
+
+            launchIntent.addFlags(resolveLaunchAppIntentFlags(request.intentFlags))
+            context.startActivity(launchIntent)
+            Log.i(TAG, "Launched app over LAN: $packageName")
+
+            val responseJson = JSONObject().apply {
+                put("status", "success")
+                put("packageName", packageName)
+                put("message", "App launched")
+                put("canDrawOverlays", canDrawOverlays)
+            }
+            sendHttpResponse(writer, 200, "OK", responseJson.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error launching app over LAN", e)
+            val responseJson = JSONObject().apply {
+                put("status", "error")
+                put("message", "Failed to launch app: ${e.message}")
+            }
+            sendHttpResponse(writer, 500, "Internal Server Error", responseJson.toString())
+        }
+    }
+
     private fun handleLockScreen(writer: PrintWriter) {
         try {
             val success = WifiAccessibilityHelperService.lockScreen(context)
@@ -2877,6 +3013,11 @@ class LocalHttpServer(
 
             // Immediately check and intercept foreground app if currently running
             WifiAccessibilityHelperService.checkAndInterceptForeground(context)
+
+            runBlocking {
+                repository.syncFamilyTimeFromAppLimits(manager)
+                FamilyBuddyWidget().updateAll(context)
+            }
 
             val array = JSONArray()
             updatedBlacklist.forEach { array.put(it) }
