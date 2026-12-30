@@ -84,14 +84,28 @@ class WidgetUpdateService : Service() {
             val lockedPackageName: String?
         )
 
+        internal fun isOverlayLocked(
+            totalRemainingMinutes: Int,
+            foregroundLockedApp: AppUsage?
+        ): Boolean {
+            return totalRemainingMinutes <= 0 ||
+                (foregroundLockedApp != null && foregroundLockedApp.effectiveRemainingMinutes <= 0)
+        }
+
+        internal fun resolveForegroundPackage(
+            liveForegroundPkg: String?,
+            fallbackProvider: () -> String?
+        ): String? {
+            return liveForegroundPkg?.takeIf { it.isNotBlank() } ?: fallbackProvider()
+        }
+
         internal fun computeOverlayDismissKey(
             data: FamilyTimeData,
             evaluation: OverlayLockEvaluation
         ): OverlayDismissKey? {
             if (!evaluation.shouldShow) return null
             val lockedPkg = evaluation.foregroundLockedApp?.packageName
-            val isLocked = data.totalRemainingMinutes <= 0 ||
-                ((evaluation.foregroundLockedApp?.remainingMinutes ?: 1) <= 0)
+            val isLocked = isOverlayLocked(data.totalRemainingMinutes, evaluation.foregroundLockedApp)
             return OverlayDismissKey(
                 isLocked = isLocked,
                 lockedPackageName = lockedPkg
@@ -117,8 +131,8 @@ class WidgetUpdateService : Service() {
 
             val fgLockedApp = if (foregroundPkg != null) {
                 data.appUsages.firstOrNull {
-                    val effectiveLeft = minOf(it.remainingMinutes, remaining.coerceAtLeast(0))
-                    it.packageName == foregroundPkg && (it.remainingMinutes <= 0 || effectiveLeft <= 0)
+                    val effectiveLeft = minOf(it.effectiveRemainingMinutes, remaining.coerceAtLeast(0))
+                    it.packageName == foregroundPkg && (it.effectiveRemainingMinutes <= 0 || effectiveLeft <= 0)
                 }
             } else {
                 null
@@ -126,7 +140,7 @@ class WidgetUpdateService : Service() {
 
             val fgGoingToLockApp = if (foregroundPkg != null && fgLockedApp == null) {
                 data.appUsages.firstOrNull {
-                    val effectiveLeft = minOf(it.remainingMinutes, remaining.coerceAtLeast(0))
+                    val effectiveLeft = minOf(it.effectiveRemainingMinutes, remaining.coerceAtLeast(0))
                     it.packageName == foregroundPkg &&
                         effectiveLeft <= 3 &&
                         effectiveLeft > 0 &&
@@ -163,7 +177,7 @@ class WidgetUpdateService : Service() {
                     overlaySecondsRemaining = 0
                 )
                 fgGoingToLockApp != null -> {
-                    val effectiveLeftMin = minOf(fgGoingToLockApp.remainingMinutes, remaining.coerceAtLeast(0))
+                    val effectiveLeftMin = minOf(fgGoingToLockApp.effectiveRemainingMinutes, remaining.coerceAtLeast(0))
                     val nextSecs = if (!isOverlayShown || previousLockedAppPackage != fgGoingToLockApp.packageName) {
                         effectiveLeftMin * 60
                     } else {
@@ -587,7 +601,12 @@ class WidgetUpdateService : Service() {
             overlayView?.findViewById<View>(com.familylink.buddy.child.R.id.closeOverlayButton)?.visibility = View.VISIBLE
         }
 
-        val foregroundPkg = getForegroundPackageName()
+        // Resolve the active foreground package: prefer the live tracked package
+        // (AppLimitsManager, fed by WifiAccessibilityHelperService / UsageEvents) and
+        // fall back to UsageStatsManager-based detection.
+        val foregroundPkg = resolveForegroundPackage(limitsManager.activePackageName) {
+            getForegroundPackageName()
+        }
         val hasCategories = limitsManager.getRules().categories.isNotEmpty()
         val previousAppPkg = foregroundLockedApp?.packageName
         val previousRemaining = overlaySecondsRemaining
@@ -921,12 +940,11 @@ class WidgetUpdateService : Service() {
                 // Fetch current DB details to check for active app locks
                 val currentData = repository.familyTimeData.first()
                 val fgLocked = foregroundLockedApp
-                val isDeviceLocked = currentData.totalRemainingMinutes <= 0
 
                 val elapsedMs = System.currentTimeMillis() - overlayStartTimeMs
                 val remainingSeconds = (overlayTotalSeconds - elapsedMs / 1000f).coerceAtLeast(0f)
 
-                if (isDeviceLocked || (fgLocked != null && fgLocked.remainingMinutes <= 0)) {
+                if (isOverlayLocked(currentData.totalRemainingMinutes, fgLocked)) {
                     // App or Device Lock State: Show LOCK status and correct label
                     overlayView?.findViewById<TextView>(com.familylink.buddy.child.R.id.countdownText)?.text = getString(R.string.text_locked)
                     countdownLabel?.text = fgLocked?.appName ?: getString(R.string.lock_reason_device)
