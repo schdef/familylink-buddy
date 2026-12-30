@@ -1262,9 +1262,20 @@ class LocalHttpServer(
             return LaunchAppRequest(packageName = packageName, intentFlags = intentFlags)
         }
 
+        /**
+         * Explicit allowlist of safe Activity launch flags accepted over `POST /launch_app`.
+         * Arbitrary flags (e.g. URI permission grants or recents/history overrides) are stripped.
+         */
+        val ALLOWED_LAUNCH_APP_INTENT_FLAGS: Int =
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+
         fun resolveLaunchAppIntentFlags(requestedFlags: Int?): Int {
-            val extra = requestedFlags?.takeIf { it >= 0 } ?: 0
-            return Intent.FLAG_ACTIVITY_NEW_TASK or extra
+            val sanitized = (requestedFlags?.takeIf { it >= 0 } ?: 0) and ALLOWED_LAUNCH_APP_INTENT_FLAGS
+            return Intent.FLAG_ACTIVITY_NEW_TASK or sanitized
         }
 
         fun evaluateLaunchAppDecision(
@@ -2626,6 +2637,14 @@ class LocalHttpServer(
         val intentFlags: Int? = null
     )
 
+    /**
+     * Launches an installed non-blacklisted package over LAN (`POST /launch_app`).
+     *
+     * Note: Only blacklisted packages are rejected here; active Pause Mode, allowed time windows,
+     * and exhausted daily limits continue to be enforced by [WifiAccessibilityHelperService].
+     * On Android 10+, background launches from this service rely on `SYSTEM_ALERT_WINDOW` to
+     * bypass BAL restrictions; the response reports `canDrawOverlays` so callers can detect risk.
+     */
     private fun handleLaunchApp(
         writer: PrintWriter,
         queryParams: Map<String, String>,
@@ -2671,6 +2690,15 @@ class LocalHttpServer(
                 return
             }
 
+            val canDrawOverlays = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Settings.canDrawOverlays(context)
+            } else {
+                true
+            }
+            if (!canDrawOverlays) {
+                Log.w(TAG, "Launching $packageName from background without SYSTEM_ALERT_WINDOW; Android 10+ BAL may suppress the launch")
+            }
+
             launchIntent.addFlags(resolveLaunchAppIntentFlags(request.intentFlags))
             context.startActivity(launchIntent)
             Log.i(TAG, "Launched app over LAN: $packageName")
@@ -2679,6 +2707,7 @@ class LocalHttpServer(
                 put("status", "success")
                 put("packageName", packageName)
                 put("message", "App launched")
+                put("canDrawOverlays", canDrawOverlays)
             }
             sendHttpResponse(writer, 200, "OK", responseJson.toString())
         } catch (e: Exception) {
@@ -2984,6 +3013,11 @@ class LocalHttpServer(
 
             // Immediately check and intercept foreground app if currently running
             WifiAccessibilityHelperService.checkAndInterceptForeground(context)
+
+            runBlocking {
+                repository.syncFamilyTimeFromAppLimits(manager)
+                FamilyBuddyWidget().updateAll(context)
+            }
 
             val array = JSONArray()
             updatedBlacklist.forEach { array.put(it) }

@@ -515,7 +515,10 @@
     <string name="child_dashboard_bonus_label">Bonus today</string>
     <string name="child_dashboard_bonus_today">%1$d min</string>
     <string name="child_dashboard_cap_hits_label">Limit reached</string>
-    <string name="child_dashboard_cap_hits_today">%1$d times</string>
+    <plurals name="child_dashboard_cap_hits_today">
+        <item quantity="one">%1$d time</item>
+        <item quantity="other">%1$d times</item>
+    </plurals>
     <string name="child_dashboard_apps_title">Your apps</string>
     <string name="child_dashboard_no_apps">No apps with time left today</string>
     <string name="child_dashboard_open_btn">My Day</string>

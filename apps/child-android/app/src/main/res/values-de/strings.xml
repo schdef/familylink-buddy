@@ -515,9 +515,12 @@
     <string name="child_dashboard_bonus_label">Bonus heute</string>
     <string name="child_dashboard_bonus_today">%1$d Min.</string>
     <string name="child_dashboard_cap_hits_label">Limit erreicht</string>
-    <string name="child_dashboard_cap_hits_today">%1$d Mal</string>
+    <plurals name="child_dashboard_cap_hits_today">
+        <item quantity="one">%1$d Mal</item>
+        <item quantity="other">%1$d Mal</item>
+    </plurals>
     <string name="child_dashboard_apps_title">Deine Apps</string>
-    <string name="child_dashboard_no_apps">Heute noch keine Apps mit Zeit übrig</string>
+    <string name="child_dashboard_no_apps">Heute keine Apps mit verbleibender Zeit</string>
     <string name="child_dashboard_open_btn">Mein Tag</string>
     <string name="child_pin_dialog_title_enter">Kinder-PIN eingeben</string>
     <string name="child_pin_dialog_title_set">Neuen Kinder-PIN festlegen</string>

@@ -1345,5 +1345,30 @@ class LocalHttpServerLogicTest {
 
         val negativeIgnored = LocalHttpServer.resolveLaunchAppIntentFlags(-1)
         assertEquals(android.content.Intent.FLAG_ACTIVITY_NEW_TASK, negativeIgnored)
+
+        val disallowedFlags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+            android.content.Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or
+            android.content.Intent.FLAG_ACTIVITY_NO_HISTORY
+        val sanitizedOnlyDisallowed = LocalHttpServer.resolveLaunchAppIntentFlags(disallowedFlags)
+        assertEquals(android.content.Intent.FLAG_ACTIVITY_NEW_TASK, sanitizedOnlyDisallowed)
+
+        val mixedFlags = LocalHttpServer.resolveLaunchAppIntentFlags(
+            disallowedFlags or
+                android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+        )
+        assertEquals(
+            android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            mixedFlags
+        )
+
+        // /launch_app must never be public
+        val pairedToken = "sec_launch_token_123"
+        assertFalse(LocalHttpServer.isAuthorizedRequest("/launch_app", pairedToken, null))
+        assertFalse(LocalHttpServer.isAuthorizedRequest("/launch_app", pairedToken, "wrong"))
+        assertTrue(LocalHttpServer.isAuthorizedRequest("/launch_app", pairedToken, pairedToken))
     }
 }

@@ -152,6 +152,31 @@ fun ParentMenuScreen(
             )
         }
 
+        if (hasChildPin) {
+            Button(
+                onClick = {
+                    ChildPinStore.clearPin(context)
+                    hasChildPin = false
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.child_pin_reset_toast),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F2833)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.5f))
+            ) {
+                Text(
+                    text = stringResource(R.string.child_pin_reset_btn),
+                    color = Color(0xFFF59E0B),
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp
+                )
+            }
+        }
+
         if (!hasOverlayPermission) {
             PermissionWarningCard(
                 title = stringResource(R.string.perm_title),
@@ -481,24 +506,6 @@ fun ParentMenuScreen(
         }
 
         Spacer(modifier = Modifier.height(10.dp))
-
-        if (hasChildPin) {
-            Button(
-                onClick = {
-                    ChildPinStore.clearPin(context)
-                    hasChildPin = false
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.child_pin_reset_toast),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                },
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F2833))
-            ) {
-                Text(stringResource(R.string.child_pin_reset_btn), color = Color(0xFFF59E0B))
-            }
-        }
 
         Button(
             onClick = {

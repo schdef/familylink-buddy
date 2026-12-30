@@ -1,7 +1,8 @@
 package com.familylink.buddy.child.ui
 
 import android.content.Context
-import androidx.compose.foundation.background
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -38,20 +40,29 @@ const val CHILD_PIN_KEY = "child_pin"
  */
 object ChildPinStore {
 
-    fun getPin(context: Context): String? =
-        context.getSharedPreferences(CHILD_PIN_PREFS, Context.MODE_PRIVATE)
-            .getString(CHILD_PIN_KEY, null)
+    internal fun getPin(prefs: SharedPreferences): String? =
+        prefs.getString(CHILD_PIN_KEY, null)
 
-    fun setPin(context: Context, pin: String): Boolean {
+    internal fun setPin(prefs: SharedPreferences, pin: String): Boolean {
         if (!ParentPinManager.isValidPinFormat(pin)) return false
-        context.getSharedPreferences(CHILD_PIN_PREFS, Context.MODE_PRIVATE)
-            .edit().putString(CHILD_PIN_KEY, pin).apply()
+        prefs.edit().putString(CHILD_PIN_KEY, pin).apply()
         return true
     }
 
+    internal fun clearPin(prefs: SharedPreferences) {
+        prefs.edit().remove(CHILD_PIN_KEY).apply()
+    }
+
+    internal fun hasPin(prefs: SharedPreferences): Boolean = !getPin(prefs).isNullOrBlank()
+
+    fun getPin(context: Context): String? =
+        getPin(context.getSharedPreferences(CHILD_PIN_PREFS, Context.MODE_PRIVATE))
+
+    fun setPin(context: Context, pin: String): Boolean =
+        setPin(context.getSharedPreferences(CHILD_PIN_PREFS, Context.MODE_PRIVATE), pin)
+
     fun clearPin(context: Context) {
-        context.getSharedPreferences(CHILD_PIN_PREFS, Context.MODE_PRIVATE)
-            .edit().remove(CHILD_PIN_KEY).apply()
+        clearPin(context.getSharedPreferences(CHILD_PIN_PREFS, Context.MODE_PRIVATE))
     }
 
     fun hasPin(context: Context): Boolean = !getPin(context).isNullOrBlank()
@@ -77,10 +88,36 @@ fun sumCategoryCapHits(snapshot: DailyUsageSnapshot?): Int {
 }
 
 /**
+ * Sums both per-category and per-app cap-hit counters from a daily usage telemetry snapshot (#36).
+ */
+fun sumTotalCapHits(snapshot: DailyUsageSnapshot?): Int {
+    if (snapshot == null) return 0
+    val categoryHits = sumCategoryCapHits(snapshot)
+    val packageAppCapHits = snapshot.packages.values.sumOf { it.blockedAppCapCount.coerceAtLeast(0) }
+    return categoryHits + packageAppCapHits
+}
+
+/**
  * Sums today's per-category cap-hit counters from the local usage telemetry snapshot (#36).
  */
 fun sumCategoryCapHitsToday(usageTelemetryManager: UsageTelemetryManager?, todayDate: String): Int =
     sumCategoryCapHits(usageTelemetryManager?.getSnapshot(todayDate))
+
+/**
+ * Sums today's per-category and per-app cap-hit counters from the local usage telemetry snapshot (#36).
+ */
+fun sumTotalCapHitsToday(usageTelemetryManager: UsageTelemetryManager?, todayDate: String): Int =
+    sumTotalCapHits(usageTelemetryManager?.getSnapshot(todayDate))
+
+private fun isChildPackageInstalled(context: Context, packageName: String): Boolean {
+    if (packageName.isEmpty()) return false
+    return try {
+        context.packageManager.getPackageInfo(packageName, 0)
+        true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    }
+}
 
 /**
  * Computes effective remaining minutes for an app, clamping against its shared category pool
@@ -102,23 +139,26 @@ internal fun effectiveAppRemainingMinutes(app: AppUsage): Int {
  * Pure mapping from repository state into the child-facing summary (#36).
  *
  * - Remaining minutes are clamped to `>= 0`.
- * - Bonuses only count when the Time Bank delta was recorded today.
- * - The app list shows only names of non-blacklisted apps in active time windows that still
- *   have time left after clamping to their shared category pool.
+ * - Bonuses prefer `familyData.timeBankDeltaMinutes` when categories exist (capturing parent-granted
+ *   bonus minutes via `POST /add_bonus_minutes`), falling back to today's Time Bank delta.
+ * - The app list shows only names of installed, non-blacklisted apps in active time windows that
+ *   still have time left after clamping to their shared category pool.
  */
 fun computeChildSelfDashboardSummary(
     familyData: FamilyTimeData,
     timeBankState: TimeBankState,
     todayDate: String,
     capHitCount: Int,
-    blacklistedPackages: Set<String> = emptySet()
+    blacklistedPackages: Set<String> = emptySet(),
+    isPackageInstalled: (String) -> Boolean = { true }
 ): ChildSelfDashboardSummary {
     val remaining = familyData.safeRemainingMinutes
-    val bonusesToday = if (timeBankState.deltaDate == todayDate) {
-        timeBankState.todayDeltaMinutes.coerceAtLeast(0)
+    val rawBonusDelta = if (familyData.categories.isNotEmpty() && familyData.timeBankDeltaMinutes != 0) {
+        familyData.timeBankDeltaMinutes
     } else {
-        0
+        timeBankState.effectiveTodayDelta(todayDate)
     }
+    val bonusesToday = rawBonusDelta.coerceAtLeast(0)
     val outsideWindowCategoryIds = familyData.categories
         .filter { it.isOutsideTimeWindow }
         .map { it.id }
@@ -126,6 +166,7 @@ fun computeChildSelfDashboardSummary(
     val remainingApps = familyData.appUsages
         .filter { app ->
             app.appName.isNotBlank() &&
+                isPackageInstalled(app.packageName) &&
                 app.packageName !in blacklistedPackages &&
                 app.categoryId !in outsideWindowCategoryIds &&
                 effectiveAppRemainingMinutes(app) > 0
@@ -160,6 +201,7 @@ fun ChildDashboardGate(
 
     if (isUnlocked) {
         var todayDate by remember { mutableStateOf(childDashboardTodayDate()) }
+        var refreshTick by remember { mutableIntStateOf(0) }
         LaunchedEffect(isUnlocked) {
             while (true) {
                 delay(60_000L)
@@ -167,21 +209,23 @@ fun ChildDashboardGate(
                 if (current != todayDate) {
                     todayDate = current
                 }
+                refreshTick++
             }
         }
-        val blacklistedPackages = remember(familyData, todayDate) {
+        val blacklistedPackages = remember(familyData, todayDate, refreshTick) {
             AppLimitsManager.getInstance(context).getRules().blacklistedPackages
         }
-        val summary = remember(familyData, timeBankState, todayDate, blacklistedPackages) {
+        val summary = remember(familyData, timeBankState, todayDate, blacklistedPackages, refreshTick) {
             computeChildSelfDashboardSummary(
                 familyData = familyData,
                 timeBankState = timeBankState,
                 todayDate = todayDate,
-                capHitCount = sumCategoryCapHitsToday(
+                capHitCount = sumTotalCapHitsToday(
                     UsageTelemetryManager.getInstance(context),
                     todayDate
                 ),
-                blacklistedPackages = blacklistedPackages
+                blacklistedPackages = blacklistedPackages,
+                isPackageInstalled = { pkg -> isChildPackageInstalled(context, pkg) }
             )
         }
         ChildSelfDashboardScreen(
@@ -223,15 +267,15 @@ fun ChildSelfDashboardScreen(
     onDismiss: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colorScheme.background)
-            .systemBarsPadding()
+    // Material 3 Surface consumes non-scroll taps so gestures cannot pass through to the main screen behind.
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = colorScheme.background
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .systemBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -263,7 +307,7 @@ fun ChildSelfDashboardScreen(
 
             ChildDashboardStatCard(
                 label = stringResource(R.string.child_dashboard_cap_hits_label),
-                value = stringResource(R.string.child_dashboard_cap_hits_today, data.capHitCount),
+                value = pluralStringResource(R.plurals.child_dashboard_cap_hits_today, data.capHitCount, data.capHitCount),
                 valueColor = if (data.capHitCount > 0) colorScheme.error else colorScheme.onSurfaceVariant
             )
 
