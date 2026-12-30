@@ -76,7 +76,7 @@ class ReleaseInfo {
 
 class UpdaterService {
   static const MethodChannel _platform = MethodChannel('com.familylink.buddy.parent/updater');
-  static const String currentVersion = '1.2.17';
+  static const String currentVersion = '1.2.18';
   static const String fallbackTagName = 'v$currentVersion';
   static const String userAgent = 'FamilyLinkBuddy-Parent/$currentVersion';
 
