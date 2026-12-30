@@ -894,6 +894,57 @@ class WidgetAndUiLogicTest {
         assertNull(WidgetUpdateService.computeOverlayDismissKey(refreshedData, refreshedEval))
     }
 
+    /**
+     * Bug #38 review follow-up: startOverlayCountdown() must classify an exhausted shared
+     * category as locked even when per-app remainingMinutes > 0 and other categories remain.
+     */
+    @Test
+    fun testIsOverlayLocked_sharedCategoryExhaustedWithOtherCategoryRemaining() {
+        val exhaustedSharedApp = AppUsage(
+            packageName = "com.game.b",
+            appName = "Game B",
+            usedMinutes = 10,
+            limitMinutes = 30,
+            categoryId = "cat_games",
+            categoryName = "Games",
+            categoryRemainingMinutes = 0
+        )
+        val appWith3MinLeft = exhaustedSharedApp.copy(categoryRemainingMinutes = 3)
+
+        assertTrue(WidgetUpdateService.isOverlayLocked(55, exhaustedSharedApp))
+        assertFalse(WidgetUpdateService.isOverlayLocked(55, appWith3MinLeft))
+        assertTrue(WidgetUpdateService.isOverlayLocked(0, null))
+        assertFalse(WidgetUpdateService.isOverlayLocked(5, null))
+    }
+
+    /**
+     * Bug #38 AC-4 review follow-up: resolveForegroundPackage prefers non-blank live tracking
+     * (without calling fallback) and falls back when live package is null or blank.
+     */
+    @Test
+    fun testResolveForegroundPackage_prefersLiveAndIgnoresBlank() {
+        var fallbackCalls = 0
+        val liveResult = WidgetUpdateService.resolveForegroundPackage("com.game.live") {
+            fallbackCalls++
+            "com.fallback"
+        }
+        assertEquals("com.game.live", liveResult)
+        assertEquals(0, fallbackCalls)
+
+        assertEquals(
+            "com.fallback",
+            WidgetUpdateService.resolveForegroundPackage(null) { "com.fallback" }
+        )
+        assertEquals(
+            "com.fallback",
+            WidgetUpdateService.resolveForegroundPackage("") { "com.fallback" }
+        )
+        assertEquals(
+            "com.fallback",
+            WidgetUpdateService.resolveForegroundPackage("   ") { "com.fallback" }
+        )
+    }
+
     // -------------------------------------------------------------------------
     // 6. FamilyBuddyWidget
     // -------------------------------------------------------------------------
