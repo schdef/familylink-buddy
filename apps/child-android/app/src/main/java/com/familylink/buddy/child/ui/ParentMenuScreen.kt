@@ -76,6 +76,7 @@ fun ParentMenuScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var hasChildPin by remember { mutableStateOf(ChildPinStore.hasPin(context)) }
 
     Column(
         modifier = Modifier
@@ -480,6 +481,24 @@ fun ParentMenuScreen(
         }
 
         Spacer(modifier = Modifier.height(10.dp))
+
+        if (hasChildPin) {
+            Button(
+                onClick = {
+                    ChildPinStore.clearPin(context)
+                    hasChildPin = false
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.child_pin_reset_toast),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F2833))
+            ) {
+                Text(stringResource(R.string.child_pin_reset_btn), color = Color(0xFFF59E0B))
+            }
+        }
 
         Button(
             onClick = {

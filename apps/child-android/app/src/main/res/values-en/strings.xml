@@ -518,5 +518,13 @@
     <string name="child_dashboard_cap_hits_today">%1$d times</string>
     <string name="child_dashboard_apps_title">Your apps</string>
     <string name="child_dashboard_no_apps">No apps with time left today</string>
-    <string name="child_dashboard_open_btn">Mein Tag</string>
+    <string name="child_dashboard_open_btn">My Day</string>
+    <string name="child_pin_dialog_title_enter">Enter Child PIN</string>
+    <string name="child_pin_dialog_title_set">Set New Child PIN</string>
+    <string name="child_pin_dialog_title_confirm">Confirm Child PIN</string>
+    <string name="child_pin_dialog_subtitle_enter">Enter your 4-digit PIN to open My Day.</string>
+    <string name="child_pin_dialog_subtitle_set">Choose a separate 4-digit PIN for My Day (independent of the Parent PIN).</string>
+    <string name="child_pin_dialog_subtitle_confirm">Re-enter the 4-digit child PIN to confirm.</string>
+    <string name="child_pin_reset_btn">Reset Child PIN</string>
+    <string name="child_pin_reset_toast">Child PIN has been reset</string>
 </resources>

@@ -18,9 +18,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.familylink.buddy.child.R
+import com.familylink.buddy.child.data.AppLimitsManager
+import com.familylink.buddy.child.data.AppUsage
+import com.familylink.buddy.child.data.DailyUsageSnapshot
 import com.familylink.buddy.child.data.FamilyTimeData
+import com.familylink.buddy.child.data.ParentPinManager
 import com.familylink.buddy.child.data.TimeBankState
 import com.familylink.buddy.child.data.UsageTelemetryManager
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -37,9 +42,11 @@ object ChildPinStore {
         context.getSharedPreferences(CHILD_PIN_PREFS, Context.MODE_PRIVATE)
             .getString(CHILD_PIN_KEY, null)
 
-    fun setPin(context: Context, pin: String) {
+    fun setPin(context: Context, pin: String): Boolean {
+        if (!ParentPinManager.isValidPinFormat(pin)) return false
         context.getSharedPreferences(CHILD_PIN_PREFS, Context.MODE_PRIVATE)
             .edit().putString(CHILD_PIN_KEY, pin).apply()
+        return true
     }
 
     fun clearPin(context: Context) {
@@ -62,11 +69,33 @@ data class ChildSelfDashboardSummary(
 )
 
 /**
+ * Sums per-category cap-hit counters from a daily usage telemetry snapshot (#36).
+ */
+fun sumCategoryCapHits(snapshot: DailyUsageSnapshot?): Int {
+    if (snapshot == null) return 0
+    return snapshot.categories.values.sumOf { it.capHitCount.coerceAtLeast(0) }
+}
+
+/**
  * Sums today's per-category cap-hit counters from the local usage telemetry snapshot (#36).
  */
-fun sumCategoryCapHitsToday(usageTelemetryManager: UsageTelemetryManager?, todayDate: String): Int {
-    val snapshot = usageTelemetryManager?.getSnapshot(todayDate) ?: return 0
-    return snapshot.categories.values.sumOf { it.capHitCount.coerceAtLeast(0) }
+fun sumCategoryCapHitsToday(usageTelemetryManager: UsageTelemetryManager?, todayDate: String): Int =
+    sumCategoryCapHits(usageTelemetryManager?.getSnapshot(todayDate))
+
+/**
+ * Computes effective remaining minutes for an app, clamping against its shared category pool
+ * when [AppUsage.categoryRemainingMinutes] is populated (consistent with `FamilyBuddyWidget`).
+ */
+internal fun effectiveAppRemainingMinutes(app: AppUsage): Int {
+    if (app.categoryRemainingMinutes >= 0) {
+        val categoryRemaining = app.categoryRemainingMinutes.coerceAtLeast(0)
+        return if (app.hasIndividualCap) {
+            minOf(app.remainingMinutes, categoryRemaining)
+        } else {
+            categoryRemaining
+        }
+    }
+    return app.remainingMinutes
 }
 
 /**
@@ -74,13 +103,15 @@ fun sumCategoryCapHitsToday(usageTelemetryManager: UsageTelemetryManager?, today
  *
  * - Remaining minutes are clamped to `>= 0`.
  * - Bonuses only count when the Time Bank delta was recorded today.
- * - The app list shows only names of apps that still have time left.
+ * - The app list shows only names of non-blacklisted apps in active time windows that still
+ *   have time left after clamping to their shared category pool.
  */
 fun computeChildSelfDashboardSummary(
     familyData: FamilyTimeData,
     timeBankState: TimeBankState,
     todayDate: String,
-    capHitCount: Int
+    capHitCount: Int,
+    blacklistedPackages: Set<String> = emptySet()
 ): ChildSelfDashboardSummary {
     val remaining = familyData.safeRemainingMinutes
     val bonusesToday = if (timeBankState.deltaDate == todayDate) {
@@ -88,8 +119,17 @@ fun computeChildSelfDashboardSummary(
     } else {
         0
     }
+    val outsideWindowCategoryIds = familyData.categories
+        .filter { it.isOutsideTimeWindow }
+        .map { it.id }
+        .toSet()
     val remainingApps = familyData.appUsages
-        .filter { it.remainingMinutes > 0 && it.appName.isNotBlank() }
+        .filter { app ->
+            app.appName.isNotBlank() &&
+                app.packageName !in blacklistedPackages &&
+                app.categoryId !in outsideWindowCategoryIds &&
+                effectiveAppRemainingMinutes(app) > 0
+        }
         .map { it.appName }
         .distinct()
     return ChildSelfDashboardSummary(
@@ -119,8 +159,20 @@ fun ChildDashboardGate(
     var storedPin by remember { mutableStateOf(ChildPinStore.getPin(context)) }
 
     if (isUnlocked) {
-        val todayDate = remember { childDashboardTodayDate() }
-        val summary = remember(familyData, timeBankState, todayDate) {
+        var todayDate by remember { mutableStateOf(childDashboardTodayDate()) }
+        LaunchedEffect(isUnlocked) {
+            while (true) {
+                delay(60_000L)
+                val current = childDashboardTodayDate()
+                if (current != todayDate) {
+                    todayDate = current
+                }
+            }
+        }
+        val blacklistedPackages = remember(familyData, todayDate) {
+            AppLimitsManager.getInstance(context).getRules().blacklistedPackages
+        }
+        val summary = remember(familyData, timeBankState, todayDate, blacklistedPackages) {
             computeChildSelfDashboardSummary(
                 familyData = familyData,
                 timeBankState = timeBankState,
@@ -128,7 +180,8 @@ fun ChildDashboardGate(
                 capHitCount = sumCategoryCapHitsToday(
                     UsageTelemetryManager.getInstance(context),
                     todayDate
-                )
+                ),
+                blacklistedPackages = blacklistedPackages
             )
         }
         ChildSelfDashboardScreen(
@@ -140,11 +193,20 @@ fun ChildDashboardGate(
         ParentPinDialog(
             mode = mode,
             storedPin = storedPin,
+            titleEnterRes = R.string.child_pin_dialog_title_enter,
+            titleSetRes = R.string.child_pin_dialog_title_set,
+            titleConfirmRes = R.string.child_pin_dialog_title_confirm,
+            subtitleEnterRes = R.string.child_pin_dialog_subtitle_enter,
+            subtitleSetRes = R.string.child_pin_dialog_subtitle_set,
+            subtitleConfirmRes = R.string.child_pin_dialog_subtitle_confirm,
+            iconEnter = "🎨",
+            iconSet = "🔑",
             onSuccess = { isUnlocked = true },
             onPinSet = { pin ->
-                ChildPinStore.setPin(context, pin)
-                storedPin = pin
-                isUnlocked = true
+                if (ChildPinStore.setPin(context, pin)) {
+                    storedPin = pin
+                    isUnlocked = true
+                }
             },
             onDismiss = onDismiss
         )
@@ -160,10 +222,12 @@ fun ChildSelfDashboardScreen(
     data: ChildSelfDashboardSummary,
     onDismiss: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0B0C10))
+            .background(colorScheme.background)
+            .systemBarsPadding()
     ) {
         Column(
             modifier = Modifier
@@ -176,7 +240,7 @@ fun ChildSelfDashboardScreen(
                 text = stringResource(R.string.child_dashboard_title),
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF66FCF1)
+                color = colorScheme.primary
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -184,7 +248,7 @@ fun ChildSelfDashboardScreen(
             ChildDashboardStatCard(
                 label = stringResource(R.string.child_dashboard_remaining_label),
                 value = stringResource(R.string.child_dashboard_remaining_minutes, data.remainingMinutes),
-                valueColor = if (data.remainingMinutes > 0) Color(0xFF34D399) else Color(0xFFEF4444)
+                valueColor = if (data.remainingMinutes > 0) colorScheme.primary else colorScheme.error
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -192,7 +256,7 @@ fun ChildSelfDashboardScreen(
             ChildDashboardStatCard(
                 label = stringResource(R.string.child_dashboard_bonus_label),
                 value = stringResource(R.string.child_dashboard_bonus_today, data.bonusesTodayMinutes),
-                valueColor = Color(0xFFF59E0B)
+                valueColor = colorScheme.tertiary
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -200,7 +264,7 @@ fun ChildSelfDashboardScreen(
             ChildDashboardStatCard(
                 label = stringResource(R.string.child_dashboard_cap_hits_label),
                 value = stringResource(R.string.child_dashboard_cap_hits_today, data.capHitCount),
-                valueColor = if (data.capHitCount > 0) Color(0xFFF87171) else Color(0xFF94A3B8)
+                valueColor = if (data.capHitCount > 0) colorScheme.error else colorScheme.onSurfaceVariant
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -209,7 +273,7 @@ fun ChildSelfDashboardScreen(
                 text = stringResource(R.string.child_dashboard_apps_title),
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
+                color = colorScheme.onBackground,
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -218,7 +282,7 @@ fun ChildSelfDashboardScreen(
                 Text(
                     text = stringResource(R.string.child_dashboard_no_apps),
                     fontSize = 13.sp,
-                    color = Color(0xFF94A3B8),
+                    color = colorScheme.onSurfaceVariant,
                     modifier = Modifier.fillMaxWidth()
                 )
             } else {
@@ -230,12 +294,12 @@ fun ChildSelfDashboardScreen(
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFF1F2833)
+                            color = colorScheme.surface
                         ) {
                             Text(
                                 text = appName,
                                 fontSize = 14.sp,
-                                color = Color.White,
+                                color = colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
@@ -252,12 +316,12 @@ fun ChildSelfDashboardScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF1F2833),
-                    contentColor = Color.White
+                    containerColor = colorScheme.surface,
+                    contentColor = colorScheme.onSurface
                 )
             ) {
                 Text(
-                    text = stringResource(R.string.btn_cancel),
+                    text = stringResource(R.string.btn_close),
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -271,13 +335,14 @@ private fun ChildDashboardStatCard(
     value: String,
     valueColor: Color
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF161F28)),
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
         border = androidx.compose.foundation.BorderStroke(
             width = 1.dp,
-            color = Color(0xFF45A29E).copy(alpha = 0.25f)
+            color = colorScheme.secondary.copy(alpha = 0.25f)
         )
     ) {
         Column(
@@ -289,7 +354,7 @@ private fun ChildDashboardStatCard(
             Text(
                 text = label,
                 fontSize = 13.sp,
-                color = Color(0xFFC5C6C7),
+                color = colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(4.dp))

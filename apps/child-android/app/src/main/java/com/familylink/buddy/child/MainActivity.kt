@@ -447,19 +447,22 @@ class MainActivity : ComponentActivity() {
                                     .padding(horizontal = 20.dp, vertical = 18.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                // Clean Top Bar: App Title + Subtle Parent Lock Button
+                                // Clean Top Bar: App Title + Parent Lock & Child Dashboard Buttons
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(top = 4.dp, bottom = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
                                         text = stringResource(R.string.main_title),
-                                        fontSize = 22.sp,
+                                        fontSize = 20.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF66FCF1)
+                                        color = Color(0xFF66FCF1),
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
                                     )
 
                                     Surface(
@@ -824,6 +827,9 @@ class MainActivity : ComponentActivity() {
 
                             // Child self dashboard overlay (#36) — drawn on top of the main UI
                             if (showChildDashboard) {
+                                BackHandler {
+                                    showChildDashboard = false
+                                }
                                 ChildDashboardGate(
                                     context = LocalContext.current,
                                     familyData = familyData,

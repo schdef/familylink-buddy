@@ -1,5 +1,6 @@
 package com.familylink.buddy.child.ui
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -107,6 +108,14 @@ internal fun reduceParentPinKeyPress(
 fun ParentPinDialog(
     mode: ParentPinDialogMode = ParentPinDialogMode.ENTER_PIN,
     storedPin: String? = null,
+    @StringRes titleEnterRes: Int = R.string.pin_dialog_title_enter,
+    @StringRes titleSetRes: Int = R.string.pin_dialog_title_set,
+    @StringRes titleConfirmRes: Int = R.string.pin_dialog_title_confirm,
+    @StringRes subtitleEnterRes: Int = R.string.pin_dialog_subtitle_enter,
+    @StringRes subtitleSetRes: Int = R.string.pin_dialog_subtitle_set,
+    @StringRes subtitleConfirmRes: Int = R.string.pin_dialog_subtitle_confirm,
+    iconEnter: String = "🔒",
+    iconSet: String = "🔑",
     onSuccess: () -> Unit = {},
     onPinSet: (String) -> Unit = {},
     onDismiss: () -> Unit
@@ -150,7 +159,7 @@ fun ParentPinDialog(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (mode == ParentPinDialogMode.ENTER_PIN) "🔒" else "🔑",
+                        text = if (mode == ParentPinDialogMode.ENTER_PIN) iconEnter else iconSet,
                         fontSize = 24.sp
                     )
                 }
@@ -159,9 +168,9 @@ fun ParentPinDialog(
 
                 // Title
                 val title = when {
-                    mode == ParentPinDialogMode.ENTER_PIN -> stringResource(R.string.pin_dialog_title_enter)
-                    firstEnteredPin == null -> stringResource(R.string.pin_dialog_title_set)
-                    else -> stringResource(R.string.pin_dialog_title_confirm)
+                    mode == ParentPinDialogMode.ENTER_PIN -> stringResource(titleEnterRes)
+                    firstEnteredPin == null -> stringResource(titleSetRes)
+                    else -> stringResource(titleConfirmRes)
                 }
 
                 Text(
@@ -174,9 +183,9 @@ fun ParentPinDialog(
 
                 // Subtitle
                 val subtitle = when {
-                    mode == ParentPinDialogMode.ENTER_PIN -> stringResource(R.string.pin_dialog_subtitle_enter)
-                    firstEnteredPin == null -> stringResource(R.string.pin_dialog_subtitle_set)
-                    else -> stringResource(R.string.pin_dialog_subtitle_confirm)
+                    mode == ParentPinDialogMode.ENTER_PIN -> stringResource(subtitleEnterRes)
+                    firstEnteredPin == null -> stringResource(subtitleSetRes)
+                    else -> stringResource(subtitleConfirmRes)
                 }
 
                 Text(

@@ -519,4 +519,12 @@
     <string name="child_dashboard_apps_title">Deine Apps</string>
     <string name="child_dashboard_no_apps">Heute noch keine Apps mit Zeit übrig</string>
     <string name="child_dashboard_open_btn">Mein Tag</string>
+    <string name="child_pin_dialog_title_enter">Kinder-PIN eingeben</string>
+    <string name="child_pin_dialog_title_set">Neuen Kinder-PIN festlegen</string>
+    <string name="child_pin_dialog_title_confirm">Kinder-PIN bestätigen</string>
+    <string name="child_pin_dialog_subtitle_enter">Gib deinen 4-stelligen PIN ein, um „Mein Tag“ zu öffnen.</string>
+    <string name="child_pin_dialog_subtitle_set">Wähle einen eigenen 4-stelligen PIN für „Mein Tag“ (getrennt vom Eltern-PIN).</string>
+    <string name="child_pin_dialog_subtitle_confirm">Gib den 4-stelligen Kinder-PIN zur Bestätigung erneut ein.</string>
+    <string name="child_pin_reset_btn">Kinder-PIN zurücksetzen</string>
+    <string name="child_pin_reset_toast">Kinder-PIN wurde zurückgesetzt</string>
 </resources>

@@ -1247,6 +1247,35 @@ class LocalHttpServer(
             return queryParams[key]?.toIntOrNull() ?: defaultValue
         }
 
+        fun parseLaunchAppRequest(
+            bodyJson: JSONObject?,
+            queryParams: Map<String, String>
+        ): LaunchAppRequest {
+            val packageName = parseStringParam(bodyJson, queryParams, "packageName").trim()
+            val intentFlags = when {
+                bodyJson != null && bodyJson.has("intentFlags") && !bodyJson.isNull("intentFlags") ->
+                    bodyJson.optInt("intentFlags", -1).takeIf { it >= 0 }
+                queryParams["intentFlags"] != null ->
+                    queryParams["intentFlags"]?.toIntOrNull()?.takeIf { it >= 0 }
+                else -> null
+            }
+            return LaunchAppRequest(packageName = packageName, intentFlags = intentFlags)
+        }
+
+        fun resolveLaunchAppIntentFlags(requestedFlags: Int?): Int {
+            val extra = requestedFlags?.takeIf { it >= 0 } ?: 0
+            return Intent.FLAG_ACTIVITY_NEW_TASK or extra
+        }
+
+        fun evaluateLaunchAppDecision(
+            packageName: String,
+            blacklistedPackages: Set<String>
+        ): LaunchAppDecision = when {
+            packageName.isBlank() -> LaunchAppDecision.MISSING_PACKAGE
+            blacklistedPackages.contains(packageName) -> LaunchAppDecision.BLACKLISTED
+            else -> LaunchAppDecision.ALLOWED
+        }
+
         fun parseStringParam(
             bodyJson: JSONObject?,
             queryParams: Map<String, String>,
@@ -2586,32 +2615,47 @@ class LocalHttpServer(
         }
     }
 
+    enum class LaunchAppDecision {
+        MISSING_PACKAGE,
+        BLACKLISTED,
+        ALLOWED
+    }
+
+    data class LaunchAppRequest(
+        val packageName: String,
+        val intentFlags: Int? = null
+    )
+
     private fun handleLaunchApp(
         writer: PrintWriter,
         queryParams: Map<String, String>,
         bodyJson: JSONObject?
     ) {
         try {
-            val packageName = parseStringParam(bodyJson, queryParams, "packageName").trim()
-            if (packageName.isBlank()) {
-                val responseJson = JSONObject().apply {
-                    put("status", "error")
-                    put("message", "Missing 'packageName' parameter")
-                }
-                sendHttpResponse(writer, 400, "Bad Request", responseJson.toString())
-                return
-            }
-
+            val request = parseLaunchAppRequest(bodyJson, queryParams)
+            val packageName = request.packageName
             val manager = AppLimitsManager.getInstance(context)
-            if (manager.getRules().blacklistedPackages.contains(packageName)) {
-                Log.w(TAG, "Refusing to launch blacklisted app: $packageName")
-                val responseJson = JSONObject().apply {
-                    put("status", "blocked")
-                    put("packageName", packageName)
-                    put("message", "Package is blacklisted")
+
+            when (evaluateLaunchAppDecision(packageName, manager.getRules().blacklistedPackages)) {
+                LaunchAppDecision.MISSING_PACKAGE -> {
+                    val responseJson = JSONObject().apply {
+                        put("status", "error")
+                        put("message", "Missing 'packageName' parameter")
+                    }
+                    sendHttpResponse(writer, 400, "Bad Request", responseJson.toString())
+                    return
                 }
-                sendHttpResponse(writer, 403, "Forbidden", responseJson.toString())
-                return
+                LaunchAppDecision.BLACKLISTED -> {
+                    Log.w(TAG, "Refusing to launch blacklisted app: $packageName")
+                    val responseJson = JSONObject().apply {
+                        put("status", "blocked")
+                        put("packageName", packageName)
+                        put("message", "Package is blacklisted")
+                    }
+                    sendHttpResponse(writer, 403, "Forbidden", responseJson.toString())
+                    return
+                }
+                LaunchAppDecision.ALLOWED -> Unit
             }
 
             // Null when the package is not installed or has no launchable activity. A bare
@@ -2627,7 +2671,7 @@ class LocalHttpServer(
                 return
             }
 
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            launchIntent.addFlags(resolveLaunchAppIntentFlags(request.intentFlags))
             context.startActivity(launchIntent)
             Log.i(TAG, "Launched app over LAN: $packageName")
 

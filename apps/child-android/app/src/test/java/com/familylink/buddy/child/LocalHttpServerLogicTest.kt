@@ -1296,4 +1296,54 @@ class LocalHttpServerLogicTest {
         assertFalse(volumeJsonAfterExpiry.getBoolean("pauseActive"))
         assertEquals(0L, volumeJsonAfterExpiry.getLong("pauseRemainingSeconds"))
     }
+
+    @Test
+    fun testLaunchAppRequestParsingAndDecision() {
+        val jsonBody = JSONObject().apply {
+            put("packageName", "  com.example.learning  ")
+            put("intentFlags", android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val fromBody = LocalHttpServer.parseLaunchAppRequest(jsonBody, emptyMap())
+        assertEquals("com.example.learning", fromBody.packageName)
+        assertEquals(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP, fromBody.intentFlags)
+
+        val fromQuery = LocalHttpServer.parseLaunchAppRequest(
+            null,
+            mapOf("packageName" to "com.example.reader", "intentFlags" to "67108864")
+        )
+        assertEquals("com.example.reader", fromQuery.packageName)
+        assertEquals(67108864, fromQuery.intentFlags)
+
+        val blank = LocalHttpServer.parseLaunchAppRequest(null, mapOf("intentFlags" to "-5"))
+        assertEquals("", blank.packageName)
+        assertNull(blank.intentFlags)
+
+        val blacklist = setOf("com.blocked.app")
+        assertEquals(
+            LocalHttpServer.LaunchAppDecision.MISSING_PACKAGE,
+            LocalHttpServer.evaluateLaunchAppDecision("  ", blacklist)
+        )
+        assertEquals(
+            LocalHttpServer.LaunchAppDecision.BLACKLISTED,
+            LocalHttpServer.evaluateLaunchAppDecision("com.blocked.app", blacklist)
+        )
+        assertEquals(
+            LocalHttpServer.LaunchAppDecision.ALLOWED,
+            LocalHttpServer.evaluateLaunchAppDecision("com.example.learning", blacklist)
+        )
+
+        val defaultFlags = LocalHttpServer.resolveLaunchAppIntentFlags(null)
+        assertEquals(android.content.Intent.FLAG_ACTIVITY_NEW_TASK, defaultFlags)
+
+        val combinedFlags = LocalHttpServer.resolveLaunchAppIntentFlags(
+            android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+        )
+        assertEquals(
+            android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            combinedFlags
+        )
+
+        val negativeIgnored = LocalHttpServer.resolveLaunchAppIntentFlags(-1)
+        assertEquals(android.content.Intent.FLAG_ACTIVITY_NEW_TASK, negativeIgnored)
+    }
 }
