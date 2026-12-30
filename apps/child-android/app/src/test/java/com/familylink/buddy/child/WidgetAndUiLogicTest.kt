@@ -680,6 +680,221 @@ class WidgetAndUiLogicTest {
     }
 
     // -------------------------------------------------------------------------
+    // 5b. WidgetUpdateService — #38 shared category countdown overlay regression
+    // -------------------------------------------------------------------------
+
+    /**
+     * Bug #38 AC-1: Shared pool with multiple apps — when a 30-min shared category has
+     * App A (20 min used) + App B in foreground (7 min used), only 3 min remain in the
+     * shared category. App B's per-app remaining (23) is clamped by
+     * categoryRemainingMinutes (3), so the 3-minute countdown warning overlay must appear
+     * even though another category still has minutes left (totalRemainingMinutes > 3).
+     */
+    @Test
+    fun testOverlayCountdown_sharedPoolWithMultipleAppsInExpiringCategory() {
+        val appA = AppUsage("com.app.a", "App A", usedMinutes = 20, limitMinutes = 30,
+            categoryId = "cat_games", categoryName = "Games", categoryRemainingMinutes = 3)
+        val appB = AppUsage("com.app.b", "App B", usedMinutes = 7, limitMinutes = 30,
+            categoryId = "cat_games", categoryName = "Games", categoryRemainingMinutes = 3)
+        val otherCategoryApp = AppUsage("com.other.app", "Other", usedMinutes = 5, limitMinutes = 60,
+            categoryId = "cat_learning", categoryName = "Learning", categoryRemainingMinutes = 55)
+        val data = FamilyTimeData(
+            totalRemainingMinutes = 58, // 3 (games) + 55 (learning): well above 3
+            totalLimitMinutes = 90,
+            appUsages = listOf(appA, appB, otherCategoryApp)
+        )
+
+        val evaluation = WidgetUpdateService.evaluateOverlayLockState(
+            data = data,
+            foregroundPkg = "com.app.b",
+            hasConfiguredCategoryLimits = true,
+            isOverlayShown = false,
+            previousLockedAppPackage = null,
+            currentOverlaySecondsRemaining = 0
+        )
+
+        // Before the fix, effectiveLeft = min(23, 58) = 23 > 3 and the overlay never triggered.
+        assertTrue(evaluation.shouldShow)
+        assertEquals(appB, evaluation.foregroundLockedApp)
+        assertEquals(3 * 60, evaluation.overlaySecondsRemaining)
+    }
+
+    /**
+     * Bug #38 AC-2: Multi-category isolation — the countdown appears for an app in the
+     * expiring category (3 min left) even though another category has 55 min remaining,
+     * and hides when the child switches to an app in the non-expiring category.
+     */
+    @Test
+    fun testOverlayCountdown_multiCategoryIsolationShowsAndHides() {
+        val expiringApp = AppUsage("com.game.expiring", "Expiring Game", usedMinutes = 27, limitMinutes = 30,
+            categoryId = "cat_games", categoryName = "Games", categoryRemainingMinutes = 3)
+        val healthyApp = AppUsage("com.learning.healthy", "Healthy Learning", usedMinutes = 5, limitMinutes = 60,
+            categoryId = "cat_learning", categoryName = "Learning", categoryRemainingMinutes = 55)
+        val data = FamilyTimeData(
+            totalRemainingMinutes = 58,
+            totalLimitMinutes = 90,
+            appUsages = listOf(expiringApp, healthyApp)
+        )
+
+        // Child is in the expiring category's app -> countdown shows
+        val expiringEval = WidgetUpdateService.evaluateOverlayLockState(
+            data = data,
+            foregroundPkg = "com.game.expiring",
+            hasConfiguredCategoryLimits = true,
+            isOverlayShown = false,
+            previousLockedAppPackage = null,
+            currentOverlaySecondsRemaining = 0
+        )
+        assertTrue(expiringEval.shouldShow)
+        assertEquals(expiringApp, expiringEval.foregroundLockedApp)
+        assertEquals(180, expiringEval.overlaySecondsRemaining)
+
+        // Child switches to the non-expiring category's app -> overlay hides
+        val healthyEval = WidgetUpdateService.evaluateOverlayLockState(
+            data = data,
+            foregroundPkg = "com.learning.healthy",
+            hasConfiguredCategoryLimits = true,
+            isOverlayShown = false,
+            previousLockedAppPackage = null,
+            currentOverlaySecondsRemaining = 0
+        )
+        assertFalse(healthyEval.shouldShow)
+        assertNull(healthyEval.foregroundLockedApp)
+    }
+
+    /**
+     * Bug #38 AC-3: Per-app cap + shared category cap — the overlay triggers when
+     * min(perAppRemaining, categoryRemaining) <= 3 min, whichever pool runs dry first.
+     */
+    @Test
+    fun testOverlayCountdown_perAppCapCombinedWithSharedCategoryCap() {
+        // Per-app cap (10 min) is the binding constraint: 8 used -> 2 left, category has 5 left
+        val perAppBinding = AppUsage("com.game.capped", "Capped Game", usedMinutes = 8, limitMinutes = 10,
+            categoryId = "cat_games", categoryName = "Games",
+            categoryRemainingMinutes = 5, hasIndividualCap = true)
+        val dataPerApp = FamilyTimeData(
+            totalRemainingMinutes = 45,
+            totalLimitMinutes = 90,
+            appUsages = listOf(perAppBinding)
+        )
+        val perAppEval = WidgetUpdateService.evaluateOverlayLockState(
+            data = dataPerApp,
+            foregroundPkg = "com.game.capped",
+            hasConfiguredCategoryLimits = true,
+            isOverlayShown = false,
+            previousLockedAppPackage = null,
+            currentOverlaySecondsRemaining = 0
+        )
+        assertTrue(perAppEval.shouldShow)
+        assertEquals(perAppBinding, perAppEval.foregroundLockedApp)
+        assertEquals(2 * 60, perAppEval.overlaySecondsRemaining)
+
+        // Category cap is the binding constraint: per-app 15 left, category only 3 left
+        val categoryBinding = AppUsage("com.game.pooled", "Pooled Game", usedMinutes = 15, limitMinutes = 30,
+            categoryId = "cat_games", categoryName = "Games", categoryRemainingMinutes = 3)
+        val dataCategory = FamilyTimeData(
+            totalRemainingMinutes = 43,
+            totalLimitMinutes = 90,
+            appUsages = listOf(categoryBinding)
+        )
+        val categoryEval = WidgetUpdateService.evaluateOverlayLockState(
+            data = dataCategory,
+            foregroundPkg = "com.game.pooled",
+            hasConfiguredCategoryLimits = true,
+            isOverlayShown = false,
+            previousLockedAppPackage = null,
+            currentOverlaySecondsRemaining = 0
+        )
+        assertTrue(categoryEval.shouldShow)
+        assertEquals(categoryBinding, categoryEval.foregroundLockedApp)
+        assertEquals(3 * 60, categoryEval.overlaySecondsRemaining)
+    }
+
+    /**
+     * Bug #38 AC-1/AC-3 extension: category exhausted (0 left) locks the foreground app
+     * even when its per-app remaining is still positive and other categories remain.
+     */
+    @Test
+    fun testOverlayLock_categoryExhaustedLocksForegroundDespiteOtherCategoriesRemaining() {
+        val exhaustedApp = AppUsage("com.game.over", "Over Game", usedMinutes = 20, limitMinutes = 30,
+            categoryId = "cat_games", categoryName = "Games", categoryRemainingMinutes = 0)
+        val data = FamilyTimeData(
+            totalRemainingMinutes = 55, // other categories still have plenty
+            totalLimitMinutes = 90,
+            appUsages = listOf(exhaustedApp)
+        )
+        val evaluation = WidgetUpdateService.evaluateOverlayLockState(
+            data = data,
+            foregroundPkg = "com.game.over",
+            hasConfiguredCategoryLimits = true,
+            isOverlayShown = false,
+            previousLockedAppPackage = null,
+            currentOverlaySecondsRemaining = 0
+        )
+        assertTrue(evaluation.shouldShow)
+        assertEquals(exhaustedApp, evaluation.foregroundLockedApp)
+        assertEquals(0, evaluation.overlaySecondsRemaining)
+        // Dismiss key must be flagged locked so it stays suppressed until state changes
+        val key = WidgetUpdateService.computeOverlayDismissKey(data, evaluation)
+        assertEquals(WidgetUpdateService.Companion.OverlayDismissKey(isLocked = true, lockedPackageName = "com.game.over"), key)
+    }
+
+    /**
+     * Bug #38 AC-5: Dismissing the warning in one category must not suppress warnings for
+     * another category (different foreground app / dismiss key) — and once the countdown
+     * for a different app starts, the stale suppression must not collide.
+     */
+    @Test
+    fun testOverlayDismissKey_noCrossCategorySuppressionCollision() {
+        val gamesApp = AppUsage("com.game.warned", "Warned Game", usedMinutes = 27, limitMinutes = 30,
+            categoryId = "cat_games", categoryName = "Games", categoryRemainingMinutes = 3)
+        val learningApp = AppUsage("com.learn.warned", "Warned Learning", usedMinutes = 57, limitMinutes = 60,
+            categoryId = "cat_learning", categoryName = "Learning", categoryRemainingMinutes = 3)
+        val data = FamilyTimeData(
+            totalRemainingMinutes = 6, // 3 + 3
+            totalLimitMinutes = 90,
+            appUsages = listOf(gamesApp, learningApp)
+        )
+
+        val gamesEval = WidgetUpdateService.evaluateOverlayLockState(
+            data = data, foregroundPkg = "com.game.warned",
+            hasConfiguredCategoryLimits = true, isOverlayShown = false,
+            previousLockedAppPackage = null, currentOverlaySecondsRemaining = 0
+        )
+        val gamesKey = WidgetUpdateService.computeOverlayDismissKey(data, gamesEval)
+        assertEquals(WidgetUpdateService.Companion.OverlayDismissKey(isLocked = false, lockedPackageName = "com.game.warned"), gamesKey)
+
+        val learningEval = WidgetUpdateService.evaluateOverlayLockState(
+            data = data, foregroundPkg = "com.learn.warned",
+            hasConfiguredCategoryLimits = true, isOverlayShown = false,
+            previousLockedAppPackage = null, currentOverlaySecondsRemaining = 0
+        )
+        val learningKey = WidgetUpdateService.computeOverlayDismissKey(data, learningEval)
+        assertEquals(WidgetUpdateService.Companion.OverlayDismissKey(isLocked = false, lockedPackageName = "com.learn.warned"), learningKey)
+
+        // Dismissing the games warning must NOT suppress the learning warning
+        assertFalse(WidgetUpdateService.shouldSuppressDismissedOverlay(gamesKey, learningKey))
+        // Re-showing the same dismissed warning IS suppressed
+        assertTrue(WidgetUpdateService.shouldSuppressDismissedOverlay(gamesKey, gamesKey))
+
+        // Bonus minutes reset: when the category gains bonus time its effective limit grows
+        // (30 -> 50), so the app is no longer expiring; the key clears (null) and a fresh
+        // warning can appear again later
+        val refreshedGamesApp = gamesApp.copy(limitMinutes = 50, categoryRemainingMinutes = 20)
+        val refreshedData = data.copy(
+            totalRemainingMinutes = 43, // 20 (games) + 23... learning also gained bonus headroom
+            appUsages = listOf(refreshedGamesApp, learningApp.copy(limitMinutes = 60, categoryRemainingMinutes = 23))
+        )
+        val refreshedEval = WidgetUpdateService.evaluateOverlayLockState(
+            data = refreshedData, foregroundPkg = "com.game.warned",
+            hasConfiguredCategoryLimits = true, isOverlayShown = false,
+            previousLockedAppPackage = null, currentOverlaySecondsRemaining = 0
+        )
+        assertFalse(refreshedEval.shouldShow)
+        assertNull(WidgetUpdateService.computeOverlayDismissKey(refreshedData, refreshedEval))
+    }
+
+    // -------------------------------------------------------------------------
     // 6. FamilyBuddyWidget
     // -------------------------------------------------------------------------
 

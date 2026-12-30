@@ -135,6 +135,29 @@ class FamilyTimeDataTest {
     }
 
     @Test
+    fun testAppUsageEffectiveRemainingMinutes_withCategoryRemaining() {
+        // With categoryRemainingMinutes >= 0, effective remaining is clamped to category pool
+        val app = AppUsage("com.game", "Game", usedMinutes = 18, limitMinutes = 30,
+            categoryId = "cat_shared", categoryName = "Shared", categoryRemainingMinutes = 3, hasIndividualCap = false)
+        assertEquals(3, app.effectiveRemainingMinutes)
+
+        // When categoryRemainingMinutes is -1 (unknown), effective = regular remaining
+        val appUnknown = AppUsage("com.game", "Game", usedMinutes = 18, limitMinutes = 30,
+            categoryId = "", categoryName = "", categoryRemainingMinutes = -1, hasIndividualCap = false)
+        assertEquals(12, appUnknown.effectiveRemainingMinutes) // 30 - 18 = 12
+
+        // When remaining > categoryRemaining, effective clamps to categoryRemaining
+        val appClamp = AppUsage("com.game", "Game", usedMinutes = 5, limitMinutes = 30,
+            categoryId = "cat_shared", categoryName = "Shared", categoryRemainingMinutes = 7, hasIndividualCap = false)
+        assertEquals(7, appClamp.effectiveRemainingMinutes) // min(25, 7) = 7
+
+        // When usedMinutes >= limitMinutes, remaining = 0, effective = 0
+        val appUsedUp = AppUsage("com.game", "Game", usedMinutes = 30, limitMinutes = 30,
+            categoryId = "cat_shared", categoryName = "Shared", categoryRemainingMinutes = 5, hasIndividualCap = false)
+        assertEquals(0, appUsedUp.effectiveRemainingMinutes)
+    }
+
+    @Test
     fun testComputeSyncedFamilyTimeDataDeduplicationPerAppCapAndNegativeClamp() {
         val manager = AppLimitsManager()
         val sharedPkg = "com.shared.app"

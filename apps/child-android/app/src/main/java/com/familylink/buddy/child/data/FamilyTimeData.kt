@@ -42,4 +42,17 @@ data class AppUsage(
 ) {
     val remainingMinutes: Int
         get() = (limitMinutes - usedMinutes).coerceAtLeast(0)
+
+    /**
+     * Returns the effective remaining minutes for this app considering its category's pool.
+     * When categoryRemainingMinutes >= 0, the per-app remaining is clamped to the category's
+     * remaining pool (prevents "false positive" when other apps in the same category have
+     * consumed time and another category still has minutes available).
+     */
+    val effectiveRemainingMinutes: Int
+        get() = if (categoryRemainingMinutes >= 0) {
+            minOf(remainingMinutes, categoryRemainingMinutes)
+        } else {
+            remainingMinutes
+        }
 }
